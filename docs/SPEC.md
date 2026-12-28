@@ -1,0 +1,566 @@
+# Bento Language Specification (v0.1)
+
+Bento is a statically typed, ahead-of-time compiled, general-purpose language with ownership-based memory management, no garbage collector, and a Cranelift backend. This is a proposed specification, not a description of an existing implementation.
+
+## 1. Identity
+
+| Property | Specification |
+|---|---|
+| Name | Bento |
+| Extension | `.b` |
+| Compiler | `bento` |
+| Bootstrap language | Rust |
+| Backend | Cranelift |
+| Type system | Static, strong, inferred |
+| Memory | Ownership and borrowing; no GC |
+| Runtime | Minimal |
+| Targets | Linux, Windows, macOS |
+| Long-term goal | Self-hosting |
+
+## 2. Principles
+
+Fast compilation, readable syntax, predictable destruction, explicit heap allocation, native binaries without a VM, mathematical contracts, and minimal compiler complexity.
+
+## 3. Example
+
+```bento
+@bake(std.io)
+@bake(math)
+
+const PI:number = 3.14159265
+
+declare type Point {
+    x:number
+    y:number
+}
+
+declare pub distance(a:Point, b:Point):number {
+    const dx = b.x - a.x
+    const dy = b.y - a.y
+    return math.sqrt(dx * dx + dy * dy)
+}
+
+declare main() {
+    const a = Point { x: 0; y: 0 }
+    const b = Point { x: 3; y: 4 }
+    io.println(distance(a, b))
+}
+```
+
+## 4. Lexical syntax
+
+Keywords: `declare pub const var type class enum trait if else match case for while loop in break continue return proof incorrect result move ref mut self true false none as unsafe extern test`.
+
+Identifiers are case-sensitive and match `[a-zA-Z_][a-zA-Z0-9_]*`. Newlines separate statements; semicolons separate statements on the same line. Braces delimit blocks. Indentation is insignificant.
+
+```bento
+-- Single-line comment
+--[
+    Multiline comment
+]--
+--- Documentation comment
+```
+
+## 5. Bindings
+
+```bento
+const hi:number = 42
+var testing = 24
+testing = 48
+const input = io.readln()
+```
+
+`const` is immutable, not necessarily compile-time evaluated. `var` is mutable. Both support inference. Uninitialized locals require definite initialization before use.
+
+## 6. Types
+
+| Type | Meaning |
+|---|---|
+| `i8`, `i16`, `i32`, `i64`, `i128` | Signed integers |
+| `u8`, `u16`, `u32`, `u64`, `u128` | Unsigned integers |
+| `isize`, `usize` | Pointer-sized integers |
+| `f32`, `f64` | Floating point |
+| `number` | Alias for `f64` |
+| `int` | Alias for `i64` |
+| `boolean` | Boolean |
+| `char` | Unicode scalar |
+| `string` | Owned UTF-8 string |
+| `void` | No returned value |
+| `never` | Non-returning type |
+
+Integer literals default to `int`; decimal literals default to `number` unless context specifies otherwise. Numeric conversions are explicit; narrowing requires checked conversion or an explicit library operation.
+
+```bento
+const array:[int; 3] = [1, 2, 3]
+var numbers:List<int> = [1, 2, 3]
+const pair:(int, string) = (42, "hello")
+const optional:Option<int> = none
+const x:int = 42
+const y = x as number
+```
+
+## 7. Functions
+
+Private by default; `pub` exports a declaration. Omitted return type means `void`.
+
+```bento
+declare add(a:number, b:number):number {
+    return a + b
+}
+declare pub multiply(a:number, b:number):number {
+    return a * b
+}
+declare greet(name:string = "World") {
+    io.println("Hello, {name}")
+}
+const double = (x:int):int => x * 2
+declare identity<T>(value:T):T {
+    return value
+}
+declare main() {
+    io.println("Hello, World!")
+}
+```
+
+An alternative entry point is `declare main(args:List<string>):int`.
+
+## 8. Mathematical contracts
+
+```bento
+declare pub divide(a:number, b:number):number {
+    proof {
+        b != 0
+    } incorrect {
+        return 0
+    }
+    return a / b
+}
+
+declare pub addition(a:int, b:int):int {
+    proof {
+        result == a + b
+    } incorrect {
+        panic("Addition contract failed")
+    }
+    return a + b
+}
+
+declare pub sqrt(x:number):number {
+    proof {
+        x >= 0
+        result >= 0
+    } incorrect {
+        panic("Invalid square root")
+    }
+    return math.sqrt(x)
+}
+```
+
+Conditions without `result` are preconditions; conditions containing it are postconditions evaluated before returning. Conditions are combined with AND and must be side-effect-free. Failure executes `incorrect`, which must terminate the function. Statically proven conditions may be eliminated; unknown conditions remain runtime checks. Initially implement checked contracts, not a full theorem prover. An SMT solver may be introduced later. Exact postcondition fallback and overflow semantics require further specification.
+
+## 9. Ownership and borrowing
+
+Non-copyable values move on assignment and by-value argument passing. Primitive numeric types, booleans, characters, and eligible composites copy automatically.
+
+```bento
+const first = string.new("Hello")
+const second = first
+-- first is now moved
+
+declare inspect(value:ref string) {
+    io.println(value)
+}
+declare increment(value:ref mut int) {
+    value += 1
+}
+declare main() {
+    const message = string.new("Hello")
+    inspect(ref message)
+    io.println(message)
+    var count = 10
+    increment(ref mut count)
+}
+```
+
+Multiple shared references or one exclusive mutable reference are permitted, never both simultaneously. Use after move and returning references to local values are rejected. References auto-dereference where unambiguous. `move` explicitly transfers ownership; `.clone()` duplicates a value when supported. Owners are destroyed at scope exit, releasing resources.
+
+```bento
+declare select<@a>(first:ref @a string, second:ref @a string):ref @a string {
+    return first
+}
+```
+
+Infer lifetimes where possible. Begin with conservative lexical borrow checking, then introduce non-lexical lifetimes.
+
+## 10. Types and methods
+
+```bento
+declare pub type Vector2 {
+    pub x:number
+    pub y:number
+    declare pub length(self:ref Self):number {
+        return math.sqrt(self.x * self.x + self.y * self.y)
+    }
+}
+var position = Vector2 { x: 10; y: 20 }
+position.x = 30
+```
+
+Types are value-oriented structures with fields and methods.
+
+## 11. Classes
+
+```bento
+declare pub class Counter {
+    value:int = 0
+    declare pub new(start:int):Self {
+        return Self { value: start }
+    }
+    declare pub increment(self:ref mut Self) {
+        self.value += 1
+    }
+    declare pub get(self:ref Self):int {
+        return self.value
+    }
+    declare drop(self:ref mut Self) {
+        -- Optional cleanup
+    }
+}
+var counter = Counter.new(10)
+counter.increment()
+io.println(counter.get())
+```
+
+Classes support private fields, constructors and custom destructors. Neither classes nor types imply heap allocation. No inheritance; prefer composition and traits.
+
+## 12. Enumerations
+
+```bento
+declare enum Direction {
+    North
+    South
+    East
+    West
+}
+declare enum Shape {
+    Circle(radius:number)
+    Rectangle(width:number, height:number)
+}
+declare area(shape:Shape):number {
+    match shape {
+        case Circle(r) { return math.PI * r * r }
+        case Rectangle(w, h) { return w * h }
+    }
+}
+```
+
+Pattern matching must be exhaustive.
+
+## 13. Traits and generics
+
+```bento
+declare pub trait Printable {
+    declare print(self:ref Self)
+}
+declare class Player:Printable {
+    name:string
+    declare pub print(self:ref Self) {
+        io.println(self.name)
+    }
+}
+declare display<T:Printable>(value:ref T) {
+    value.print()
+}
+```
+
+Generics use monomorphization by default.
+
+## 14. Control flow
+
+```bento
+if score >= 90 {
+    io.println("Excellent")
+} else if score >= 70 {
+    io.println("Good")
+} else {
+    io.println("Keep practicing")
+}
+for i in 0..10 { io.println(i) }
+while count < 10 { count += 1 }
+loop {
+    if finished { break }
+}
+const maximum = if a > b { a } else { b }
+```
+
+`..` excludes the upper bound; `..=` includes it. `break` and `continue` control loops.
+
+## 15. Operators
+
+- Arithmetic: `+ - * / %`
+- Comparison: `== != < > <= >=`
+- Logical: `&& || !`
+- Bitwise: `& | ^ ~ << >>`
+- Assignment: `= += -= *= /= %=`
+- Range: `.. ..=`
+- Error propagation: `?`
+- Member access: `.`
+- Conversion: `as`
+
+Integer overflow is checked by default. Wrapping arithmetic is available explicitly.
+
+## 16. Errors
+
+```bento
+declare read_config():Result<string, IOError> {
+    const file = fs.open("config.toml")?
+    return Ok(file.read_all()?)
+}
+match read_config() {
+    case Ok(content) { io.println(content) }
+    case Err(error) { io.println(error.message()) }
+}
+```
+
+Use typed errors instead of exceptions. `?` propagates errors. `panic()` handles unrecoverable failures; initially it may abort without unwinding.
+
+## 17. Modules
+
+```bento
+@bake(math)
+@bake(std.io)
+@bake(std.fs)
+@bake(math.{sqrt, PI})
+@bake(std.collections as collections)
+@bake(local.utils)
+@bake(pkg.http)
+```
+
+Imports resolve at compile time without runtime execution.
+
+## 18. Testing
+
+```bento
+declare test {
+    assert(add(2, 3) == 5)
+}
+declare test "addition works" {
+    assert(add(10, 20) == 30)
+}
+declare test "division by zero" {
+    assert(divide(10, 0) == 0)
+}
+```
+
+Tests are excluded from production binaries and executed with `bento test`.
+
+## 19. Standard library
+
+| Module | Purpose |
+|---|---|
+| std.core | Fundamental types and traits |
+| std.io | Console and streams |
+| std.fs | Filesystem |
+| std.path | Paths |
+| std.math | Mathematics |
+| std.mem | Memory operations |
+| std.alloc | Allocation |
+| std.collections | Lists, maps, sets, queues |
+| std.string | UTF-8 manipulation |
+| std.fmt | Formatting |
+| std.time | Time and durations |
+| std.thread | Native threads |
+| std.sync | Mutexes, atomics, channels |
+| std.net | TCP and UDP |
+| std.process | Processes |
+| std.env | Environment |
+| std.os | OS interfaces |
+| std.random | Random numbers |
+| std.json | JSON |
+| std.test | Testing utilities |
+| std.ffi | Foreign interfaces |
+
+The implicit prelude includes `Option`, `Result`, `List`, `Box` and fundamental traits. The standard library should eventually be primarily written in Bento.
+
+```bento
+const value = Box.new(42)
+var items = List<int>.new()
+var shared = Arc.new("Hello")
+```
+
+## 20. FFI
+
+```bento
+declare extern "C" puts(text:ptr<const u8>):i32
+unsafe {
+    puts(c"Hello from Bento")
+}
+```
+
+Use the platform C ABI. Raw pointer dereferencing, unchecked memory operations and unverified foreign calls require `unsafe`.
+
+## 21. Compiler architecture
+
+```mermaid
+flowchart TD
+    A[Source] --> B[Lexer: logos]
+    B --> C[Parser and AST: chumsky]
+    C --> D[HIR: resolution and types]
+    D --> E[MIR: ownership, proofs, drops]
+    E --> F[MIR optimization]
+    F --> G[Cranelift IR]
+    G --> H[Native object]
+    H --> I[Platform linker]
+    I --> J[Native executable]
+```
+
+Maintain a dedicated MIR rather than lowering directly from AST to Cranelift. Cranelift does not provide Bento's ownership checker, generics or contract semantics.
+
+## 22. Dependencies
+
+| Library | Purpose |
+|---|---|
+| logos | Lexical analysis |
+| chumsky | Parsing and recovery |
+| ariadne | Diagnostics |
+| cranelift-codegen | Machine-code generation |
+| cranelift-frontend | IR construction and SSA |
+| cranelift-module | Module and symbol management |
+| cranelift-object | Native object emission |
+| clap | CLI |
+| target-lexicon | Target architecture management |
+| thiserror | Structured errors |
+| anyhow | Application-level errors |
+| lasso | String interning |
+| slotmap | Stable entity identifiers |
+| indexmap | Ordered collections |
+| petgraph | Dependency and control-flow graphs |
+| bumpalo | Arena allocation |
+| serde | Serialization |
+| toml | Package manifests |
+| semver | Package versioning |
+| insta | Snapshot tests |
+| proptest | Property-based tests |
+| criterion | Benchmarks |
+| tracing | Instrumentation |
+| gimli | DWARF debug information |
+
+Additional proposed dependencies: `cranelift-native`, `object`, `rustc-hash`, and later `rayon`. An external platform linker is required to produce fully linked executables.
+
+## 23. Repository structure
+
+```text
+bento/
+├── Cargo.toml
+├── crates/
+│   ├── bento-cli/
+│   ├── bento-driver/
+│   ├── bento-span/
+│   ├── bento-lexer/
+│   ├── bento-parser/
+│   ├── bento-ast/
+│   ├── bento-hir/
+│   ├── bento-resolve/
+│   ├── bento-types/
+│   ├── bento-mir/
+│   ├── bento-borrowck/
+│   ├── bento-proof/
+│   ├── bento-codegen/
+│   ├── bento-linker/
+│   ├── bento-diagnostics/
+│   └── bento-package/
+├── std/
+├── runtime/
+├── tests/
+│   ├── syntax/
+│   ├── semantic/
+│   ├── ownership/
+│   ├── proof/
+│   ├── codegen/
+│   └── integration/
+├── benches/
+├── examples/
+└── docs/
+    ├── SPEC.md
+    ├── ARCHITECTURE.md
+    ├── STDLIB.md
+    └── ROADMAP.md
+```
+
+## 24. Packages and CLI
+
+`bento.toml`:
+
+```toml
+[package]
+name = "hello"
+version = "0.1.0"
+edition = "2026"
+entry = "src/main.b"
+
+[dependencies]
+http = "1.0"
+json = "0.2"
+
+[profile.dev]
+optimization = 0
+debug = true
+
+[profile.release]
+optimization = 2
+debug = false
+```
+
+Projects contain `bento.toml`, `bento.lock`, `src/`, `tests/`, and `target/`.
+
+| Command | Purpose |
+|---|---|
+| bento new | Create project |
+| bento init | Initialize project |
+| bento build | Compile |
+| bento run | Compile and execute |
+| bento check | Analyze without codegen |
+| bento test | Run tests |
+| bento bench | Run benchmarks |
+| bento fmt | Format |
+| bento doc | Generate documentation |
+| bento add | Add dependency |
+| bento remove | Remove dependency |
+| bento clean | Remove artifacts |
+| bento emit | Inspect IR |
+
+## 25. Roadmap
+
+1. Compiler foundation: lexer, parser, AST, diagnostics, CLI.
+2. Native compilation: primitives, arithmetic, functions, control flow, linking.
+3. Semantic analysis: HIR, resolution, inference, MIR, modules.
+4. Memory safety: moves, borrowing, lifetimes, destruction.
+5. Advanced features: types, classes, enums, traits, generics, contracts.
+6. Standard library: allocation, collections, strings, filesystem, networking, FFI.
+7. Tooling: packages, formatting, documentation, debugging, incremental compilation.
+8. Self-hosting and bootstrap verification.
+
+## 26. Self-hosting
+
+Stage 0: Rust compiler. Stage 1: Rust-based Bento compiler. Stage 2: Bento-based compiler. Stage 3: compile Bento with itself. Stage 4: verify bootstrap. Initially retain Cranelift through a custom C ABI bridge rather than rewriting the backend.
+
+## 27. MVP
+
+```bento
+@bake(std.io)
+declare add(a:int, b:int):int {
+    return a + b
+}
+declare main() {
+    const x = 10
+    var y = 20
+    y += 5
+    io.println(add(x, y))
+}
+```
+
+First produce a working native executable. Then implement ownership, composites and contracts. Do not claim memory safety before ownership checking is implemented.
+
+## Proposed decisions and open questions
+
+`number` is `f64`, `int` is `i64`, borrowing uses `ref`, declarations are private by default, generics are monomorphized, inheritance is excluded, and proofs initially use runtime contracts. These are proposed language design choices, not requirements of the selected libraries. A formal grammar, precise ABI, lifetime rules, proof failure semantics and package resolution algorithm remain to be specified.
