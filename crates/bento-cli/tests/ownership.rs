@@ -573,3 +573,220 @@ declare main() {{
         "cannot move out of borrowed",
     );
 }
+
+#[test]
+fn mixed_records_preserve_independent_origins() {
+    runs(
+        include_str!("../../../examples/ownership_records.b"),
+        "other\nkey\nowned\n",
+    );
+    let src = |body: &str| {
+        format!(
+            r#"@bake(std.io)
+declare type Entry<@a> {{ key:ref @a string; value:string }}
+declare make<@a>(x:ref @a string):Entry<@a> {{
+    const local = "bad"
+    return Entry {{ key:ref {body}; value:"owned" }}
+}}
+declare main() {{ var s = "ok"; const p = make(ref s); io.println(p.key) }}"#
+        )
+    };
+    runs(&src("x"), "ok\n");
+    rejects(&src("local"), "conflicting access");
+    rejects(
+        &src("x").replace("io.println(p.key)", r#"s = "changed"; io.println(p.key)"#),
+        "conflicting access",
+    );
+    rejects(
+        "declare type Box { x:ref int }\ndeclare put(p:ref mut Box) { const x = 1; p = Box { x:ref x } }\ndeclare main() {}",
+        "borrowed storage",
+    );
+}
+
+#[test]
+fn exclusive_fields_transfer_and_shared_fields_clone() {
+    let program = |body: &str| {
+        format!(
+            r#"@bake(std.io)
+declare type Handle {{ target:ref mut int; name:ref string }}
+declare main() {{
+    var x = 1
+    const name = "name"
+    const h = Handle {{ target:ref mut x; name:ref name }}
+    {body}
+}}"#
+        )
+    };
+    runs(
+        &program("const k = h; k.target += 3; io.println(k.name); io.println(x)"),
+        "name\n4\n",
+    );
+    rejects(&program("const k = h; h.target += 1"), "use of moved");
+    rejects(&program("const k = h.clone()"), "cannot clone exclusive");
+    rejects(
+        &program("x += 1; io.println(h.target)"),
+        "conflicting access",
+    );
+    runs(
+        r#"@bake(std.io)
+declare type Item { borrowed:ref string; owned:string }
+declare inspect(x:ref Item) { io.println(x.borrowed); io.println(x.owned) }
+declare main() { const s = "a"; const x = Item { borrowed:ref s; owned:"b" }; const y = x.clone(); inspect(ref y); io.println(x.owned) }"#,
+        "a\nb\nb\n",
+    );
+}
+
+#[test]
+fn outlives_bounds_are_directional_and_transitive() {
+    let program = |bounds: &str| {
+        format!(
+            r#"@bake(std.io)
+declare shorten<{bounds}>(x:ref @a int,y:ref @c int):ref @c int {{ return x }}
+declare main() {{ var x = 1; var y = 2; const z = shorten(ref x,ref y); io.println(z) }}"#
+        )
+    };
+    runs(&program("@a:@b,@b:@c,@c"), "1\n");
+    runs(&program("@a:@c,@c"), "1\n");
+    rejects(&program("@c:@a,@a"), "violates input lifetime");
+    rejects(&program("@a,@c"), "violates input lifetime");
+    rejects(&program("@a:@missing,@c"), "undeclared lifetime");
+    rejects(
+        &program("@a:@c,@c").replace("io.println(z)", "x += 1; io.println(z)"),
+        "conflicting access",
+    );
+    rejects(
+        &program("@a:@c,@c").replace("io.println(z)", "y += 1; io.println(z)"),
+        "conflicting access",
+    );
+}
+
+#[test]
+fn runtime_rebinding_and_reaching_definitions() {
+    runs(
+        include_str!("../../../examples/ownership_rebind.b"),
+        "2\n2\n1\n3\n12\n12\n",
+    );
+    let program = |body: &str| {
+        format!(
+            "@bake(std.io)\ndeclare main() {{ var x = 1; var y = 2; var r = ref mut x; {body} }}"
+        )
+    };
+    runs(
+        &program(
+            "const child = ref mut r; r = ref mut y; child += 3; r += 4; io.println(x); io.println(y)",
+        ),
+        "4\n6\n",
+    );
+    rejects(
+        &program("const child = ref mut r; r += 3; io.println(child)"),
+        "conflicting access",
+    );
+    rejects(
+        &program("const child = ref r; r = ref mut y; x += 3; io.println(child)"),
+        "conflicting access",
+    );
+    rejects(
+        &program("r = ref mut y").replace("var r", "const r"),
+        "immutable binding",
+    );
+    rejects(
+        &program("{ var local = 3; r = ref mut local }; io.println(r)"),
+        "conflicting access",
+    );
+    for target in ["x", "y"] {
+        rejects(
+            &program(&format!(
+                "if true {{ r = ref mut y }}; {target} += 1; io.println(r)"
+            )),
+            "conflicting access",
+        );
+        rejects(
+            &program(&format!(
+                "for i in 0..2 {{ r = ref mut y }}; {target} += 1; io.println(r)"
+            )),
+            "conflicting access",
+        );
+    }
+    runs(
+        &program("var p = ref x; p = ref y; x += 2; io.println(p)"),
+        "2\n",
+    );
+}
+
+#[test]
+fn destructors_require_intact_instances() {
+    let program = |body: &str| {
+        format!(
+            r#"@bake(std.io)
+declare class C {{ label:string; n:int; declare drop(self:ref mut Self) {{ io.println(self.label); io.println(self.n) }} }}
+declare main() {{ var c:C; {body} }}"#
+        )
+    };
+    let init = r#"c = C { label:"ok"; n:1 }"#;
+    runs(
+        &program(&format!("{init}; c.n += 1; if true {{ const other = c }}")),
+        "ok\n2\n",
+    );
+    rejects(
+        &program(&format!("{init}; const s = c.label")),
+        "partial move",
+    );
+    rejects(
+        &program(&format!("{init}; const s = move c.n")),
+        "partial move",
+    );
+    rejects(&program("c.n = 1"), "initialized before field");
+    rejects(
+        &program(&format!("{init}; const other = c; c.n = 1")),
+        "initialized before field",
+    );
+    runs(
+        &program("for i in 0..2 { var local:C; if i == 0 { local = C { label:\"once\"; n:1 } } }"),
+        "once\n1\n",
+    );
+}
+
+#[test]
+fn overwrite_through_exclusive_class_reference() {
+    runs(
+        r#"@bake(std.io)
+declare class C { s:string; declare drop(self:ref mut Self) { io.println(self.s) } }
+declare replace(x:ref mut C) { x = C { s:"two" } }
+declare main() {
+    var c = C { s:"one" }
+    replace(ref mut c)
+    const r = ref mut c
+    r = C { s:"three" }
+}"#,
+        "one\ntwo\nthree\n",
+    );
+}
+
+#[test]
+fn rebinding_respects_record_boundaries() {
+    let src = |body: &str| {
+        format!(
+            r#"@bake(std.io)
+declare type View {{ name:ref string; n:int }}
+declare type Outer {{ inner:ref mut View }}
+declare main() {{
+    const s = "stable"
+    var a = View {{ name:ref s; n:1 }}
+    var b = View {{ name:ref s; n:2 }}
+    {body}
+}}"#
+        )
+    };
+    runs(
+        &src("var r = ref mut a; r = ref mut b; r.n += 1; io.println(b.n)"),
+        "3\n",
+    );
+    rejects(
+        &src("var o = Outer { inner:ref mut a }; const local = \"bad\"; o.inner.name = ref local"),
+        "borrowed storage",
+    );
+    rejects(
+        &src("var r = ref mut a; r.n = ref mut b.n"),
+        "borrowed storage",
+    );
+}

@@ -1,6 +1,8 @@
 //! Resolve source places to independent leaf slots. A record operation evaluates
 //! all its operands before writing any destination field.
-use crate::syntax::{self, Annotation, Comparison, Error, Expr, Mode, Name, Span, Statement, Ty};
+use bento_ast::{
+    self as syntax, Annotation, Comparison, Error, Expr, Mode, Name, Span, Statement, Ty,
+};
 use std::collections::{HashMap, HashSet};
 
 pub struct Function {
@@ -8,13 +10,22 @@ pub struct Function {
     pub params: usize,
     pub result: Option<Ty>,
     pub record: Vec<Ty>,
-    pub output: Mode,
-    pub sources: Vec<usize>,
+    pub sources: Vec<Vec<usize>>,
+    pub modes: Vec<Mode>,
+    pub drops: Vec<Destructor>,
     pub slots: Vec<Slot>,
     pub body: Vec<Action>,
     pub span: Span,
 }
+#[derive(Clone, Copy, Debug)]
+pub struct Destructor {
+    pub start: usize,
+    pub len: usize,
+    pub function: usize,
+}
 pub struct Slot {
+    pub embedded: bool,
+    pub rebind: bool,
     pub name: String,
     pub ty: Ty,
     pub mode: Mode,
@@ -23,8 +34,17 @@ pub struct Slot {
 pub enum Action {
     Declare(Vec<usize>, bool),
     Set(Vec<usize>, Vec<Value>, Span),
+    Replace(
+        Vec<usize>,
+        Vec<Value>,
+        Span,
+        Vec<usize>,
+        Vec<Destructor>,
+        Vec<usize>,
+    ),
     ReturnRecord(Vec<Value>),
-    DiscardRecord(usize, Vec<Value>, Vec<Ty>, Mode),
+    Temporary(Vec<usize>, Vec<Value>, Span),
+    Pin(Vec<usize>, Vec<Value>, Span),
     PrintReference(Ty, Value),
     Print(Ty, Value),
     Return(Option<Value>, Span),
@@ -42,6 +62,7 @@ pub enum Value {
     Clone(usize, Span),
     Move(usize, Span),
     Borrow(usize, Span, Mode),
+    Transfer(usize, Span),
     Add(Box<Value>, Box<Value>),
     Compare(Comparison, Box<Value>, Box<Value>),
     Call(usize, Vec<Value>),
@@ -49,7 +70,43 @@ pub enum Value {
     Record(Vec<(usize, Vec<Value>)>),
 }
 type Result<T> = std::result::Result<T, Error>;
-type Layout = Vec<(String, Ty)>;
+type Layout = Vec<(String, Ty, Mode, Option<String>)>;
+fn instantiate(p: &syntax::Program, t: &Annotation, layout: &Layout) -> Result<Layout> {
+    let params = p
+        .records
+        .iter()
+        .find(|r| r.name.0 == t.name.0)
+        .map_or(&[][..], |r| r.lifetimes.as_slice());
+    if !t.args.is_empty() && params.len() != t.args.len() {
+        return Err((t.name.1, "incorrect lifetime argument count".into()));
+    }
+    Ok(layout
+        .iter()
+        .map(|(path, ty, m, l)| {
+            let life = l
+                .as_ref()
+                .and_then(|l| params.iter().position(|x| &x.0 == l))
+                .and_then(|i| t.args.get(i))
+                .map(|x| x.0.clone());
+            let mode = match (t.mode, *m) {
+                (Mode::Owned, m) => m,
+                (_, Mode::Shared) => Mode::Shared,
+                (outer, _) => outer,
+            };
+            (
+                path.clone(),
+                *ty,
+                mode,
+                if t.mode == Mode::Owned {
+                    life
+                } else {
+                    t.lifetime.as_ref().map(|x| x.0.clone())
+                },
+            )
+        })
+        .collect())
+}
+
 struct Context<'a> {
     program: &'a syntax::Program,
     functions: HashMap<String, usize>,
@@ -92,11 +149,17 @@ fn layout(
         if !names.insert(&field.0) {
             return Err((field.1, "duplicate field".into()));
         }
-        if t.mode != Mode::Owned {
-            return Err((field.1, "record fields must be owned".into()));
+        for (l, s) in t.lifetime.iter().chain(&t.args) {
+            if !r.lifetimes.iter().any(|x| x.0 == *l) {
+                return Err((*s, format!("undeclared lifetime @{l}")));
+            }
         }
-        for (suffix, ty) in layout(p, &t.name, layouts, stack)? {
-            fields.push((format!(".{}{suffix}", field.0), ty));
+        let inner = layout(p, &t.name, layouts, stack)?;
+        for (suffix, ty, mode, life) in instantiate(p, t, &inner)? {
+            if r.destructor.is_some() && mode != Mode::Owned {
+                return Err((field.1, "custom destructors require owned fields".into()));
+            }
+            fields.push((format!(".{}{suffix}", field.0), ty, mode, life));
         }
     }
     stack.remove(&n.0);
@@ -104,9 +167,11 @@ fn layout(
     Ok(fields)
 }
 struct Scope<'a> {
+    drops: Vec<Destructor>,
+    paths: Vec<String>,
     cx: &'a Context<'a>,
     locals: HashMap<String, usize>,
-    types: HashMap<String, String>,
+    types: HashMap<String, (String, Mode)>,
     slots: Vec<Slot>,
     result: Option<Ty>,
     record: Option<String>,
@@ -131,24 +196,55 @@ fn scalar_name(t: Ty) -> String {
     .into()
 }
 impl Scope<'_> {
+    fn collect_drops(&mut self, name: &str, base: usize, path: &str) {
+        let Some(r) = self.cx.program.records.iter().find(|r| r.name.0 == name) else {
+            return;
+        };
+        if let Some(function) = r.destructor {
+            self.paths.push(path.into());
+            self.drops.push(Destructor {
+                start: base,
+                len: self.cx.layouts[name].len(),
+                function,
+            });
+        }
+        let mut offset = base;
+        for (n, field) in &r.fields {
+            self.collect_drops(&field.name.0, offset, &format!("{path}.{}", n.0));
+            offset += self.cx.layouts[&field.name.0].len();
+        }
+    }
     fn bind(&mut self, n: &Name, t: &Name, mode: Mode, mutable: bool) -> Result<Vec<usize>> {
         if self.types.contains_key(&n.0) {
             return Err((n.1, format!("duplicate binding '{}'", n.0)));
         }
         let mut fields = vec![];
-        for (suffix, ty) in self.cx.layout(t)? {
+        let base = self.slots.len();
+        self.collect_drops(&t.0, base, &n.0);
+        for (suffix, ty, field_mode, _) in self.cx.layout(t)? {
+            let effective = match (mode, *field_mode) {
+                (Mode::Owned, m) => m,
+                (_, Mode::Shared) => Mode::Shared,
+                (outer, _) => outer,
+            };
             let name = format!("{}{suffix}", n.0);
             let id = self.slots.len();
             self.locals.insert(name.clone(), id);
             self.slots.push(Slot {
                 name,
                 ty: *ty,
-                mode,
-                mutable,
+                mode: effective,
+                mutable: if effective == Mode::Owned {
+                    mutable
+                } else {
+                    effective == Mode::Exclusive
+                },
+                embedded: mode == Mode::Owned && *field_mode != Mode::Owned,
+                rebind: mutable,
             });
             fields.push(id);
         }
-        self.types.insert(n.0.clone(), t.0.clone());
+        self.types.insert(n.0.clone(), (t.0.clone(), mode));
         Ok(fields)
     }
     fn local(&self, n: &Name) -> Result<usize> {
@@ -157,25 +253,27 @@ impl Scope<'_> {
             .copied()
             .ok_or_else(|| (n.1, format!("unknown binding '{}'", n.0)))
     }
-    fn place_type(&self, n: &Name) -> Result<String> {
+    fn place(&self, n: &Name) -> Result<(String, Mode, bool)> {
         let mut parts = n.0.split('.');
-        let mut ty = self
+        let (mut ty, mut mode) = self
             .types
             .get(parts.next().unwrap())
             .cloned()
             .ok_or_else(|| (n.1, format!("unknown binding '{}'", n.0)))?;
+        let mut through_borrow = false;
         for field in parts {
-            ty = self
+            through_borrow |= mode != Mode::Owned;
+            (ty, mode) = self
                 .cx
                 .program
                 .records
                 .iter()
                 .find(|r| r.name.0 == ty)
                 .and_then(|r| r.fields.iter().find(|(f, _)| f.0 == field))
-                .map(|(_, t)| t.name.0.clone())
+                .map(|(_, t)| (t.name.0.clone(), t.mode))
                 .ok_or_else(|| (n.1, format!("unknown field '{field}'")))?;
         }
-        Ok(ty)
+        Ok((ty, mode, through_borrow))
     }
     fn borrow(&self, n: &Name, m: Mode) -> Result<Value> {
         let id = self.local(n)?;
@@ -262,26 +360,64 @@ impl Scope<'_> {
                         return Err((field.1, "duplicate field initializer".into()));
                     }
                     let (ty, m, pack) = self.pack(v, field.1)?;
-                    if ty != t.name.0 || m != Mode::Owned {
-                        return Err((field.1, format!("expected owned {}", t.name.0)));
+                    if ty != t.name.0 || m != t.mode {
+                        return Err((field.1, format!("expected {:?} {}", t.mode, t.name.0)));
                     }
                     values.push((index, pack));
                 }
                 Ok((n.0.clone(), Mode::Owned, vec![Value::Record(values)]))
             }
             Expr::Local(n) | Expr::Move(n) | Expr::Clone(n) | Expr::Borrow(n, _) => {
-                let ty = self.place_type(n)?;
+                let (ty, _, _) = self.place(n)?;
                 let mode = if let Expr::Borrow(_, m) = e {
                     *m
                 } else {
                     Mode::Owned
                 };
                 let mut values = vec![];
-                for (suffix, t) in &self.cx.layouts[&ty] {
+                let layout = &self.cx.layouts[&ty];
+                for (suffix, t, field_mode, _) in layout {
                     let field = (format!("{}{suffix}", n.0), n.1);
                     let i = self.local(&field)?;
+                    let mut whole = false;
+                    let mut protected = false;
+                    for (d, path) in self.drops.iter().zip(&self.paths) {
+                        if !(d.start..d.start + d.len).contains(&i) {
+                            continue;
+                        }
+                        if n.0 == *path || path.starts_with(&format!("{}.", n.0)) {
+                            whole = true
+                        } else {
+                            protected = true
+                        }
+                    }
                     values.push(match e {
-                        Expr::Borrow(_, m) => self.borrow(&field, *m)?,
+                        Expr::Borrow(_, m) => self.borrow(
+                            &field,
+                            if *field_mode == Mode::Shared {
+                                Mode::Shared
+                            } else {
+                                *m
+                            },
+                        )?,
+                        Expr::Clone(_) if *field_mode == Mode::Exclusive => {
+                            return Err((n.1, "cannot clone exclusive reference".into()));
+                        }
+                        Expr::Move(_) if *field_mode == Mode::Shared => Value::Transfer(i, n.1),
+                        _ if *field_mode == Mode::Shared => self.borrow(&field, Mode::Shared)?,
+                        _ if *field_mode == Mode::Exclusive => Value::Transfer(i, n.1),
+                        Expr::Move(_) if protected => {
+                            return Err((n.1, "partial move from class with destructor".into()));
+                        }
+                        Expr::Local(_)
+                            if protected && (whole || (*t == Ty::String && !suffix.is_empty())) =>
+                        {
+                            return Err((n.1, "partial move from class with destructor".into()));
+                        }
+                        Expr::Local(_) if protected && *t == Ty::String => {
+                            return Err((n.1, "partial move from class with destructor".into()));
+                        }
+                        Expr::Local(_) if whole => Value::Move(i, n.1),
                         Expr::Move(_) => Value::Move(i, n.1),
                         Expr::Clone(_) if *t == Ty::String => Value::Clone(i, n.1),
                         _ => Value::Local(i, n.1),
@@ -355,7 +491,7 @@ impl Scope<'_> {
                 Statement::Bind(m, n, ann, expr) => {
                     let init = expr.as_ref().map(|e| self.pack(e, n.1)).transpose()?;
                     let (name, mode) = if let Some(t) = ann {
-                        if t.lifetime.is_some() {
+                        if !t.args.is_empty() || t.lifetime.is_some() {
                             return Err((n.1, "local reference lifetimes are inferred".into()));
                         }
                         (t.name.clone(), t.mode)
@@ -367,16 +503,7 @@ impl Scope<'_> {
                     if init.is_none() && mode != Mode::Owned {
                         return Err((n.1, "reference requires initializer".into()));
                     }
-                    let ids = self.bind(
-                        n,
-                        &name,
-                        mode,
-                        if mode == Mode::Owned {
-                            *m
-                        } else {
-                            mode == Mode::Exclusive
-                        },
-                    )?;
+                    let ids = self.bind(n, &name, mode, *m)?;
                     actions.push(Action::Declare(ids.clone(), init.is_some()));
                     if let Some((ty, actual, values)) = init {
                         if ty != name.0 || actual != mode {
@@ -389,15 +516,31 @@ impl Scope<'_> {
                     }
                 }
                 Statement::Assign(n, add, e) => {
-                    let ty = self.place_type(n)?;
+                    let (ty, binding, through_borrow) = self.place(n)?;
                     let (actual, mode, values) = self.pack(e, n.1)?;
-                    if ty != actual || mode != Mode::Owned {
+                    if ty != actual || (*add && mode != Mode::Owned) {
                         return Err((n.1, format!("expected {ty}, found {actual}")));
                     }
                     let ids = self.cx.layouts[&ty]
                         .iter()
-                        .map(|(suffix, _)| self.local(&(format!("{}{suffix}", n.0), n.1)))
+                        .map(|(suffix, ..)| self.local(&(format!("{}{suffix}", n.0), n.1)))
                         .collect::<Result<Vec<_>>>()?;
+                    if mode != Mode::Owned {
+                        if through_borrow {
+                            return Err((
+                                n.1,
+                                "cannot replace references through borrowed storage".into(),
+                            ));
+                        }
+                        if binding != mode || ids.iter().any(|&i| !self.slots[i].rebind) {
+                            return Err((
+                                n.1,
+                                "cannot rebind immutable binding or change reference mode".into(),
+                            ));
+                        }
+                        actions.push(Action::Pin(ids, values, n.1));
+                        continue;
+                    }
                     let values = if *add {
                         if ty != "int" {
                             return Err((n.1, format!("expected int, found {ty}")));
@@ -409,11 +552,51 @@ impl Scope<'_> {
                     } else {
                         values
                     };
-                    actions.push(Action::Set(ids, values, n.1));
+                    let pins: Vec<_> = self.cx.layouts[&ty]
+                        .iter()
+                        .zip(&ids)
+                        .filter_map(|(field, &i)| (field.2 != Mode::Owned).then_some(i))
+                        .collect();
+                    if !pins.is_empty() && (through_borrow || binding != Mode::Owned) {
+                        return Err((
+                            n.1,
+                            "cannot replace references through borrowed storage".into(),
+                        ));
+                    }
+                    let mut drops = vec![];
+                    let mut required = vec![];
+                    for (d, path) in self.drops.iter().zip(&self.paths) {
+                        if !(d.start..d.start + d.len).contains(&ids[0]) && !ids.contains(&d.start)
+                        {
+                            continue;
+                        }
+                        if n.0 == *path || path.starts_with(&format!("{}.", n.0)) {
+                            if pins.contains(&d.start) {
+                                continue;
+                            }
+                            if self.slots[d.start].mode == Mode::Shared {
+                                return Err((
+                                    n.1,
+                                    "cannot replace class through immutable binding".into(),
+                                ));
+                            }
+                            drops.push(*d)
+                        } else {
+                            required.push(d.start)
+                        }
+                    }
+                    actions.push(Action::Replace(ids, values, n.1, pins, drops, required));
                 }
                 Statement::Print(s, e) => {
                     if !self.cx.program.io {
                         return Err((*s, "io.println requires @bake(std.io)".into()));
+                    }
+                    // Printing a leaf observes it even when moving it is forbidden.
+                    if let Expr::Local(n) = e
+                        && let Some(&i) = self.locals.get(&n.0)
+                    {
+                        actions.push(Action::Print(self.slots[i].ty, Value::Local(i, n.1)));
+                        continue;
                     }
                     let (ty, mode, mut values) = self.pack(e, *s)?;
                     let layout = &self.cx.layouts[&ty];
@@ -477,11 +660,13 @@ impl Scope<'_> {
                     if let Some(ann) = &self.cx.program.functions[i].result
                         && t.is_none()
                     {
-                        actions.push(Action::DiscardRecord(
-                            i,
-                            a,
-                            self.cx.layout(&ann.name)?.iter().map(|f| f.1).collect(),
-                            m,
+                        let temp = (format!("$discard{}", self.slots.len()), n.1);
+                        let ids = self.bind(&temp, &ann.name, m, false)?;
+                        let count = ids.len();
+                        actions.push(Action::Temporary(
+                            ids,
+                            vec![Value::RecordCall(i, a, count)],
+                            n.1,
                         ));
                     } else {
                         actions.push(Action::Call(i, a, t, m));
@@ -509,6 +694,8 @@ impl Scope<'_> {
                             ty: Ty::Int,
                             mode: Mode::Owned,
                             mutable: true,
+                            embedded: false,
+                            rebind: false,
                         });
                     }
                     let i = self.bind(n, &("int".into(), n.1), Mode::Owned, false)?[0];
@@ -544,12 +731,25 @@ impl Scope<'_> {
 
 pub fn resolve(p: &syntax::Program) -> Result<Vec<Function>> {
     let mut layouts = HashMap::from([
-        ("boolean".into(), vec![(String::new(), Ty::Boolean)]),
-        ("int".into(), vec![(String::new(), Ty::Int)]),
-        ("string".into(), vec![(String::new(), Ty::String)]),
+        (
+            "boolean".into(),
+            vec![(String::new(), Ty::Boolean, Mode::Owned, None)],
+        ),
+        (
+            "int".into(),
+            vec![(String::new(), Ty::Int, Mode::Owned, None)],
+        ),
+        (
+            "string".into(),
+            vec![(String::new(), Ty::String, Mode::Owned, None)],
+        ),
     ]);
     let mut names = HashSet::new();
     for r in &p.records {
+        let mut lt = HashSet::new();
+        if r.lifetimes.iter().any(|l| !lt.insert(&l.0)) {
+            return Err((r.name.1, "duplicate lifetime".into()));
+        }
         if r.name.0 == "boolean" || !names.insert(&r.name.0) {
             return Err((r.name.1, "duplicate record".into()));
         }
@@ -587,6 +787,8 @@ pub fn resolve(p: &syntax::Program) -> Result<Vec<Function>> {
             .filter(|_| result.is_none())
             .map(|t| t.name.0.clone());
         let mut scope = Scope {
+            drops: vec![],
+            paths: vec![],
             record: record.clone(),
             cx: &cx,
             locals: HashMap::new(),
@@ -603,36 +805,75 @@ pub fn resolve(p: &syntax::Program) -> Result<Vec<Function>> {
             }
         }
         for t in f.params.iter().map(|(_, t)| t).chain(f.result.iter()) {
-            if let Some((l, s)) = &t.lifetime
-                && !declared.contains(l)
-            {
-                return Err((*s, format!("undeclared lifetime @{l}")));
-            }
-        }
-        let lifetime = f
-            .result
-            .as_ref()
-            .and_then(|t| t.lifetime.as_ref())
-            .map(|l| &l.0);
-        let mut sources = vec![];
-        let mut inputs = 0;
-        for (n, t) in &f.params {
-            let slots = scope.bind(n, &t.name, t.mode, t.mode == Mode::Exclusive)?;
-            if t.mode != Mode::Owned {
-                inputs += 1;
-                if output != Mode::Owned
-                    && (output == Mode::Shared || t.mode == Mode::Exclusive)
-                    && lifetime.is_none_or(|l| t.lifetime.as_ref().map(|p| &p.0) == Some(l))
-                {
-                    sources.extend(slots);
+            for (l, s) in t.lifetime.iter().chain(&t.args) {
+                if !declared.contains(l) {
+                    return Err((*s, format!("undeclared lifetime @{l}")));
                 }
             }
         }
-        if output != Mode::Owned && (sources.is_empty() || (lifetime.is_none() && inputs != 1)) {
-            return Err((
-                span,
-                "returned reference needs an unambiguous input lifetime".into(),
-            ));
+        // Close the declared outlives relation before selecting possible sources.
+        let mut bounds = HashSet::new();
+        for ((long, _), (short, s)) in &f.bounds {
+            if !declared.contains(short) {
+                return Err((*s, format!("undeclared lifetime @{short}")));
+            }
+            bounds.insert((long, short));
+        }
+        for mid in &declared {
+            for a in &declared {
+                for b in &declared {
+                    if bounds.contains(&(*a, *mid)) && bounds.contains(&(*mid, *b)) {
+                        bounds.insert((*a, *b));
+                    }
+                }
+            }
+        }
+        let mut inputs = vec![];
+        let mut groups = HashSet::new();
+        for (n, t) in &f.params {
+            let base = scope.slots.len();
+            scope.bind(n, &t.name, t.mode, false)?;
+            for (i, (_, _, mode, life)) in instantiate(p, t, cx.layout(&t.name)?)?
+                .into_iter()
+                .enumerate()
+            {
+                if mode != Mode::Owned {
+                    let group = if t.mode != Mode::Owned {
+                        base
+                    } else {
+                        base + i
+                    };
+                    groups.insert(group);
+                    inputs.push((base + i, mode, life));
+                }
+            }
+        }
+        let mut sources = vec![];
+        let mut modes = vec![];
+        if let Some(t) = &f.result {
+            for (_, _, mode, life) in instantiate(p, t, cx.layout(&t.name)?)? {
+                modes.push(mode);
+                let mut allowed = vec![];
+                if mode != Mode::Owned {
+                    for (i, m, input) in &inputs {
+                        let matches = life.as_ref().is_none_or(|l| {
+                            input
+                                .as_ref()
+                                .is_some_and(|x| x == l || bounds.contains(&(x, l)))
+                        });
+                        if matches && (mode == Mode::Shared || *m == Mode::Exclusive) {
+                            allowed.push(*i)
+                        }
+                    }
+                    if allowed.is_empty() || (life.is_none() && groups.len() != 1) {
+                        return Err((
+                            span,
+                            "returned reference needs an unambiguous input lifetime".into(),
+                        ));
+                    }
+                }
+                sources.push(allowed);
+            }
         }
         let params = scope.slots.len();
         let body = scope.block(&f.body)?;
@@ -640,8 +881,9 @@ pub fn resolve(p: &syntax::Program) -> Result<Vec<Function>> {
             main: f.name.0 == "main",
             params,
             result,
-            output,
             sources,
+            modes,
+            drops: scope.drops,
             record: record.map_or_else(Vec::new, |name| {
                 cx.layouts[&name].iter().map(|f| f.1).collect()
             }),

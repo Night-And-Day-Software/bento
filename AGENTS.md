@@ -1,6 +1,6 @@
 # Working on Bento
 
-Read [the Bento v0.1 specification](docs/SPEC.md) before making changes. It describes a proposed language. The Rust bootstrap compiler implements the §27 MVP, records, structured control flow, and §9 ownership checks in `crates/bento-cli`. Use `nix develop` for the toolchain. Check the working tree before assuming that a crate, CLI command, or test suite exists.
+Read [the Bento v0.1 specification](docs/SPEC.md) before making changes. It describes a proposed language. The Rust bootstrap compiler implements the §27 MVP, records, structured control flow, and §9 ownership checks across the workspace crates under `crates/`. Use `nix develop` for the toolchain. Check the working tree before assuming that a crate, CLI command, or test suite exists.
 
 ## Scope and priorities
 

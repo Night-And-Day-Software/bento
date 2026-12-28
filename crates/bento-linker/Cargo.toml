@@ -1,0 +1,8 @@
+[package]
+name = "bento-linker"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+anyhow.workspace = true
+tempfile.workspace = true

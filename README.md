@@ -45,7 +45,9 @@ Run [the control-flow example](examples/ownership_flow.b) with `nix run . -- run
 - Typed locals may start uninitialized. Every path reaching a read must initialize the value. A `const` can be assigned once.
 - A `declare type` record can contain owned fields, including nested records. Moving a field leaves its siblings available. Restore all moved fields before using the whole record.
 - Stored references remain borrowed through their last reachable use. A returned reference must originate from an input. With one reference parameter, the compiler infers the lifetime. Use `@a` annotations to specify the relationship when several input lifetimes are possible.
-- Assigning through a mutable reference writes the referent. Reference rebinding, reference fields, classes with custom destructors, and unwinding remain unsupported.
+- [Mixed records](examples/ownership_records.b) can hold both owned and borrowed fields. Each returned reference retains all possible origins allowed by its lifetime. Write `@a:@b` when `@a` must outlive `@b`.
+- [Reference rebinding](examples/ownership_rebind.b) uses `r = ref mut other` on a `var`. An ordinary assignment such as `r = 3` updates the target. A `const` reference can still mutate its target if it holds exclusive access.
+- [Class destructors](crates/bento-codegen/tests/fixtures/classes.b) run before field cleanup. Classes with custom destructors require owned fields and whole-instance initialization and moves. Cleanup covers normal exits. There is no unwinding.
 
 ## Develop
 
@@ -57,4 +59,14 @@ cargo test --workspace
 cargo clippy --workspace --all-targets -- -D warnings
 ```
 
-The compiler lives in [crates/bento-cli](crates/bento-cli). Logos and Chumsky produce a syntax tree. HIR resolves names and checks calls, assignments, and returns. MIR checks moves and borrows and emits instructions for local storage and cleanup. Cranelift emits a host object that the system C compiler driver links with [the runtime helper](runtime/io.c).
+The [CLI](crates/bento-cli) handles arguments, diagnostics and execution. The [driver](crates/bento-driver) coordinates the compiler stages.
+
+| Crate | Responsibility |
+|---|---|
+| [bento-lexer](crates/bento-lexer) | Logos tokens and source spans |
+| [bento-ast](crates/bento-ast) | Syntax tree and shared source types |
+| [bento-parser](crates/bento-parser) | Chumsky grammar and syntax diagnostics |
+| [bento-hir](crates/bento-hir) | Name resolution, layout, typing and lifetime relationships |
+| [bento-mir](crates/bento-mir) | Control flow, ownership verification and cleanup |
+| [bento-codegen](crates/bento-codegen) | Verified MIR to native objects through Cranelift |
+| [bento-linker](crates/bento-linker) | Host linking with the [runtime](runtime/io.c) |

@@ -1,9 +1,7 @@
 //! Expressions use block-local registers. Values surviving a control-flow edge
 //! reside in slots. Every lexical exit explicitly ends its locals in reverse order.
-use crate::{
-    hir::{Action, Function, Slot, Value},
-    syntax::{Comparison, Error, Mode, Span, Ty},
-};
+use bento_ast::{Comparison, Error, Mode, Span, Ty};
+use bento_hir::{Action, Destructor, Function, Slot, Value};
 use std::collections::HashSet;
 pub type Reg = usize;
 pub enum Inst {
@@ -12,6 +10,9 @@ pub enum Inst {
     String(String),
     Load(usize),
     Take(usize),
+    Transfer(usize),
+    Destroy(Destructor),
+    Require(usize),
     Release(usize),
     End(usize),
     Store(usize, Reg),
@@ -38,8 +39,8 @@ pub struct Body {
     pub slots: Vec<Slot>,
     pub result_ty: Option<Ty>,
     pub record: Vec<Ty>,
-    pub output: Mode,
-    pub sources: Vec<usize>,
+    pub modes: Vec<Mode>,
+    pub sources: Vec<Vec<usize>>,
     pub code: Vec<Inst>,
     pub result: Option<Reg>,
     pub labels: Vec<usize>,
@@ -108,6 +109,7 @@ impl Builder<'_> {
     }
     fn expr(&mut self, v: &Value) -> Reg {
         match v {
+            Value::Transfer(i, s) => self.at(Inst::Transfer(*i), *s),
             Value::Local(i, s) if self.f.slots[*i].ty != Ty::String => self.at(Inst::Load(*i), *s),
             Value::Local(i, s) | Value::Move(i, s) => self.at(Inst::Take(*i), *s),
             Value::Borrow(i, s, m) => self.at(Inst::Address(*i, *m), *s),
@@ -136,6 +138,11 @@ impl Builder<'_> {
         for k in (depth..self.active.len()).rev() {
             let id = self.active[k];
             if id >= self.f.params || self.f.slots[id].mode == Mode::Owned {
+                for &d in &self.f.drops {
+                    if d.start + d.len == id + 1 && self.f.slots[d.start].mode == Mode::Owned {
+                        self.emit(Inst::Destroy(d));
+                    }
+                }
                 self.emit(Inst::End(id));
             }
         }
@@ -154,13 +161,39 @@ impl Builder<'_> {
                         self.fresh.extend(ids);
                     }
                 }
-                Action::Set(ids, values, s) => {
+                Action::Set(ids, values, s)
+                | Action::Replace(ids, values, s, ..)
+                | Action::Temporary(ids, values, s)
+                | Action::Pin(ids, values, s) => {
+                    let depth = self.active.len();
+                    if matches!(action, Action::Temporary(..)) {
+                        self.active.extend(ids);
+                        self.fresh.extend(ids);
+                    }
+
                     let regs = self.operands(values);
                     assert_eq!(regs.len(), ids.len());
-                    for (&i, r) in ids.iter().zip(regs) {
+                    if let Action::Replace(_, _, _, _, drops, required) = action {
+                        for &i in required {
+                            self.at(Inst::Require(i), *s);
+                        }
+                        // Match scope exit order, including enclosing destructors
+                        // before any of their nested fields are overwritten.
+                        for &i in ids.iter().rev() {
+                            for &d in drops {
+                                if d.start + d.len == i + 1 {
+                                    self.at(Inst::Destroy(d), *s);
+                                }
+                            }
+                        }
+                    }
+                    for (&i, r) in ids.iter().zip(regs).rev() {
                         let slot = &self.f.slots[i];
                         let first = self.fresh.remove(&i);
-                        if first && slot.mode != Mode::Owned {
+                        if (first && slot.mode != Mode::Owned)
+                            || matches!(action, Action::Pin(..))
+                            || matches!(action,Action::Replace(_,_,_,pins,..) if pins.contains(&i))
+                        {
                             self.at(Inst::Pin(i, r), *s);
                         } else {
                             if !first && slot.ty == Ty::String {
@@ -168,6 +201,10 @@ impl Builder<'_> {
                             }
                             self.at(Inst::Store(i, r), *s);
                         }
+                    }
+                    if matches!(action, Action::Temporary(..)) {
+                        self.cleanup(depth);
+                        self.active.truncate(depth);
                     }
                 }
                 Action::PrintReference(t, v) => {
@@ -180,17 +217,6 @@ impl Builder<'_> {
                     self.cleanup(0);
                     self.emit(Inst::ReturnRecord(fields));
                     terminated = true;
-                }
-                Action::DiscardRecord(i, args, types, mode) => {
-                    let base = self.call(*i, args);
-                    for (index, ty) in types.iter().enumerate().rev() {
-                        let field = self.emit(Inst::Field(base, index));
-                        if *mode == Mode::Owned && *ty == Ty::String {
-                            self.emit(Inst::Drop(field));
-                        } else {
-                            self.emit(Inst::Discard(field));
-                        }
-                    }
                 }
                 Action::Print(t, v) => {
                     let r = if let Value::Local(i, s) = v {
@@ -329,7 +355,7 @@ fn lower(f: Function) -> Result<Body, Error> {
         slots: f.slots,
         result_ty: f.result,
         record: f.record,
-        output: f.output,
+        modes: f.modes,
         sources: f.sources,
     })
 }

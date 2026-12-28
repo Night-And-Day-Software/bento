@@ -192,6 +192,33 @@ declare select<@a>(first:ref @a string, second:ref @a string):ref @a string {
 
 Infer lifetimes where possible. Begin with conservative lexical borrow checking, then introduce non-lexical lifetimes.
 
+### Bootstrap lifetime and rebinding rules
+
+A bound `@a:@b` states that `@a` outlives or equals `@b`. Bounds compose transitively. A borrow can be shortened to a lifetime it outlives. Mutable access is invariant in the stored type. The bootstrap compiler rejects replacing reference fields through borrowed storage, which prevents writing a short-lived reference into a longer-lived object.
+
+```bento
+declare type Entry<@a> { key:ref @a string; value:string }
+declare entry<@a:@b,@b>(key:ref @a string):Entry<@b> {
+    return Entry { key:ref key; value:"owned" }
+}
+```
+
+A record supplies lifetime arguments positionally in signatures. Local lifetimes are inferred. With one input borrow, a result lifetime may be elided. Each borrowed result field must derive from an input permitted by its declared lifetime and mode. At a call, all such inputs remain protected through the field's last use. Separate lifetime parameters let unrelated fields expire independently. A reference to an entire record conservatively protects its matching input leaves. See [nested records](../examples/ownership_records.b).
+
+Shared fields can be copied. Moving a record transfers its exclusive fields and owned strings. Cloning duplicates owned strings and preserves shared borrows. A record containing exclusive access cannot be cloned. Borrowed fields never release their targets.
+
+```bento
+declare update() {
+    var a = 1
+    var b = 2
+    var r = ref mut a
+    r = ref mut b
+    r += 1
+}
+```
+
+A reference-valued right-hand side rebinds a mutable binding of the same mode and type. An owned right-hand side writes through an exclusive reference. Rebinding leaves existing child borrows attached to the original target. Branches and loops retain every possible target until last use. See [runtime rebinding](../examples/ownership_rebind.b).
+
 ## 10. Types and methods
 
 ```bento
@@ -232,6 +259,12 @@ io.println(counter.get())
 ```
 
 Classes support private fields, constructors and custom destructors. Neither classes nor types imply heap allocation. No inheritance; prefer composition and traits.
+
+### Bootstrap destruction rules
+
+The bootstrap compiler accepts [class literals and a final drop declaration](../crates/bento-codegen/tests/fixtures/classes.b). A class with custom cleanup requires owned fields. Initialize it as a whole. It moves as a unit even when all fields are numeric. Field reads, cloning and in-place updates are permitted. Partial moves are rejected.
+
+On normal scope exit, process bindings in reverse declaration order. Invoke the enclosing destructor while its fields are intact, then clean up fields in reverse order. On replacement, evaluate the new value first and run the old instance's destructors before overwriting its storage. Discarded call results receive the same cleanup. Uninitialized and moved-out instances skip destruction. An abort or trap can bypass cleanup.
 
 ## 12. Enumerations
 

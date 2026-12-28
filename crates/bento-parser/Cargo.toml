@@ -1,0 +1,9 @@
+[package]
+name = "bento-parser"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+chumsky.workspace = true
+bento-ast.workspace = true
+bento-lexer.workspace = true

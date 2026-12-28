@@ -12,6 +12,18 @@ struct Loan {
     parents: Vec<usize>,
     roots: Vec<usize>,
 }
+impl Loan {
+    fn union(&mut self, other: &Loan) -> bool {
+        let before = (self.parents.len(), self.roots.len());
+        self.parents.extend(&other.parents);
+        self.parents.sort_unstable();
+        self.parents.dedup();
+        self.roots.extend(&other.roots);
+        self.roots.sort_unstable();
+        self.roots.dedup();
+        before != (self.parents.len(), self.roots.len())
+    }
+}
 #[derive(Clone, Debug, PartialEq, Eq)]
 enum Register {
     Value(Ty),
@@ -51,8 +63,7 @@ fn address(regs: &mut Regs, r: Reg) -> Result<Loan> {
     };
     Ok(l)
 }
-// Live-in sets include uses on loop back edges. A stored reference has
-// one definition (Pin). Writing through it uses the address, never rebinds it.
+// Each Pin kills the preceding definition, including on back edges.
 fn reference_uses(f: &Body) -> Result<Vec<HashSet<usize>>> {
     let mut live = vec![HashSet::new(); f.code.len() + 1];
     if !f.code.iter().any(|inst| matches!(inst, Inst::Pin(..))) {
@@ -80,7 +91,8 @@ fn reference_uses(f: &Body) -> Result<Vec<HashSet<usize>>> {
                 Inst::Pin(i, _) | Inst::End(i) => {
                     next.remove(&i);
                 }
-                Inst::Address(i, _)
+                Inst::Transfer(i)
+                | Inst::Address(i, _)
                 | Inst::Store(i, _)
                 | Inst::Release(i)
                 | Inst::Load(i)
@@ -131,30 +143,30 @@ fn check_free(
     }
     Ok(())
 }
-fn transfer_result(f: &Body, regs: &mut Regs, r: Reg, t: Ty) -> Result<()> {
-    if f.output == Mode::Owned {
+fn transfer_result(f: &Body, regs: &mut Regs, r: Reg, t: Ty, index: usize) -> Result<()> {
+    if f.modes[index] == Mode::Owned {
         return consume(regs, r, t);
     }
     let loan = address(regs, r)?;
     ensure!(
-        loan.ty == t && loan.mode == f.output,
+        loan.ty == t && loan.mode == f.modes[index],
         "reference return mismatch"
     );
     ensure!(
-        !loan.roots.is_empty() && loan.roots.iter().all(|i| f.sources.contains(i)),
+        !loan.roots.is_empty() && loan.roots.iter().all(|i| f.sources[index].contains(i)),
         "returned reference violates input lifetime or refers to a local"
     );
     Ok(())
 }
 fn finish(f: &Body, slots: &[State], regs: &mut Regs, result: Option<Reg>) -> Result<()> {
     match (f.result_ty, result) {
-        (Some(t), Some(r)) => transfer_result(f, regs, r, t)?,
+        (Some(t), Some(r)) => transfer_result(f, regs, r, t, 0)?,
         (None, None) => (),
         _ => bail!("return type mismatch"),
     }
     for (i, (slot, state)) in f.slots.iter().zip(slots).enumerate() {
         if i < f.params && slot.mode != Mode::Owned {
-            ensure!(state.live, "borrowed slot emptied");
+            ensure!(state.live || slot.embedded, "borrowed slot emptied");
         } else if slot.ty == Ty::String || slot.mode != Mode::Owned {
             ensure!(!state.maybe, "owner leaked or loan not ended");
         }
@@ -171,7 +183,14 @@ fn merge(
     if let Some(old) = incoming.get_mut(&dest) {
         let mut changed = false;
         for (a, b) in old.iter_mut().zip(slots) {
-            ensure!(a.loan == b.loan, "incompatible lexical loans at join");
+            if let Some(other) = &b.loan {
+                if let Some(current) = &mut a.loan {
+                    changed |= current.union(other);
+                } else {
+                    a.loan = Some(other.clone());
+                    changed = true;
+                }
+            }
             let next = (a.live && b.live, a.maybe || b.maybe, a.written || b.written);
             changed |= next != (a.live, a.maybe, a.written);
             (a.live, a.maybe, a.written) = next;
@@ -298,13 +317,64 @@ fn body(f: &Body, functions: &[Body], at: &mut usize) -> Result<()> {
                         _ => unreachable!(),
                     }
                 }
+                Inst::Require(i) => ensure!(
+                    slots.get(i).is_some_and(|s| s.live),
+                    "class must be initialized before field assignment"
+                ),
+                Inst::Destroy(d) => {
+                    let callee = functions.get(d.function).context("unknown destructor")?;
+                    ensure!(
+                        callee.params == d.len && d.len > 0 && d.start + d.len <= slots.len(),
+                        "invalid destructor layout"
+                    );
+                    for (i, param) in (d.start..d.start + d.len).zip(&callee.slots) {
+                        let slot = &f.slots[i];
+                        ensure!(
+                            (slot.mode == Mode::Owned
+                                || (slot.mode == Mode::Exclusive && slots[i].live))
+                                && param.mode == Mode::Exclusive
+                                && slot.ty == param.ty
+                                && slots[i].maybe == slots[d.start].maybe
+                                && slots[i].live == slots[d.start].live,
+                            "incomplete class at destruction"
+                        );
+                        check_free(&uses[pc], &slots, &regs, i, Mode::Exclusive, &slot.name)?;
+                    }
+                }
+                Inst::Transfer(i) => {
+                    let slot = f.slots.get(i).context("unknown field")?;
+                    ensure!(
+                        slot.embedded && slot.mode != Mode::Owned,
+                        "cannot move out of borrowed binding"
+                    );
+                    ensure!(slots[i].live, "use of moved binding '{}'", slot.name);
+                    check_free(&uses[pc], &slots, &regs, i, Mode::Owned, &slot.name)?;
+                    slots[i].clear();
+                    out = Some(Address(slots[i].loan.take().unwrap_or(Loan {
+                        ty: slot.ty,
+                        mode: slot.mode,
+                        parents: vec![i],
+                        roots: vec![i],
+                    })));
+                }
                 Inst::Pin(i, r) => {
                     let slot = f.slots.get(i).context("unknown alias")?;
                     let loan = address(&mut regs, r)?;
                     ensure!(
-                        !slots[i].written && slot.mode == loan.mode && slot.ty == loan.ty,
-                        "invalid reference binding"
+                        (!slots[i].written || slot.rebind)
+                            && slot.mode == loan.mode
+                            && slot.ty == loan.ty,
+                        "invalid reference binding or immutable binding"
                     );
+                    // Children still protect the old referent via their own roots.
+                    // This slot now denotes a different definition.
+                    for state in &mut slots {
+                        if let Some(l) = &mut state.loan {
+                            l.parents.retain(|&p| p != i);
+                        }
+                    }
+                    let mut loan = loan;
+                    loan.parents.retain(|&p| p != i);
                     slots[i].init();
                     slots[i].loan = Some(loan);
                 }
@@ -319,6 +389,21 @@ fn body(f: &Body, functions: &[Body], at: &mut usize) -> Result<()> {
                     let slot = f.slots.get(i).context("unknown slot")?;
                     check_free(&uses[pc], &slots, &regs, i, Mode::Exclusive, &slot.name)?;
                     let state = &mut slots[i];
+                    if slot.mode != Mode::Owned {
+                        ensure!(
+                            slot.mode == Mode::Exclusive,
+                            "invalid release or write of immutable binding '{}'",
+                            slot.name
+                        );
+                        ensure!(
+                            state.live
+                                || matches!(inst, Inst::Store(..))
+                                    && slot.ty == Ty::String
+                                    && pc > 0
+                                    && matches!(f.code[pc-1],Inst::Release(j) if j==i),
+                            "use of moved reference"
+                        );
+                    }
                     if matches!(inst, Inst::Release(_)) {
                         ensure!(
                             slot.ty == Ty::String && slot.mode != Mode::Shared,
@@ -347,8 +432,7 @@ fn body(f: &Body, functions: &[Body], at: &mut usize) -> Result<()> {
                 Inst::Call(index, ref args) => {
                     let callee = functions.get(index).context("unknown function")?;
                     ensure!(args.len() == callee.params, "argument count mismatch");
-                    let mut parents = vec![];
-                    let mut roots = vec![];
+                    let mut loans = vec![None; callee.params];
                     for (i, (&r, param)) in args.iter().zip(&callee.slots).enumerate() {
                         if param.mode == Mode::Owned {
                             consume(&mut regs, r, param.ty)?;
@@ -358,34 +442,38 @@ fn body(f: &Body, functions: &[Body], at: &mut usize) -> Result<()> {
                                 loan.mode == param.mode && loan.ty == param.ty,
                                 "reference mismatch"
                             );
-                            if callee.sources.contains(&i) {
-                                parents.extend(loan.parents);
-                                roots.extend(loan.roots);
-                            }
+                            loans[i] = Some(loan);
                         }
                     }
-                    parents.sort_unstable();
-                    parents.dedup();
-                    roots.sort_unstable();
-                    roots.dedup();
-                    let returned = |ty| {
-                        if callee.output == Mode::Owned {
-                            Value(ty)
-                        } else {
-                            Address(Loan {
-                                mode: callee.output,
-                                ty,
-                                parents: parents.clone(),
-                                roots: roots.clone(),
-                            })
+                    let returned = |index: usize, ty| {
+                        let mode = callee.modes[index];
+                        if mode == Mode::Owned {
+                            return Value(ty);
                         }
+                        let mut result = Loan {
+                            ty,
+                            mode,
+                            parents: vec![],
+                            roots: vec![],
+                        };
+                        for &source in &callee.sources[index] {
+                            if let Some(loan) = &loans[source] {
+                                result.union(loan);
+                            }
+                        }
+                        Address(result)
                     };
                     if !callee.record.is_empty() {
                         out = Some(Record(
-                            callee.record.iter().map(|&ty| Some(returned(ty))).collect(),
+                            callee
+                                .record
+                                .iter()
+                                .enumerate()
+                                .map(|(i, &ty)| Some(returned(i, ty)))
+                                .collect(),
                         ));
                     } else {
-                        out = callee.result_ty.map(returned);
+                        out = callee.result_ty.map(|ty| returned(0, ty));
                     }
                 }
                 Inst::ReadRef(r) => {
@@ -418,8 +506,8 @@ fn body(f: &Body, functions: &[Body], at: &mut usize) -> Result<()> {
                         !f.record.is_empty() && fields.len() == f.record.len(),
                         "record result mismatch"
                     );
-                    for (&r, &ty) in fields.iter().zip(&f.record) {
-                        transfer_result(f, &mut regs, r, ty)?;
+                    for (index, (&r, &ty)) in fields.iter().zip(&f.record).enumerate() {
+                        transfer_result(f, &mut regs, r, ty, index)?;
                     }
                     finish(f, &slots, &mut regs, None)?;
                     break;
@@ -476,7 +564,7 @@ pub(super) fn program(functions: &[Body]) -> std::result::Result<(), Error> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{hir, mir, syntax};
+    use {crate as mir, bento_hir as hir, bento_parser as syntax};
 
     fn corrupt(source: &str, edit: impl FnOnce(&mut Body), expected: &str) {
         let ast = syntax::parse(source).unwrap();
@@ -484,6 +572,34 @@ mod tests {
         edit(&mut bodies[0]);
         let err = program(&bodies).unwrap_err().1;
         assert!(format!("{err:#}").contains(expected), "{err:#}");
+    }
+
+    #[test]
+    fn malformed_transfers_and_destruction() {
+        corrupt(
+            "declare main() { var x = 0 }",
+            |f| f.code.insert(2, Inst::Transfer(0)),
+            "cannot move out",
+        );
+        corrupt(
+            "declare main() { var x = 0; const p = ref x }",
+            |f| {
+                f.code.insert(4, Inst::Address(0, Mode::Shared));
+                f.code.insert(5, Inst::Pin(1, 4));
+            },
+            "immutable binding",
+        );
+        corrupt(
+            "declare main() { const c = C { n:1 } }\ndeclare class C { n:int; declare drop(self:ref mut Self) {} }",
+            |f| {
+                for inst in &mut f.code {
+                    if let Inst::Destroy(d) = inst {
+                        d.len += 1;
+                    }
+                }
+            },
+            "invalid destructor layout",
+        );
     }
 
     #[test]

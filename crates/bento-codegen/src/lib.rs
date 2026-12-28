@@ -1,8 +1,6 @@
-use crate::{
-    mir::{self, Inst},
-    syntax::{Comparison, Mode, Ty},
-};
 use anyhow::{Result, anyhow};
+use bento_ast::{Comparison, Mode, Ty};
+use bento_mir::{self as mir, Inst};
 use cranelift_codegen::{
     ir::{
         AbiParam, InstBuilder, MemFlags, StackSlotData, StackSlotKind, TrapCode, condcodes::IntCC,
@@ -68,7 +66,7 @@ pub fn object(program: &mir::Program) -> Result<Vec<u8>> {
         let blocks: Vec<_> = f.labels.iter().map(|_| b.create_block()).collect();
         let mut slots = Vec::new();
         for (i, slot) in f.slots.iter().enumerate() {
-            let address = if slot.mode == Mode::Owned {
+            let address = if slot.mode == Mode::Owned || i >= f.params {
                 let stack = b.create_sized_stack_slot(StackSlotData::new(
                     StackSlotKind::ExplicitSlot,
                     8,
@@ -89,10 +87,82 @@ pub fn object(program: &mir::Program) -> Result<Vec<u8>> {
             };
             slots.push(address);
         }
+        let mut initialized = vec![None; slots.len()];
+        for inst in &f.code {
+            if let Inst::Destroy(d) = inst
+                && f.slots[d.start].mode == Mode::Owned
+                && initialized[d.start].is_none()
+            {
+                let flag = b.create_sized_stack_slot(StackSlotData::new(
+                    StackSlotKind::ExplicitSlot,
+                    8,
+                    3,
+                ));
+                let value = b.ins().iconst(types::I64, i64::from(d.start < f.params));
+                b.ins().stack_store(value, flag, 0);
+                initialized[d.start] = Some(flag);
+            }
+        }
+        let one = b.ins().iconst(types::I64, 1);
         let mut regs: Vec<Option<cranelift_codegen::ir::Value>> = vec![];
         for inst in &f.code {
             let get = |i: usize| regs[i].expect("MIR used a void instruction as a value");
+            let target = match *inst {
+                Inst::Load(i)
+                | Inst::Take(i)
+                | Inst::Transfer(i)
+                | Inst::Address(i, _)
+                | Inst::Release(i)
+                | Inst::Store(i, _)
+                | Inst::End(i) => {
+                    if i >= f.params
+                        && f.slots[i].mode != Mode::Owned
+                        && !matches!(inst, Inst::End(_))
+                    {
+                        b.ins().load(types::I64, MemFlags::new(), slots[i], 0)
+                    } else {
+                        slots[i]
+                    }
+                }
+                _ => zero,
+            };
+            // Nested classes can share their first leaf. Its flag stays live
+            // through all enclosing and nested destructors until the leaf ends.
+            if let Inst::End(i) | Inst::Take(i) = *inst
+                && let Some(flag) = initialized[i]
+            {
+                b.ins().stack_store(zero, flag, 0);
+            }
             let value = match *inst {
+                Inst::Require(_) => None,
+                Inst::Destroy(d) if f.slots[d.start].mode == Mode::Exclusive => {
+                    // Replacing a borrowed instance runs its destructor on the
+                    // caller's storage. The caller retains its initialization flag.
+                    let mut args = Vec::with_capacity(d.len);
+                    for (i, &slot) in slots.iter().enumerate().skip(d.start).take(d.len) {
+                        args.push(if i < f.params {
+                            slot
+                        } else {
+                            b.ins().load(types::I64, MemFlags::new(), slot, 0)
+                        });
+                    }
+                    let callee = module.declare_func_in_func(declarations[d.function].0, b.func);
+                    b.ins().call(callee, &args);
+                    None
+                }
+                Inst::Destroy(d) => {
+                    let flag = initialized[d.start].unwrap();
+                    let live = b.ins().stack_load(types::I64, flag, 0);
+                    let run = b.create_block();
+                    let after = b.create_block();
+                    b.ins().brif(live, run, &[], after, &[]);
+                    b.switch_to_block(run);
+                    let callee = module.declare_func_in_func(declarations[d.function].0, b.func);
+                    b.ins().call(callee, &slots[d.start..d.start + d.len]);
+                    b.ins().jump(after, &[]);
+                    b.switch_to_block(after);
+                    None
+                }
                 Inst::Label(l) => {
                     b.switch_to_block(blocks[l]);
                     None
@@ -145,37 +215,40 @@ pub fn object(program: &mir::Program) -> Result<Vec<u8>> {
                     Some(b.ins().uextend(types::I64, flag))
                 }
                 Inst::Pin(i, r) => {
-                    slots[i] = get(r);
+                    b.ins().store(MemFlags::new(), get(r), slots[i], 0);
                     None
                 }
                 Inst::Discard(_) => None,
                 Inst::Load(i) | Inst::Take(i) => {
-                    let value = b.ins().load(types::I64, MemFlags::new(), slots[i], 0);
+                    let value = b.ins().load(types::I64, MemFlags::new(), target, 0);
                     if matches!(inst, Inst::Take(_)) && f.slots[i].ty == Ty::String {
-                        b.ins().store(MemFlags::new(), zero, slots[i], 0);
+                        b.ins().store(MemFlags::new(), zero, target, 0);
                     }
                     Some(value)
                 }
                 Inst::End(i) if f.slots[i].mode != Mode::Owned || f.slots[i].ty != Ty::String => {
                     None
                 }
-                Inst::Release(i) | Inst::End(i) => {
+                Inst::Release(_) | Inst::End(_) => {
                     // A moved or never initialized string has a null drop flag.
-                    let ptr = b.ins().load(types::I64, MemFlags::new(), slots[i], 0);
+                    let ptr = b.ins().load(types::I64, MemFlags::new(), target, 0);
                     let drop_block = b.create_block();
                     let after = b.create_block();
                     b.ins().brif(ptr, drop_block, &[], after, &[]);
                     b.switch_to_block(drop_block);
                     let release = module.declare_func_in_func(drop_string, b.func);
                     b.ins().call(release, &[ptr]);
-                    b.ins().store(MemFlags::new(), zero, slots[i], 0);
+                    b.ins().store(MemFlags::new(), zero, target, 0);
                     b.ins().jump(after, &[]);
                     b.switch_to_block(after);
                     None
                 }
-                Inst::Address(i, _) => Some(slots[i]),
+                Inst::Address(..) | Inst::Transfer(_) => Some(target),
                 Inst::Store(i, r) => {
-                    b.ins().store(MemFlags::new(), get(r), slots[i], 0);
+                    if let Some(flag) = initialized[i] {
+                        b.ins().stack_store(one, flag, 0);
+                    }
+                    b.ins().store(MemFlags::new(), get(r), target, 0);
                     None
                 }
                 Inst::String(ref text) => {
@@ -254,10 +327,13 @@ pub fn object(program: &mir::Program) -> Result<Vec<u8>> {
 
 #[cfg(test)]
 mod tests {
-    use crate::{hir, mir, syntax};
     use std::{fs, process::Command};
+    use {bento_hir as hir, bento_mir as mir, bento_parser as syntax};
 
     fn trace(source: &str) -> std::process::Output {
+        trace_program(source, false)
+    }
+    fn trace_program(source: &str, reads: bool) -> std::process::Output {
         let ast = syntax::parse(source).unwrap();
         let program = mir::check(hir::resolve(&ast).unwrap()).unwrap();
         let dir = tempfile::tempdir().unwrap();
@@ -271,6 +347,7 @@ mod tests {
         .unwrap();
         let status = Command::new(std::env::var_os("CC").unwrap_or_else(|| "cc".into()))
             .current_dir(root)
+            .args(reads.then_some("-DTRACE_READS"))
             .args(["program.o", "trace.c", "-o", "program"])
             .status()
             .unwrap();
@@ -278,6 +355,68 @@ mod tests {
         let result = Command::new(root.join("program")).output().unwrap();
         assert!(result.status.success(), "{result:?}");
         result
+    }
+
+    #[test]
+    fn mixed_record_cleanup() {
+        let result = trace_program(include_str!("../../../examples/ownership_records.b"), true);
+        assert_eq!(
+            String::from_utf8(result.stderr).unwrap(),
+            "+0 key
++1 other
++2 owned
+=1 other
++3 changed
+-1 other
+=0 key
+=2 owned
++4 owned
+-4 owned
+-2 owned
+-3 changed
+-0 key
+"
+        );
+    }
+
+    #[test]
+    fn class_drops_precede_field_release() {
+        let result = trace_program(include_str!("../tests/fixtures/classes.b"), true);
+        assert_eq!(
+            result.stdout,
+            b"second\ngroup\nnested\nlocal\nresult\nloop\nloop\nfirst\nthird\n"
+        );
+        assert_eq!(
+            String::from_utf8(result.stderr).unwrap(),
+            "+0 first
++1 second
++2 third
+=1 second
+-1 second
++3 nested
++4 group
+=4 group
+-4 group
+=3 nested
+-3 nested
++5 local
++6 result
+=5 local
+-5 local
+=6 result
+-6 result
++7 loop
+=7 loop
+-7 loop
++8 loop
+=8 loop
+-8 loop
+=0 first
+-0 first
+=2 third
+-2 third
+"
+        );
     }
 
     #[test]

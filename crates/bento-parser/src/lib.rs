@@ -1,188 +1,6 @@
+use bento_ast::*;
+use bento_lexer::Token;
 use chumsky::{input::ValueInput, prelude::*};
-use logos::Logos;
-
-pub type Span = SimpleSpan<usize>;
-pub type Error = (Span, String);
-pub type Name = (String, Span);
-
-#[derive(Logos, Clone, Debug, PartialEq)]
-#[logos(skip r"[ \t\r]+", skip r"--([^\[\n][^\n]*)?")]
-enum Token {
-    #[token("--[", block_comment)]
-    Comment,
-
-    #[token("true")]
-    True,
-    #[token("false")]
-    False,
-    #[token("if")]
-    If,
-    #[token("else")]
-    Else,
-    #[token("while")]
-    While,
-    #[token("loop")]
-    Loop,
-    #[token("for")]
-    For,
-    #[token("in")]
-    In,
-    #[token("break")]
-    Break,
-    #[token("continue")]
-    Continue,
-    #[token("type")]
-    Type,
-    #[token("pub")]
-    Pub,
-    #[token("@")]
-    At,
-    #[token("..")]
-    Range,
-    #[token("..=")]
-    Inclusive,
-    #[token("==")]
-    Equal,
-    #[token("!=")]
-    NotEqual,
-    #[token("<")]
-    Less,
-    #[token(">")]
-    Greater,
-    #[token("<=")]
-    Le,
-    #[token(">=")]
-    Ge,
-    #[token("@bake")]
-    Bake,
-    #[token("declare")]
-    Declare,
-    #[token("const")]
-    Const,
-    #[token("var")]
-    Var,
-    #[token("return")]
-    Return,
-    #[token("ref")]
-    Ref,
-    #[token("mut")]
-    Mut,
-    #[token("move")]
-    Move,
-    #[token("string")]
-    Str,
-    #[regex(r#""[^"\\\n\r\x00]*""#, |l| l.slice()[1..l.slice().len()-1].to_owned())]
-    Text(String),
-    #[token("int")]
-    Int,
-    #[regex("[a-zA-Z_][a-zA-Z0-9_]*", |l| l.slice().to_owned())]
-    Id(String),
-    #[regex("[0-9]+", |l| l.slice().parse::<i64>().ok())]
-    Number(i64),
-    #[token("(")]
-    Open,
-    #[token(")")]
-    Close,
-    #[token("{")]
-    Begin,
-    #[token("}")]
-    End,
-    #[token(":")]
-    Colon,
-    #[token(",")]
-    Comma,
-    #[token(".")]
-    Dot,
-    #[token("+")]
-    Plus,
-    #[token("+=")]
-    AddAssign,
-    #[token("=")]
-    Assign,
-    #[token(";")]
-    #[token("\n")]
-    Sep,
-}
-
-fn block_comment(lexer: &mut logos::Lexer<'_, Token>) -> logos::FilterResult<(), ()> {
-    if let Some(end) = lexer.remainder().find("]--") {
-        lexer.bump(end + 3);
-        logos::FilterResult::Skip
-    } else {
-        logos::FilterResult::Error(())
-    }
-}
-
-#[derive(Clone, Copy)]
-pub enum Comparison {
-    Eq,
-    Ne,
-    Lt,
-    Gt,
-    Le,
-    Ge,
-}
-#[derive(Clone)]
-pub struct Annotation {
-    pub name: Name,
-    pub mode: Mode,
-    pub lifetime: Option<Name>,
-}
-pub struct Record {
-    pub name: Name,
-    pub fields: Vec<(Name, Annotation)>,
-}
-pub struct Program {
-    pub records: Vec<Record>,
-    pub io: bool,
-    pub functions: Vec<Function>,
-}
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Ty {
-    Boolean,
-    Int,
-    String,
-}
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Mode {
-    Owned,
-    Shared,
-    Exclusive,
-}
-pub struct Function {
-    pub name: Name,
-    pub lifetimes: Vec<Name>,
-    pub params: Vec<(Name, Annotation)>,
-    pub result: Option<Annotation>,
-    pub body: Vec<Statement>,
-}
-pub enum Statement {
-    Bind(bool, Name, Option<Annotation>, Option<Expr>),
-    If(Expr, Vec<Statement>, Vec<Statement>),
-    While(Option<Expr>, Vec<Statement>),
-    For(Name, Expr, Expr, bool, Vec<Statement>),
-    Jump(Span, bool),
-    Block(Vec<Statement>),
-    Assign(Name, bool, Expr),
-    Print(Span, Expr),
-    Return(Span, Option<Expr>),
-    Call(Name, Vec<Expr>),
-}
-#[derive(Clone)]
-pub enum Expr {
-    Boolean(bool),
-    Record(Name, Vec<(Name, Expr)>),
-    Compare(Comparison, Box<Expr>, Box<Expr>),
-    String(String),
-    Clone(Name),
-    Move(Name),
-    Borrow(Name, Mode),
-    Number(i64),
-    Local(Name),
-    Add(Box<Expr>, Box<Expr>),
-    Call(Name, Vec<Expr>),
-}
-
 fn parser<'a, I>() -> impl Parser<'a, I, Program, extra::Err<Simple<'a, Token>>>
 where
     I: ValueInput<'a, Token = Token, Span = Span>,
@@ -201,12 +19,22 @@ where
         select! {Id(n)=>n},
     ))
     .map_with(|n, e| (n, e.span()));
+    let arguments = lifetime
+        .clone()
+        .separated_by(just(Comma))
+        .at_least(1)
+        .collect::<Vec<_>>()
+        .delimited_by(just(Less), just(Greater))
+        .or_not()
+        .boxed();
     let annotation = just(Colon)
         .ignore_then(borrow.clone().then(lifetime.clone().or_not()).or_not())
         .then(ty)
-        .map(|(spec, name)| {
+        .then(arguments.clone())
+        .map(|((spec, name), args)| {
             let (mode, lifetime) = spec.unwrap_or((Mode::Owned, None));
             Annotation {
+                args: args.unwrap_or_default(),
                 name,
                 mode,
                 lifetime,
@@ -376,37 +204,75 @@ where
         .collect()
         .delimited_by(just(Open), just(Close));
     let lifetimes = lifetime
+        .clone()
+        .then(just(Colon).ignore_then(lifetime).or_not())
         .separated_by(just(Comma))
         .at_least(1)
-        .collect()
+        .collect::<Vec<_>>()
         .delimited_by(just(Less), just(Greater))
         .or_not();
     let function = name
         .then(lifetimes)
         .then(params)
         .then(annotation.or_not())
-        .then(body)
-        .map(|((((name, lt), params), result), body)| Function {
-            name,
-            lifetimes: lt.unwrap_or_default(),
-            params,
-            result,
-            body,
-        });
+        .then(body.clone())
+        .map(|((((name, lt), params), result), body)| {
+            let lt = lt.unwrap_or_default();
+            Function {
+                bounds: lt
+                    .iter()
+                    .filter_map(|(a, b)| Some((a.clone(), b.clone()?)))
+                    .collect(),
+                name,
+                lifetimes: lt.into_iter().map(|x| x.0).collect(),
+                params,
+                result,
+                body,
+            }
+        })
+        .boxed();
+    let drop_body = just(Declare)
+        .ignore_then(word("drop"))
+        .then_ignore(just(Open))
+        .then_ignore(word("self"))
+        .then_ignore(just(Colon))
+        .then_ignore(just(Ref))
+        .then_ignore(just(Mut))
+        .then_ignore(word("Self"))
+        .then_ignore(just(Close))
+        .ignore_then(body)
+        .boxed();
+    let fields = just(Pub)
+        .or_not()
+        .ignore_then(param)
+        .separated_by(sep.clone().at_least(1))
+        .at_least(1)
+        .allow_leading()
+        .collect::<Vec<_>>()
+        .boxed();
     let record = just(Type)
-        .ignore_then(name)
-        .then(
-            just(Pub)
-                .or_not()
-                .ignore_then(param)
-                .separated_by(sep.clone().at_least(1))
-                .at_least(1)
-                .allow_leading()
-                .allow_trailing()
-                .collect()
-                .delimited_by(just(Begin), just(End)),
-        )
-        .map(|(name, fields)| Record { name, fields });
+        .to(false)
+        .or(word("class").to(true))
+        .then(name)
+        .then(arguments)
+        .then_ignore(just(Begin))
+        .then(fields)
+        .then(sep.clone().at_least(1).ignore_then(drop_body).or_not())
+        .then_ignore(sep.clone())
+        .then_ignore(just(End))
+        .filter(|((((class, _), _), _), drop)| *class || drop.is_none())
+        .map(|((((_, name), lt), fields), drop)| {
+            (
+                Record {
+                    name,
+                    fields,
+                    lifetimes: lt.unwrap_or_default(),
+                    destructor: None,
+                },
+                drop,
+            )
+        })
+        .boxed();
     let item = just(Declare)
         .then(just(Pub).or_not())
         .ignore_then(record.map(Ok).or(function.map(Err)));
@@ -432,7 +298,29 @@ where
             };
             for item in items {
                 match item {
-                    Ok(r) => p.records.push(r),
+                    Ok((mut r, drop)) => {
+                        if let Some(body) = drop {
+                            let span = r.name.1;
+                            r.destructor = Some(p.functions.len());
+                            p.functions.push(Function {
+                                name: (format!("$drop_{}", r.name.0), span),
+                                lifetimes: vec![],
+                                bounds: vec![],
+                                params: vec![(
+                                    ("self".into(), span),
+                                    Annotation {
+                                        name: r.name.clone(),
+                                        mode: Mode::Exclusive,
+                                        lifetime: None,
+                                        args: vec![],
+                                    },
+                                )],
+                                result: None,
+                                body,
+                            });
+                        }
+                        p.records.push(r)
+                    }
                     Err(f) => p.functions.push(f),
                 }
             }
@@ -441,23 +329,7 @@ where
 }
 
 pub fn parse(source: &str) -> Result<Program, Error> {
-    let tokens = Token::lexer(source)
-        .spanned()
-        .map(|(t, s)| {
-            let span: Span = s.into();
-            t.map(|t| (t, span)).map_err(|_| {
-                (
-                    span,
-                    if &source[span.start..span.end] == "--[" {
-                        "unterminated multiline comment"
-                    } else {
-                        "invalid token or out-of-range integer"
-                    }
-                    .into(),
-                )
-            })
-        })
-        .collect::<Result<Vec<_>, Error>>()?;
+    let tokens = bento_lexer::lex(source)?;
     let eof = (source.len()..source.len()).into();
     parser()
         .parse(tokens.as_slice().map(eof, |(t, s)| (t, s)))
