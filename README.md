@@ -1,25 +1,25 @@
 # Bento
 
-Bento is an experimental ahead-of-time compiler. The Rust bootstrap compiler implements the [§27 example](examples/mvp.b) from the [proposed language specification](docs/SPEC.md).
+Bento is an experimental ahead-of-time compiler. The Rust bootstrap compiler implements the [§27 example](bento/examples/mvp.b) from the [proposed language specification](bento/docs/SPEC.md).
 
 ## Run the example
 
 With Nix flakes enabled, run these commands from the repository root.
 
 ```sh
-nix run . -- check examples/mvp.b
-nix run . -- run examples/mvp.b
+nix run ./nix -- check bento/examples/mvp.b
+nix run ./nix -- run bento/examples/mvp.b
 ```
 
 The second command compiles and runs the program, which prints `35`. To keep the native executable, use the packaged compiler directly.
 
 ```sh
-nix build
-./result/bin/bento build examples/mvp.b -o mvp
+nix build ./nix
+./result/bin/bento build bento/examples/mvp.b -o mvp
 ./mvp
 ```
 
-Without `-o`, `build` writes the executable beside the source with the platform executable extension. Cargo compiles the [Rust runtime](runtime/io.rs) once and embeds its object file in Bento. Generated programs use libc for output and allocation. The Nix package provides the platform linker driver. Set `CC` to override it. Building Bento programs requires no Rust toolchain.
+Without `-o`, `build` writes the executable beside the source with the platform executable extension. Cargo compiles the [Rust runtime](bento/runtime/io.rs) once and embeds its object file in Bento. Generated programs use libc for output and allocation. The Nix package provides the platform linker driver. Set `CC` to override it. Building Bento programs requires no Rust toolchain.
 
 ## Implemented subset
 
@@ -31,28 +31,29 @@ Without `-o`, `build` writes the executable beside the source with the platform 
 
 ## Ownership and borrowing
 
-See the [ownership audit](docs/OWNERSHIP_AUDIT.md) for verified behavior, test evidence, and known gaps.
+See the [ownership audit](bento/docs/OWNERSHIP_AUDIT.md) for verified behavior, test evidence, and known gaps.
 
-Run the [§9 example](examples/ownership.b) with `nix run . -- run examples/ownership.b`. The shared borrow leaves the message available to its owner. The mutable borrow lets `increment` update the caller's integer to `11`.
+Run the [§9 example](bento/examples/ownership.b) with `nix run ./nix -- run bento/examples/ownership.b`. The shared borrow leaves the message available to its owner. The mutable borrow lets `increment` update the caller's integer to `11`.
 
 - Ordinary integer reads copy. Explicit `move` transfers even an integer, making its previous binding unavailable until reinitialized. Owned strings move on assignment, by-value calls, and return. Use `move message` for an explicit transfer or `message.clone()` for an independent copy.
 - A call can take multiple shared references to a binding or one exclusive `ref mut` reference. Only mutable bindings can be borrowed exclusively. A borrow starts when its argument is evaluated and lasts through the call, including subsequent argument evaluation.
 - `io.println(message)` reads the binding without consuming it. Printing `move message` consumes it. Overwriting an owned string releases its old value. Remaining owners are released in reverse declaration order when their block exits, including jumps and returns.
 - Both `"Hello"` and `string.new("Hello")` currently allocate owned UTF-8 strings. The runtime uses NUL-terminated strings. Embedded NULs, escapes, and multiline literals are unsupported.
 
-Run [the control-flow example](examples/ownership_flow.b) with `nix run . -- run examples/ownership_flow.b`. It selects a reference, moves individual record fields, initializes a result along both branches and cleans up temporary strings on loop exits.
+Run [the control-flow example](bento/examples/ownership_flow.b) with `nix run ./nix -- run bento/examples/ownership_flow.b`. It selects a reference, moves individual record fields, initializes a result along both branches and cleans up temporary strings on loop exits.
 
 - Typed locals may start uninitialized. Every path reaching a read must initialize the value. A `const` can be assigned once.
 - A `declare type` record can contain owned fields, including nested records. Moving a field leaves its siblings available. Restore all moved fields before using the whole record.
 - Stored references remain borrowed through their last reachable use. A returned reference must originate from an input. With one reference parameter, the compiler infers the lifetime. Use `@a` annotations to specify the relationship when several input lifetimes are possible.
-- [Mixed records](examples/ownership_records.b) can hold both owned and borrowed fields. Each returned reference retains all possible origins allowed by its lifetime. Write `@a:@b` when `@a` must outlive `@b`.
-- [Reference rebinding](examples/ownership_rebind.b) uses `r = ref mut other` on a `var`. An ordinary assignment such as `r = 3` updates the target. A `const` reference can still mutate its target if it holds exclusive access.
-- [Class destructors](crates/bento-codegen/tests/fixtures/classes.b) run before field cleanup. Classes with custom destructors require owned fields and whole-instance initialization and moves. Cleanup covers normal exits. There is no unwinding.
+- [Mixed records](bento/examples/ownership_records.b) can hold both owned and borrowed fields. Each returned reference retains all possible origins allowed by its lifetime. Write `@a:@b` when `@a` must outlive `@b`.
+- [Reference rebinding](bento/examples/ownership_rebind.b) uses `r = ref mut other` on a `var`. An ordinary assignment such as `r = 3` updates the target. A `const` reference can still mutate its target if it holds exclusive access.
+- [Class destructors](bento/src/bento-codegen/tests/fixtures/classes.b) run before field cleanup. Classes with custom destructors require owned fields and whole-instance initialization and moves. Cleanup covers normal exits. There is no unwinding.
 
 ## Develop
 
 ```sh
-nix develop
+nix develop ./nix
+cd bento
 cargo run -- run examples/mvp.b
 cargo fmt --all -- --check
 rustfmt --edition 2024 --check runtime/io.rs runtime/trace.rs
@@ -60,14 +61,14 @@ cargo test --workspace
 cargo clippy --workspace --all-targets -- -D warnings
 ```
 
-The [CLI](crates/bento-cli) handles arguments, diagnostics and execution. The [driver](crates/bento-driver) coordinates the compiler stages.
+The [CLI](bento/src/bento-cli) handles arguments, diagnostics and execution. The [driver](bento/src/bento-driver) coordinates the compiler stages.
 
 | Crate | Responsibility |
 |---|---|
-| [bento-lexer](crates/bento-lexer) | Logos tokens and source spans |
-| [bento-ast](crates/bento-ast) | Syntax tree and shared source types |
-| [bento-parser](crates/bento-parser) | Chumsky grammar and syntax diagnostics |
-| [bento-hir](crates/bento-hir) | Name resolution, layout, typing and lifetime relationships |
-| [bento-mir](crates/bento-mir) | Control flow, ownership verification and cleanup |
-| [bento-codegen](crates/bento-codegen) | Verified MIR to native objects through Cranelift |
-| [bento-linker](crates/bento-linker) | Host linking with the [runtime](runtime/io.rs) |
+| [bento-lexer](bento/src/bento-lexer) | Logos tokens and source spans |
+| [bento-ast](bento/src/bento-ast) | Syntax tree and shared source types |
+| [bento-parser](bento/src/bento-parser) | Chumsky grammar and syntax diagnostics |
+| [bento-hir](bento/src/bento-hir) | Name resolution, layout, typing and lifetime relationships |
+| [bento-mir](bento/src/bento-mir) | Control flow, ownership verification and cleanup |
+| [bento-codegen](bento/src/bento-codegen) | Verified MIR to native objects through Cranelift |
+| [bento-linker](bento/src/bento-linker) | Host linking with the [runtime](bento/runtime/io.rs) |

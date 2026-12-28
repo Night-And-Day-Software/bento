@@ -262,7 +262,7 @@ Classes support private fields, constructors and custom destructors. Neither cla
 
 ### Bootstrap destruction rules
 
-The bootstrap compiler accepts [class literals and a final drop declaration](../crates/bento-codegen/tests/fixtures/classes.b). A class with custom cleanup requires owned fields. Initialize it as a whole. It moves as a unit even when all fields are numeric. Field reads, cloning and in-place updates are permitted. Partial moves are rejected.
+The bootstrap compiler accepts [class literals and a final drop declaration](../src/bento-codegen/tests/fixtures/classes.b). A class with custom cleanup requires owned fields. Initialize it as a whole. It moves as a unit even when all fields are numeric. Field reads, cloning and in-place updates are permitted. Partial moves are rejected.
 
 On normal scope exit, process bindings in reverse declaration order. Invoke the enclosing destructor while its fields are intact, then clean up fields in reverse order. On replacement, evaluate the new value first and run the old instance's destructors before overwriting its storage. Discarded call results receive the same cleanup. Uninitialized and moved-out instances skip destruction. An abort or trap can bypass cleanup.
 
@@ -482,10 +482,13 @@ Additional proposed dependencies: `cranelift-native`, `object`, `rustc-hash`, an
 
 ## 23. Repository structure
 
+The proposed layout below is relative to the repository root. The Cargo workspace lives in `bento/` and the flake in `nix/`. Some crates and documentation are planned for later milestones.
+
 ```text
 bento/
 ├── Cargo.toml
-├── crates/
+├── Cargo.lock
+├── src/
 │   ├── bento-cli/
 │   ├── bento-driver/
 │   ├── bento-span/

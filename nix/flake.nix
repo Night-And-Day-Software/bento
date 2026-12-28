@@ -18,12 +18,12 @@
           pname = "bento";
           version = "0.1.0";
           src = pkgs.lib.fileset.toSource {
-            root = ./.;
+            root = ../bento;
             fileset = pkgs.lib.fileset.unions [
-              ./Cargo.toml ./Cargo.lock ./crates ./runtime ./examples
+              ../bento/Cargo.toml ../bento/Cargo.lock ../bento/src ../bento/runtime ../bento/examples
             ];
           };
-          cargoLock.lockFile = ./Cargo.lock;
+          cargoLock.lockFile = ../bento/Cargo.lock;
           buildType = "debug";
           nativeBuildInputs = [ pkgs.makeWrapper ];
           postInstall = ''
