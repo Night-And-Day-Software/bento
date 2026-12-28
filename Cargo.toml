@@ -1,5 +1,5 @@
 [workspace]
-members = ["crates/bento-*"]
+members = ["bento/bento-*"]
 resolver = "3"
 
 [workspace.package]
@@ -7,14 +7,14 @@ version = "0.1.0"
 edition = "2024"
 
 [workspace.dependencies]
-bento-ast = { path = "crates/bento-ast" }
-bento-lexer = { path = "crates/bento-lexer" }
-bento-parser = { path = "crates/bento-parser" }
-bento-hir = { path = "crates/bento-hir" }
-bento-mir = { path = "crates/bento-mir" }
-bento-codegen = { path = "crates/bento-codegen" }
-bento-linker = { path = "crates/bento-linker" }
-bento-driver = { path = "crates/bento-driver" }
+bento-ast = { path = "bento/bento-ast" }
+bento-lexer = { path = "bento/bento-lexer" }
+bento-parser = { path = "bento/bento-parser" }
+bento-hir = { path = "bento/bento-hir" }
+bento-mir = { path = "bento/bento-mir" }
+bento-codegen = { path = "bento/bento-codegen" }
+bento-linker = { path = "bento/bento-linker" }
+bento-driver = { path = "bento/bento-driver" }
 anyhow = "1"
 ariadne = "0.5"
 chumsky = { version = "0.10", default-features = false, features = ["std"] }
