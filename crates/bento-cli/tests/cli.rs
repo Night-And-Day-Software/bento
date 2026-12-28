@@ -205,3 +205,27 @@ fn borrowed_values_cannot_escape() {
         assert!(String::from_utf8_lossy(&result.stderr).contains("cannot move out of borrowed"));
     }
 }
+
+#[test]
+fn runtime_prints_scalars_and_independent_utf8_clones() {
+    let result = invoke(
+        "run",
+        r#"@bake(std.io)
+declare main() {
+    io.println(0)
+    io.println(9223372036854775807)
+    io.println(true)
+    io.println(false)
+    var text = "Bento 🍱 100%"
+    const copy = text.clone()
+    text = ""
+    io.println(text)
+    io.println(copy)
+}"#,
+    );
+    assert!(result.status.success(), "{result:?}");
+    assert_eq!(
+        result.stdout,
+        "0\n9223372036854775807\ntrue\nfalse\n\nBento 🍱 100%\n".as_bytes()
+    );
+}

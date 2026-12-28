@@ -339,16 +339,12 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let root = dir.path();
         fs::write(root.join("program.o"), super::object(&program).unwrap()).unwrap();
-        fs::write(root.join("io.c"), include_str!("../../../runtime/io.c")).unwrap();
-        fs::write(
-            root.join("trace.c"),
-            include_str!("../tests/fixtures/trace.c"),
-        )
-        .unwrap();
-        let status = Command::new(std::env::var_os("CC").unwrap_or_else(|| "cc".into()))
+        let status = Command::new(std::env::var_os("RUSTC").unwrap_or_else(|| "rustc".into()))
             .current_dir(root)
-            .args(reads.then_some("-DTRACE_READS"))
-            .args(["program.o", "trace.c", "-o", "program"])
+            .args(["--edition=2024", "--cfg", "bento_trace", "-Cpanic=abort"])
+            .args(reads.then_some("--cfg=trace_reads"))
+            .arg(concat!(env!("CARGO_MANIFEST_DIR"), "/../../runtime/io.rs"))
+            .args(["-Clink-arg=program.o", "-o", "program"])
             .status()
             .unwrap();
         assert!(status.success());

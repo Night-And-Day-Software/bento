@@ -19,7 +19,7 @@ nix build
 ./mvp
 ```
 
-Without `-o`, `build` writes the executable beside the source with the platform executable extension. The Nix package supplies a C compiler for linking the generated object and the runtime helpers. Set `CC` to override the compiler executable.
+Without `-o`, `build` writes the executable beside the source with the platform executable extension. Cargo compiles the [Rust runtime](runtime/io.rs) once and embeds its object file in Bento. Generated programs use libc for output and allocation. The Nix package provides the platform linker driver. Set `CC` to override it. Building Bento programs requires no Rust toolchain.
 
 ## Implemented subset
 
@@ -55,6 +55,7 @@ Run [the control-flow example](examples/ownership_flow.b) with `nix run . -- run
 nix develop
 cargo run -- run examples/mvp.b
 cargo fmt --all -- --check
+rustfmt --edition 2024 --check runtime/io.rs runtime/trace.rs
 cargo test --workspace
 cargo clippy --workspace --all-targets -- -D warnings
 ```
@@ -69,4 +70,4 @@ The [CLI](crates/bento-cli) handles arguments, diagnostics and execution. The [d
 | [bento-hir](crates/bento-hir) | Name resolution, layout, typing and lifetime relationships |
 | [bento-mir](crates/bento-mir) | Control flow, ownership verification and cleanup |
 | [bento-codegen](crates/bento-codegen) | Verified MIR to native objects through Cranelift |
-| [bento-linker](crates/bento-linker) | Host linking with the [runtime](runtime/io.c) |
+| [bento-linker](crates/bento-linker) | Host linking with the [runtime](runtime/io.rs) |

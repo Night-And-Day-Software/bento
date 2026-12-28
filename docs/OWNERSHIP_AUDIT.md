@@ -31,7 +31,7 @@ HIR resolves each leaf field to an independent slot. MIR evaluates right-hand si
 
 The backend uses the null state of each owned string slot as a drop flag. Taking a string clears the old slot. Cleanup skips empty slots, including along branches where a sibling path still owns the string. Aggregate returns use caller-provided stack storage. References carry slot addresses. Cranelift checks the generated IR, while Bento enforces ownership.
 
-Four MIR mutation tests cover 16 malformed variants. The [native trace wrapper](../crates/bento-codegen/tests/fixtures/trace.c) assigns allocation identities and optionally checks each printed string against live allocations. The [codegen tests](../crates/bento-codegen/src/lib.rs) exercise [control flow](../crates/bento-codegen/tests/fixtures/cleanup.b), [string replacement](../crates/bento-codegen/tests/fixtures/destruction.b), [mixed records](../examples/ownership_records.b) and [class destruction](../crates/bento-codegen/tests/fixtures/classes.b).
+Four MIR mutation tests cover 16 malformed variants. The [native trace helper](../runtime/trace.rs) assigns allocation identities and optionally checks each printed string against live allocations. The [codegen tests](../crates/bento-codegen/src/lib.rs) exercise [control flow](../crates/bento-codegen/tests/fixtures/cleanup.b), [string replacement](../crates/bento-codegen/tests/fixtures/destruction.b), [mixed records](../examples/ownership_records.b) and [class destruction](../crates/bento-codegen/tests/fixtures/classes.b).
 
 An outer class and its first nested field can share an initialization flag. Clearing it after the outer destructor skipped the nested destructor during development. The backend now clears the flag on transfer or at the end of the leaf's lifetime. The trace asserts both calls and the subsequent release. [Rebinding](../examples/ownership_rebind.b) stores runtime addresses in stack slots so branch and loop choices survive joins.
 
@@ -47,7 +47,7 @@ nix develop -c cargo test --workspace -- --nocapture --test-threads=1
 nix shell nixpkgs#python3 nixpkgs#valgrind -c python3 tests/ownership_sequences.py result/bin/bento --valgrind
 ```
 
-- The workspace contains 40 tests, including 24 ownership integration tests, eight general CLI tests, four MIR mutation tests and four native cleanup traces. All passed with no ignored cases.
+- The workspace contains 41 tests, including 24 ownership integration tests, nine general CLI tests, four MIR mutation tests and four native cleanup traces. All passed with no ignored cases.
 - The independent model enumerates all 729 length-three sequences from nine operations on two strings. It checks accepted programs against predicted native output and requires the expected moved-binding diagnostic for rejected programs.
 - On x86-64 Linux, 522 accepted traces matched and 207 invalid traces failed at the first invalid access. Valgrind recorded 1,868 allocations and 1,868 frees for the combined model. Eight separate runs of the ownership examples and native fixtures recorded another 58 allocations and 58 frees. All nine runs reported zero errors and zero bytes live at exit.
 - The [control-flow example](../examples/ownership_flow.b) and [record fixture](../crates/bento-cli/tests/fixtures/records.b) exercise paths outside the bounded model.

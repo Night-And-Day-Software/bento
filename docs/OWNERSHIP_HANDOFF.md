@@ -6,7 +6,7 @@ The four ownership milestones are implemented for the bootstrap subset. See the 
 
 - [HIR](../crates/bento-hir/src/lib.rs) preserves field modes, instantiates record lifetime arguments and computes possible input sources for each result. See [the nested record example](../examples/ownership_records.b).
 - [MIR](../crates/bento-mir/src/lib.rs) lowers calls, discarded results, binding updates and scope exits. Its [verifier](../crates/bento-mir/src/verify.rs) tracks live references, derived loans and possible origins through control flow. See [the rebinding example](../examples/ownership_rebind.b).
-- [Native code generation](../crates/bento-codegen/src/lib.rs) stores runtime reference targets and class initialization flags. The [class fixture](../crates/bento-codegen/tests/fixtures/classes.b) and [trace wrapper](../crates/bento-codegen/tests/fixtures/trace.c) check nested cleanup and allocation identity.
+- [Native code generation](../crates/bento-codegen/src/lib.rs) stores runtime reference targets and class initialization flags. The [class fixture](../crates/bento-codegen/tests/fixtures/classes.b) and [trace helper](../runtime/trace.rs) check nested cleanup and allocation identity.
 
 ## Remaining design questions
 
