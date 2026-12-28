@@ -1,0 +1,52 @@
+# Ownership audit
+
+The [v0.1 specification](SPEC.md) describes more than the current compiler implements. This audit covers §§4–6, 9–11, 14, 21 and 27 on x86-64 Linux. **Bento does not have a general memory-safety guarantee.** The checked subset now includes structured control flow, integers, booleans, owned strings, nested records and references with inferred or named lifetimes.
+
+## Findings and fixes
+
+- **Explicit transfers were silently copied for integers.** Before the fix, `var x = 12; const y = move x; io.println(x)` printed 12. A function taking `x:ref int` could also `return move x`. Both now fail ownership checking. We interpret §9's explicit transfer rule as overriding automatic copying when the programmer writes `move`. Plain reads of integers, including through references, still copy. This was a semantic violation. Neither case demonstrated a heap error.
+- **Commented ownership operations could execute.** The lexer treated a multiline opening delimiter as a line comment. A closing delimiter following another line comment allowed an intervening reassignment to execute and release the original string. The lexer now skips through the closing delimiter and diagnoses unterminated comments. See `commented_transfers_have_no_effect`.
+- **Lowering erased ownership information.** Reads and moves previously emitted the same load. Slot types and reference modes were insufficient to independently validate the resulting instructions. MIR now distinguishes reads, transfers, slot releases, and temporary drops. A [verifier](../crates/bento-cli/src/mir/verify.rs) checks emitted instructions independently of the source traversal. The backend accepts a verified program and runs Cranelift's IR verifier before defining each function. This closes a verification gap. No native double free or use-after-free was reproduced in the supported subset.
+
+## Coverage against the specification
+
+All nine original positive/negative probe pairs now run as [semantic integration tests](../crates/bento-cli/tests/ownership.rs). Each positive program compiles, links and runs. Each negative program must produce its expected diagnostic during both `check` and `build`. See also the [CLI tests](../crates/bento-cli/tests/cli.rs) and [sequence model](../tests/ownership_sequences.py).
+
+| Feature | Status | Evidence and boundary |
+|---|---|---|
+| Ownership transfers, copying and reinitialization | Implemented for supported values | Integers and booleans copy. Strings move. Explicit moves consume even copyable values. The independent model covers two string bindings |
+| Definite initialization | Implemented | Typed locals can be initialized later. A read requires initialization on every reachable incoming edge. A second possible assignment to a constant fails |
+| Control-flow joins and loops | Implemented for structured statements | Branches, zero iterations, back edges, inclusive and exclusive ranges, nested blocks, break, continue and early returns are checked. Conditions are not constant-folded during analysis |
+| Partial moves | Implemented for owned records | Nested fields have distinct places. Disjoint fields can be borrowed or moved independently. A whole-record use requires all fields. Literals evaluate in source order before layout. Owned records can cross calls and returns |
+| Aliasing and loan duration | Implemented for local references and parameters | A backward analysis finds last uses, including loop-carried uses. Reborrows retain their ancestor places. Assignment through an exclusive reference updates its target |
+| Returned references and dangling locals | Implemented for input-derived returns | A single reference input allows lifetime elision. Named lifetimes identify possible input sources. All possible sources remain protected when callers retain the result. Returning a local or unrelated input fails |
+| General lifetime rules | Partial | No reference-valued record fields, rebinding to a different referent, explicit outlives bounds or general lifetime subtyping. Whole-record reference returns conservatively retain all matching input fields |
+| Deterministic destruction | Implemented for normal exits of supported owners | Native traces cover scope exit, reassignment, temporaries, break, continue and return. Class destructors and unwinding remain outside the subset |
+| Other targets and abnormal exits | Unverified | No native validation on other architectures or claim of cleanup after a trap, allocation failure or process abort |
+
+## Lowering and native evidence
+
+HIR resolves each leaf field to an independent slot. MIR evaluates right-hand sides before overwriting destinations. Each control-flow edge transports slot state. The forward worklist intersects definite initialization and unions possible ownership and prior writes until the loop states stabilize. Temporary registers must be consumed before crossing an edge. A separate backward analysis follows reference uses across successors. The verifier checks loan conflicts, return origins and owner transfers before native code generation.
+
+The backend uses the null state of each owned string slot as a drop flag. Taking a string clears the old slot. Cleanup skips empty slots, including along branches where a sibling path still owns the string. Aggregate returns use caller-provided stack storage. References carry slot addresses. Cranelift checks the generated IR, while Bento enforces ownership.
+
+Three MIR mutation tests cover 13 malformed variants. The [native trace wrapper](../crates/bento-cli/tests/fixtures/trace.c) assigns allocation identities. The [codegen tests](../crates/bento-cli/src/codegen.rs) check all nine releases in the original trace and seven more in the [control-flow trace](../crates/bento-cli/tests/fixtures/cleanup.b). Reverse declaration order and per-field moves are implementation choices where §9 leaves details open.
+
+## Reproduction and results
+
+From the project root with Nix flakes enabled, run
+
+```sh
+nix build
+nix develop -c cargo fmt --all -- --check
+nix develop -c cargo clippy --workspace --all-targets -- -D warnings
+nix develop -c cargo test --workspace -- --nocapture --test-threads=1
+nix shell nixpkgs#python3 nixpkgs#valgrind -c python3 tests/ownership_sequences.py result/bin/bento --valgrind
+```
+
+- The workspace contains 30 tests, including 17 ownership integration tests, eight general CLI tests, three MIR mutation tests and two native cleanup traces. All passed with no ignored cases.
+- The independent model enumerates all 729 length-three sequences from nine operations on two strings. It checks accepted programs against predicted native output and requires the expected moved-binding diagnostic for rejected programs.
+- On x86-64 Linux, 522 accepted traces matched and 207 invalid traces failed at the first invalid access. Valgrind recorded 1,868 allocations and 1,868 frees for the combined model. Five separate runs of the ownership examples and cleanup, destruction and record fixtures recorded another 41 allocations and 41 frees. All six runs reported zero errors and zero bytes live at exit.
+- The [control-flow example](../examples/ownership_flow.b) and [record fixture](../crates/bento-cli/tests/fixtures/records.b) exercise paths outside the bounded model.
+
+The model covers a finite set of programs. Neither it nor dynamic memory checks prove safety for every program.

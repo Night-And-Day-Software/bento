@@ -1,0 +1,351 @@
+//! Expressions use block-local registers. Values surviving a control-flow edge
+//! reside in slots. Every lexical exit explicitly ends its locals in reverse order.
+use crate::{
+    hir::{Action, Function, Slot, Value},
+    syntax::{Comparison, Error, Mode, Span, Ty},
+};
+use std::collections::HashSet;
+pub type Reg = usize;
+pub enum Inst {
+    Boolean(bool),
+    Int(i64),
+    String(String),
+    Load(usize),
+    Take(usize),
+    Release(usize),
+    End(usize),
+    Store(usize, Reg),
+    Address(usize, Mode),
+    Pin(usize, Reg),
+    Discard(Reg),
+    Clone(Reg),
+    Drop(Reg),
+    CheckedAdd(Reg, Reg),
+    Compare(Comparison, Reg, Reg),
+    Call(usize, Vec<Reg>),
+    Print(Ty, Reg),
+    ReadRef(Reg),
+    Field(Reg, usize),
+    ReturnRecord(Vec<Reg>),
+    Label(usize),
+    Jump(usize),
+    Branch(Reg, usize, usize),
+    Exit(Option<Reg>),
+}
+pub struct Body {
+    pub main: bool,
+    pub params: usize,
+    pub slots: Vec<Slot>,
+    pub result_ty: Option<Ty>,
+    pub record: Vec<Ty>,
+    pub output: Mode,
+    pub sources: Vec<usize>,
+    pub code: Vec<Inst>,
+    pub result: Option<Reg>,
+    pub labels: Vec<usize>,
+    spans: Vec<Span>,
+    span: Span,
+}
+#[derive(Clone, Copy)]
+struct Loop {
+    exit: usize,
+    step: usize,
+    depth: usize,
+}
+struct Builder<'a> {
+    f: &'a Function,
+    code: Vec<Inst>,
+    spans: Vec<Span>,
+    labels: Vec<usize>,
+    active: Vec<usize>,
+    fresh: HashSet<usize>,
+    result: Option<Reg>,
+}
+impl Builder<'_> {
+    fn emit(&mut self, inst: Inst) -> Reg {
+        self.at(inst, self.f.span)
+    }
+    fn at(&mut self, inst: Inst, s: Span) -> Reg {
+        let r = self.code.len();
+        self.code.push(inst);
+        self.spans.push(s);
+        r
+    }
+    fn label(&mut self) -> usize {
+        let l = self.labels.len();
+        self.labels.push(usize::MAX);
+        l
+    }
+    fn mark(&mut self, l: usize) {
+        self.labels[l] = self.emit(Inst::Label(l));
+    }
+    fn operands(&mut self, values: &[Value]) -> Vec<Reg> {
+        let mut regs = vec![];
+        for v in values {
+            if let Value::Record(fields) = v {
+                let mut evaluated: Vec<_> = fields
+                    .iter()
+                    .map(|(index, values)| (*index, self.operands(values)))
+                    .collect();
+                evaluated.sort_by_key(|(i, _)| *i);
+                for (_, field) in evaluated {
+                    regs.extend(field);
+                }
+            } else if let Value::RecordCall(i, args, count) = v {
+                let base = self.call(*i, args);
+                for field in 0..*count {
+                    regs.push(self.emit(Inst::Field(base, field)));
+                }
+            } else {
+                regs.push(self.expr(v));
+            }
+        }
+        regs
+    }
+    fn call(&mut self, i: usize, args: &[Value]) -> Reg {
+        let args = self.operands(args);
+        self.emit(Inst::Call(i, args))
+    }
+    fn expr(&mut self, v: &Value) -> Reg {
+        match v {
+            Value::Local(i, s) if self.f.slots[*i].ty != Ty::String => self.at(Inst::Load(*i), *s),
+            Value::Local(i, s) | Value::Move(i, s) => self.at(Inst::Take(*i), *s),
+            Value::Borrow(i, s, m) => self.at(Inst::Address(*i, *m), *s),
+            Value::Clone(i, s) => {
+                let r = self.at(Inst::Load(*i), *s);
+                self.emit(Inst::Clone(r))
+            }
+            Value::Boolean(b) => self.emit(Inst::Boolean(*b)),
+            Value::Literal(n) => self.emit(Inst::Int(*n)),
+            Value::String(s) => self.emit(Inst::String(s.clone())),
+            Value::Add(a, b) | Value::Compare(_, a, b) => {
+                let (a, b) = (self.expr(a), self.expr(b));
+                self.emit(if let Value::Compare(op, _, _) = v {
+                    Inst::Compare(*op, a, b)
+                } else {
+                    Inst::CheckedAdd(a, b)
+                })
+            }
+            Value::Record(_) | Value::RecordCall(..) => {
+                unreachable!("record used in scalar position")
+            }
+            Value::Call(i, args) => self.call(*i, args),
+        }
+    }
+    fn cleanup(&mut self, depth: usize) {
+        for k in (depth..self.active.len()).rev() {
+            let id = self.active[k];
+            if id >= self.f.params || self.f.slots[id].mode == Mode::Owned {
+                self.emit(Inst::End(id));
+            }
+        }
+    }
+    fn block(&mut self, body: &[Action], cycle: Option<Loop>, root: bool) -> Result<bool, Error> {
+        let depth = if root { 0 } else { self.active.len() };
+        let mut terminated = false;
+        for action in body {
+            if terminated {
+                return Err((self.f.span, "unreachable statement".into()));
+            }
+            match action {
+                Action::Declare(ids, initialized) => {
+                    self.active.extend(ids);
+                    if *initialized {
+                        self.fresh.extend(ids);
+                    }
+                }
+                Action::Set(ids, values, s) => {
+                    let regs = self.operands(values);
+                    assert_eq!(regs.len(), ids.len());
+                    for (&i, r) in ids.iter().zip(regs) {
+                        let slot = &self.f.slots[i];
+                        let first = self.fresh.remove(&i);
+                        if first && slot.mode != Mode::Owned {
+                            self.at(Inst::Pin(i, r), *s);
+                        } else {
+                            if !first && slot.ty == Ty::String {
+                                self.at(Inst::Release(i), *s);
+                            }
+                            self.at(Inst::Store(i, r), *s);
+                        }
+                    }
+                }
+                Action::PrintReference(t, v) => {
+                    let r = self.expr(v);
+                    let value = self.emit(Inst::ReadRef(r));
+                    self.emit(Inst::Print(*t, value));
+                }
+                Action::ReturnRecord(values) => {
+                    let fields = self.operands(values);
+                    self.cleanup(0);
+                    self.emit(Inst::ReturnRecord(fields));
+                    terminated = true;
+                }
+                Action::DiscardRecord(i, args, types, mode) => {
+                    let base = self.call(*i, args);
+                    for (index, ty) in types.iter().enumerate().rev() {
+                        let field = self.emit(Inst::Field(base, index));
+                        if *mode == Mode::Owned && *ty == Ty::String {
+                            self.emit(Inst::Drop(field));
+                        } else {
+                            self.emit(Inst::Discard(field));
+                        }
+                    }
+                }
+                Action::Print(t, v) => {
+                    let r = if let Value::Local(i, s) = v {
+                        self.at(Inst::Load(*i), *s)
+                    } else {
+                        self.expr(v)
+                    };
+                    self.emit(Inst::Print(*t, r));
+                    if *t == Ty::String && !matches!(v, Value::Local(..)) {
+                        self.emit(Inst::Drop(r));
+                    }
+                }
+                Action::Call(i, args, t, m) => {
+                    let r = self.call(*i, args);
+                    if *m != Mode::Owned {
+                        self.emit(Inst::Discard(r));
+                    } else if *t == Some(Ty::String) {
+                        self.emit(Inst::Drop(r));
+                    }
+                }
+                Action::Return(v, s) => {
+                    let r = v.as_ref().map(|v| self.expr(v));
+                    self.cleanup(0);
+                    if root {
+                        self.result = r;
+                    } else {
+                        self.at(Inst::Exit(r), *s);
+                    }
+                    terminated = true;
+                }
+                Action::Block(b) => terminated = self.block(b, cycle, false)?,
+                Action::If(c, t, e) => {
+                    let (yes, no, join) = (self.label(), self.label(), self.label());
+                    let r = self.expr(c);
+                    self.emit(Inst::Branch(r, yes, no));
+                    self.mark(yes);
+                    let left = self.block(t, cycle, false)?;
+                    if !left {
+                        self.emit(Inst::Jump(join));
+                    }
+                    self.mark(no);
+                    let right = self.block(e, cycle, false)?;
+                    if !right {
+                        self.emit(Inst::Jump(join));
+                    }
+                    terminated = left && right;
+                    if !terminated {
+                        self.mark(join);
+                    }
+                }
+                Action::Loop(cond, body, range) => {
+                    let (head, start, exit) = (self.label(), self.label(), self.label());
+                    let step = if range.is_some() { self.label() } else { head };
+                    self.emit(Inst::Jump(head));
+                    self.mark(head);
+                    if let Some(c) = cond {
+                        let r = self.expr(c);
+                        self.emit(Inst::Branch(r, start, exit));
+                    } else {
+                        self.emit(Inst::Jump(start));
+                    }
+                    self.mark(start);
+                    let inner = Loop {
+                        exit,
+                        step,
+                        depth: self.active.len(),
+                    };
+                    let from = self.code.len();
+                    if !self.block(body, Some(inner), false)? {
+                        self.emit(Inst::Jump(step));
+                    }
+                    if let Some((i, limit, inclusive)) = range
+                        && self.code[from..]
+                            .iter()
+                            .any(|x| matches!(x,Inst::Jump(l) if *l==step))
+                    {
+                        self.mark(step);
+                        if *inclusive {
+                            let a = self.emit(Inst::Load(*i));
+                            let b = self.emit(Inst::Load(*limit));
+                            let last = self.emit(Inst::Compare(Comparison::Eq, a, b));
+                            let inc = self.label();
+                            self.emit(Inst::Branch(last, exit, inc));
+                            self.mark(inc);
+                        }
+                        let a = self.emit(Inst::Load(*i));
+                        let one = self.emit(Inst::Int(1));
+                        let next = self.emit(Inst::CheckedAdd(a, one));
+                        self.emit(Inst::Store(*i, next));
+                        self.emit(Inst::Jump(head));
+                    }
+                    terminated = cond.is_none()
+                        && !self.code[from..]
+                            .iter()
+                            .any(|x| matches!(x,Inst::Jump(l) if *l==exit));
+                    if !terminated {
+                        self.mark(exit);
+                    }
+                }
+                Action::Jump(br, s) => {
+                    let l = cycle.ok_or((*s, "break or continue outside loop".into()))?;
+                    self.cleanup(l.depth);
+                    self.emit(Inst::Jump(if *br { l.exit } else { l.step }));
+                    terminated = true;
+                }
+            }
+        }
+        if !terminated {
+            self.cleanup(depth);
+        }
+        self.active.truncate(depth);
+        Ok(terminated)
+    }
+}
+fn lower(f: Function) -> Result<Body, Error> {
+    let mut b = Builder {
+        f: &f,
+        code: vec![],
+        spans: vec![],
+        labels: vec![],
+        active: (0..f.params).collect(),
+        fresh: HashSet::new(),
+        result: None,
+    };
+    if !b.block(&f.body, None, true)? && (f.result.is_some() || !f.record.is_empty()) {
+        return Err((f.span, "missing return value".into()));
+    }
+    Ok(Body {
+        main: f.main,
+        params: f.params,
+        code: b.code,
+        spans: b.spans,
+        labels: b.labels,
+        result: b.result,
+        span: f.span,
+        slots: f.slots,
+        result_ty: f.result,
+        record: f.record,
+        output: f.output,
+        sources: f.sources,
+    })
+}
+
+mod verify;
+pub struct Program(Vec<Body>);
+impl Program {
+    pub fn bodies(&self) -> &[Body] {
+        &self.0
+    }
+}
+pub fn check(functions: Vec<Function>) -> Result<Program, Error> {
+    let bodies = functions
+        .into_iter()
+        .map(lower)
+        .collect::<Result<Vec<_>, _>>()?;
+    verify::program(&bodies)?;
+    Ok(Program(bodies))
+}
