@@ -39,7 +39,7 @@ Replace `src/main.b` with the following program.
 struct Answer { value:int }
 impl Answer {
     declare pub new():Self { return Self { value: mathkit.answer() } }
-    declare pub get(self:ref Self):int { return self.value }
+    declare pub get(ref self):int { return self.value }
 }
 declare main() {
     const answer = Answer.new()

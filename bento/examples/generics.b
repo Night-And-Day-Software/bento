@@ -1,12 +1,12 @@
 @bake(std.io)
 declare pub trait Printable {
-    declare print(self:ref Self)
+    declare print(ref self)
 }
 struct Player {
     pub name:string
 }
 impl Printable for Player {
-    declare print(self:ref Self) {
+    declare print(ref self) {
         io.println(self.name)
     }
 }

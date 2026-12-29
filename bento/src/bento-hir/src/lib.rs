@@ -1130,7 +1130,7 @@ pub fn resolve_module(p: &syntax::Program, require_main: bool) -> Result<Vec<Fun
                     || f.result.is_some()
                     || !matches!(&f.params[..],[(n,t)] if n.0=="self"&&t.mode==Mode::Exclusive))
             {
-                return Err((f.name.1, "expected declare drop(self:ref mut Self)".into()));
+                return Err((f.name.1, "expected declare drop(ref mut self)".into()));
             }
             if f.name.0.ends_with(".new")
                 && (!matches!(&f.result,Some(t) if t.name.0==*owner&&t.mode==Mode::Owned)

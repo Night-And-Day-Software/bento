@@ -284,3 +284,24 @@ fn formatting_alias_and_interpolation_positions() {
         31
     );
 }
+
+#[test]
+fn shorthand_receiver_private_completion() {
+    let messages = session(vec![
+        request(1, "initialize", 0, 0),
+        open(
+            "struct A { x:int }\nimpl A {\ndeclare get(ref self):int {\nreturn self.x\n}\n}\ndeclare main() {}",
+        ),
+        request(2, "textDocument/completion", 3, 12),
+        request(3, "shutdown", 0, 0),
+        exit(),
+    ]);
+    assert_eq!(messages[1]["params"]["diagnostics"], json!([]));
+    assert!(
+        messages[2]["result"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|s| s["label"] == "x")
+    );
+}

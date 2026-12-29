@@ -439,6 +439,21 @@ fn index(text: &str) -> Vec<Symbol> {
                 .find(|&j| matches!(token(j), Some(Sep | End)))
                 .map_or(text.len(), |j| tokens[j].1.start);
             detail = text[span.start..stop].trim().into();
+        } else if name == "self"
+            && matches!(token(i + 1), Some(Comma | Close))
+            && let Some((open, close)) = function
+            && span.start < open
+            && let Some((target, _)) = &class
+        {
+            kind = 13;
+            scope = span.start..close;
+            ty = Some(target.clone());
+            let mode = match prev {
+                Some(Ref) => "ref ",
+                Some(Mut) => "ref mut ",
+                _ => "",
+            };
+            detail = format!("self:{mode}{target}");
         } else if matches!(prev, Some(Var | Const | For))
             || token(i + 1) == Some(&Colon)
                 && (function.is_some_and(|(open, _)| span.start < open)

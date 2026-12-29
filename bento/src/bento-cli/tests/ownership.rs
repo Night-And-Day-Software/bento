@@ -1436,3 +1436,32 @@ declare main(){
         "four\n4\n3\n2\n",
     );
 }
+
+#[test]
+fn receiver_shorthand() {
+    let program = |body: &str| {
+        format!(
+            r#"@bake(std.io)
+struct Note {{ pub text:string }}
+impl Note {{
+    declare pub set(ref mut self, text:string) {{ self.text = text }}
+    declare pub show(ref self) {{ io.println(self.text) }}
+    declare pub take(self):string {{ return self.text }}
+}}
+declare main() {{
+    var note = Note {{ text:"a" }}
+    {body}
+}}"#
+        )
+    };
+    runs(
+        &program(r#"note.show(); note.set("b"); io.println(note.take())"#),
+        "a\nb\n",
+    );
+    rejects(&program("const text = note.take(); note.show()"), "moved");
+    rejects("declare f(ref self) {}\ndeclare main() {}", "unexpected");
+    rejects(
+        "struct A {}\nimpl A { declare f(n:int, self) {} }\ndeclare main() {}",
+        "unexpected",
+    );
+}

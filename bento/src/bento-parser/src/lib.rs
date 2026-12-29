@@ -450,11 +450,34 @@ where
             .delimited_by(just(Begin), just(End))
         });
     let param = name.then(annotation.clone());
-    let params = param
-        .clone()
-        .separated_by(just(Comma))
-        .collect()
-        .delimited_by(just(Open), just(Close));
+    // Lower shorthand to the same annotation used by explicit receivers.
+    let receiver = borrow
+        .or_not()
+        .then(name.filter(|(n, _)| n == "self"))
+        .map(|(mode, name)| {
+            let annotation = Annotation {
+                name: ("Self".into(), name.1),
+                mode: mode.unwrap_or(Mode::Owned),
+                lifetime: None,
+                args: vec![],
+            };
+            (name, annotation)
+        });
+    let params = |method: bool| {
+        param
+            .clone()
+            .or(receiver.clone().filter(move |_| method))
+            .then(
+                just(Comma)
+                    .ignore_then(param.clone())
+                    .repeated()
+                    .collect::<Vec<_>>(),
+            )
+            .map(|(first, rest)| std::iter::once(first).chain(rest).collect::<Vec<_>>())
+            .or(empty().to(vec![]))
+            .delimited_by(just(Open), just(Close))
+            .boxed()
+    };
     let parameters = lifetime
         .clone()
         .then(just(Colon).ignore_then(lifetime).or_not())
@@ -482,39 +505,40 @@ where
     let record_parameters = parameters
         .clone()
         .filter(|(lt, _)| lt.iter().all(|(_, bound)| bound.is_none()));
-    let signature = name
-        .then(parameters.clone())
-        .then(params)
-        .then(annotation.or_not())
-        .map(|(((name, (lt, generics)), params), result)| {
-            let special = result
-                .as_ref()
-                .filter(|t| t.mode == Mode::Owned && t.args.is_empty())
-                .map(|t| t.name.0.as_str());
-            let never = special == Some("never");
-            let result = if never || special == Some("void") {
-                None
-            } else {
-                result
-            };
-            Function {
-                test: None,
-                generics,
-                never,
-                public: false,
-                owner: None,
-                bounds: lt
-                    .iter()
-                    .filter_map(|(a, b)| Some((a.clone(), b.clone()?)))
-                    .collect(),
-                name,
-                lifetimes: lt.into_iter().map(|x| x.0).collect(),
-                params,
-                result,
-                body: vec![],
-            }
-        })
-        .boxed();
+    let signature = |method| {
+        name.then(parameters.clone())
+            .then(params(method))
+            .then(annotation.clone().or_not())
+            .map(|(((name, (lt, generics)), params), result)| {
+                let special = result
+                    .as_ref()
+                    .filter(|t| t.mode == Mode::Owned && t.args.is_empty())
+                    .map(|t| t.name.0.as_str());
+                let never = special == Some("never");
+                let result = if never || special == Some("void") {
+                    None
+                } else {
+                    result
+                };
+                Function {
+                    test: None,
+                    generics,
+                    never,
+                    public: false,
+                    owner: None,
+                    bounds: lt
+                        .iter()
+                        .filter_map(|(a, b)| Some((a.clone(), b.clone()?)))
+                        .collect(),
+                    name,
+                    lifetimes: lt.into_iter().map(|x| x.0).collect(),
+                    params,
+                    result,
+                    body: vec![],
+                }
+            })
+            .boxed()
+    };
     // Keep test contextual so std.test and ordinary test() functions still parse.
     let test = just(Declare)
         .ignore_then(just(Id("test".into())))
@@ -525,19 +549,20 @@ where
             body,
             span: e.span(),
         });
-    let function = signature
-        .clone()
-        .then(body)
-        .map(|(mut f, b)| {
-            f.body = b;
-            f
-        })
-        .boxed();
+    let function = |method| {
+        signature(method)
+            .then(body.clone())
+            .map(|(mut f, b)| {
+                f.body = b;
+                f
+            })
+            .boxed()
+    };
     let trait_decl = just(Token::Trait)
         .ignore_then(name)
         .then(
             just(Declare)
-                .ignore_then(signature)
+                .ignore_then(signature(true))
                 .separated_by(sep.clone().at_least(1))
                 .allow_leading()
                 .allow_trailing()
@@ -556,7 +581,7 @@ where
         .then(
             just(Declare)
                 .ignore_then(just(Pub).or_not())
-                .then(function.clone())
+                .then(function(true))
                 .map(|(vis, mut f)| {
                     f.public = vis.is_some();
                     f
@@ -575,7 +600,7 @@ where
         .map(Ok);
     let method = just(Declare)
         .ignore_then(just(Pub).or_not())
-        .then(function.clone())
+        .then(function(true))
         .map(|(vis, mut f)| {
             f.public = vis.is_some();
             Err(Box::new(f))
@@ -657,6 +682,7 @@ where
         .boxed();
     let variant = name.then(
         param
+            .clone()
             .separated_by(just(Comma))
             .at_least(1)
             .collect::<Vec<_>>()
@@ -724,9 +750,11 @@ where
         .ignore_then(just(Pub).or_not())
         .or(just(Pub).or_not().then_ignore(word("struct").rewind()))
         .then(
-            trait_decl
-                .map(Err)
-                .or(record.or(enumeration).map(Ok).or(function.map(Err)).map(Ok)),
+            trait_decl.map(Err).or(record
+                .or(enumeration)
+                .map(Ok)
+                .or(function(false).map(Err))
+                .map(Ok)),
         );
     let alias = just(As).ignore_then(name).or_not();
     let selection = just(Dot).ignore_then(

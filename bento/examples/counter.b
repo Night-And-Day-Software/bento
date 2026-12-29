@@ -8,10 +8,10 @@ impl Counter {
     declare pub new(start:int):Self {
         return Self { value: start }
     }
-    declare pub increment(self:ref mut Self) {
+    declare pub increment(ref mut self) {
         self.value += self.step as int
     }
-    declare pub get(self:ref Self):int {
+    declare pub get(ref self):int {
         return self.value
     }
 }

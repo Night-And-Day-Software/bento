@@ -260,7 +260,7 @@ pub struct Vector2 {
     pub y:number
 }
 impl Vector2 {
-    declare pub length(self:ref Self):number {
+    declare pub length(ref self):number {
         return math.sqrt(self.x * self.x + self.y * self.y)
     }
 }
@@ -273,7 +273,7 @@ A `struct` declares fields, with private visibility by default. Use `pub struct`
 ```bento
 struct Cell<T> { pub data:T }
 impl<T> Cell<T> {
-    declare pub take(self:Self):T { return self.data }
+    declare pub take(self):T { return self.data }
 }
 ```
 
@@ -289,13 +289,13 @@ impl Counter {
     declare pub new(start:int):Self {
         return Self { value: start }
     }
-    declare pub increment(self:ref mut Self) {
+    declare pub increment(ref mut self) {
         self.value += 1
     }
-    declare pub get(self:ref Self):int {
+    declare pub get(ref self):int {
         return self.value
     }
-    declare drop(self:ref mut Self) {
+    declare drop(ref mut self) {
         -- Optional cleanup
     }
 }
@@ -310,9 +310,17 @@ Classes support private fields, constructors and custom destructors. Neither cla
 
 The bootstrap compiler supports [constructors and methods](../examples/counter.b) on classes and value types. Class fields and methods are private to the declaring class by default. Use `pub` for external access, including explicit field initialization. Value-type fields retain their existing public visibility. Omitted fields use their declared scalar literals, evaluated in declaration order after explicit initializers. Use `Self {}` when all fields have defaults.
 
-Methods with a first parameter named `self` take a binding or field as receiver. A call borrows the receiver according to `ref Self` or `ref mut Self` before evaluating the other arguments. A by-value receiver follows ordinary copy and move rules. Call functions without a receiver through the type name. A constructor named `new` must return an owned instance and cannot take a receiver.
+Write the receiver first in an impl, trait signature or inline method. The compiler infers `Self` from the enclosing type. Free functions and later parameters require explicit types.
 
-The [destructor](../src/bento-codegen/tests/fixtures/classes.b) must be a private `declare drop(self:ref mut Self)` returning void. Only the compiler invokes it. A class with custom cleanup requires owned fields. Initialize it as a whole. It moves as a unit even when all fields are numeric. Field reads, cloning and in-place updates are permitted. Partial moves are rejected.
+| Shorthand | Explicit form | Effect |
+|---|---|---|
+| `ref self` | `self:ref Self` | Borrow for reading |
+| `ref mut self` | `self:ref mut Self` | Borrow exclusively for mutation |
+| `self` | `self:Self` | Take by value |
+
+Use the explicit form for named lifetimes. Methods with a first parameter named `self` take a binding or field as receiver. A call borrows the receiver according to `ref Self` or `ref mut Self` before evaluating the other arguments. A by-value receiver follows ordinary copy and move rules. Call functions without a receiver through the type name. A constructor named `new` must return an owned instance and cannot take a receiver.
+
+The [destructor](../src/bento-codegen/tests/fixtures/classes.b) must be a private `declare drop(ref mut self)` returning void. Only the compiler invokes it. A class with custom cleanup requires owned fields. Initialize it as a whole. It moves as a unit even when all fields are numeric. Field reads, cloning and in-place updates are permitted. Partial moves are rejected.
 
 On normal scope exit, process bindings in reverse declaration order. Invoke the enclosing destructor while its fields are intact, then clean up fields in reverse order. On replacement, evaluate the new value first and run the old instance's destructors before overwriting its storage. Discarded call results receive the same cleanup. Uninitialized and moved-out instances skip destruction. An abort or trap can bypass cleanup.
 
@@ -353,13 +361,13 @@ The bootstrap representation stores an integer tag and separate slots for every 
 
 ```bento
 declare pub trait Printable {
-    declare print(self:ref Self)
+    declare print(ref self)
 }
 struct Player {
     pub name:string
 }
 impl Printable for Player {
-    declare print(self:ref Self) {
+    declare print(ref self) {
         io.println(self.name)
     }
 }

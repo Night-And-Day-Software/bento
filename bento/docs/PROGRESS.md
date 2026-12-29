@@ -41,3 +41,9 @@
 - Verified project creation, nested imports, registry pins, cycles, trait membership and negative cases. The README project printed `42` in both profiles. The native MVP printed `35`. All three Bento files passed separately (2 original, 5 heap, 4 formatting). The independent ownership model matched 522 native traces and rejected 207 invalid sequences.
 - The registry uses a local directory. Remote distribution, content verification and debug metadata remain open. Impls require a same-file target, matching generic parameter names and unique method names across blocks. Specialization and cross-module impls remain open.
 - Passed 98 compiler workspace tests, 8 language server tests, formatting in both workspaces, compiler workspace Clippy with warnings denied, local documentation link and anchor checks, and staged whitespace checks.
+
+## Method receiver shorthand
+
+- Added `self`, `ref self` and `ref mut self` for the first method parameter, including trait signatures and inline methods. The parser supplies the existing Self annotation. Explicit forms remain available for named lifetimes. Updated editor completion, examples and the specification.
+- Passed workspace formatting and 99 tests, 9 language server tests, all 11 Bento tests across three separate files, local documentation links and anchors and staged whitespace checks. The MVP printed `35`. The README project printed `42` in both profiles. Ran generic, destructor, counter and trait examples. The ownership model matched 522 native traces and rejected 207 invalid accesses.
+- No remaining issues identified for this shorthand.
