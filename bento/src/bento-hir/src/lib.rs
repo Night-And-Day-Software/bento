@@ -2,6 +2,7 @@
 //! all its operands before writing any destination field.
 mod contracts;
 mod enums;
+mod generics;
 use bento_ast::{self as syntax, Annotation, Error, Expr, Mode, Name, Op, Span, Statement, Ty};
 use std::collections::{HashMap, HashSet};
 
@@ -1013,6 +1014,8 @@ impl Scope<'_> {
 }
 
 pub fn resolve(p: &syntax::Program) -> Result<Vec<Function>> {
+    let concrete = generics::expand(p)?;
+    let p = concrete.as_ref().unwrap_or(p);
     let mut layouts = Ty::ALL
         .into_iter()
         .map(|t| (scalar_name(t), vec![(String::new(), t, Mode::Owned, None)]))

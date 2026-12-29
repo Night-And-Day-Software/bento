@@ -35,6 +35,10 @@ Without `-o`, `build` writes the executable beside the source with the platform 
 
 Run `nix run ./nix -- run bento/examples/enums.b` for [unit variants and typed payloads](bento/examples/enums.b). The compiler checks each match for exhaustiveness. Use `match ref` to inspect an owned value without consuming it.
 
+## Traits and generics
+
+Run `nix run ./nix -- run bento/examples/generics.b` to see a [trait-bound function, generic pair and enum](bento/examples/generics.b). It prints `Ada`, `42` and `Bento` on separate lines. The compiler specializes functions and types for concrete arguments and checks each specialization for ownership errors. See [§13](bento/docs/SPEC.md#13-traits-and-generics) for inference and implementation rules.
+
 ## Mathematical contracts
 
 [Contract checks](bento/examples/contracts.b) run on function entry and before normal returns. Conditions that mention `result` inspect the return value. A failed check runs `incorrect`, which must return or diverge. See [§8](bento/docs/SPEC.md#8-mathematical-contracts) for the exact rules.

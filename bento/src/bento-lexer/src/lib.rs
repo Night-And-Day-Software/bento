@@ -6,6 +6,8 @@ pub enum Token {
     #[token("--[", block_comment)]
     Comment,
 
+    #[token("trait")]
+    Trait,
     #[token("enum")]
     Enum,
     #[token("match")]

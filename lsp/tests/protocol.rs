@@ -151,3 +151,24 @@ fn enum_members_and_exhaustiveness() {
     );
     assert_eq!(messages[3]["result"]["range"]["start"]["line"], 0);
 }
+
+#[test]
+fn trait_symbols_and_generic_diagnostics() {
+    let messages = session(vec![
+        request(1, "initialize", 0, 0),
+        open(include_str!("../../bento/examples/generics.b")),
+        request(2, "textDocument/documentSymbol", 0, 0),
+        request(3, "textDocument/definition", 10, 20),
+        request(4, "shutdown", 0, 0),
+        exit(),
+    ]);
+    assert_eq!(messages[1]["params"]["diagnostics"], json!([]));
+    assert!(
+        messages[2]["result"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|s| s["name"] == "Printable" && s["kind"] == 11)
+    );
+    assert_eq!(messages[3]["result"]["range"]["start"]["line"], 1);
+}

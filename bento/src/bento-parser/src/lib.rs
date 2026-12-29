@@ -1,6 +1,16 @@
 use bento_ast::*;
 use bento_lexer::Token;
 use chumsky::{input::ValueInput, prelude::*};
+fn application(mut name: Name, args: Option<Vec<Name>>) -> Name {
+    if let Some(args) = args {
+        name.0 = format!(
+            "{}<{}>",
+            name.0,
+            args.into_iter().map(|x| x.0).collect::<Vec<_>>().join(",")
+        );
+    }
+    name
+}
 fn parser<'a, I>(
     record_names: std::collections::HashSet<String>,
 ) -> impl Parser<'a, I, Program, extra::Err<Simple<'a, Token>>>
@@ -21,8 +31,35 @@ where
         select! {Id(n)=>match n.as_str() {"i64"=>"int".into(),"number"=>"f64".into(),_=>n}},
     ))
     .map_with(|n, e| (n, e.span()));
+    // Canonical application names also serve as the keys for concrete HIR layouts.
+    let applied = recursive(|inner| {
+        ty.clone()
+            .then(
+                inner
+                    .separated_by(just(Comma))
+                    .at_least(1)
+                    .collect::<Vec<Name>>()
+                    .delimited_by(just(Less), just(Greater))
+                    .or_not(),
+            )
+            .map(|(n, args)| application(n, args))
+    })
+    .boxed();
+    let type_args = applied
+        .clone()
+        .separated_by(just(Comma))
+        .at_least(1)
+        .collect::<Vec<_>>()
+        .delimited_by(just(Less), just(Greater))
+        .boxed();
+    let applied_name = name
+        .then(type_args)
+        .map(|(n, a)| application(n, Some(a)))
+        .boxed();
     let arguments = lifetime
         .clone()
+        .map(Ok)
+        .or(applied.map(Err))
         .separated_by(just(Comma))
         .at_least(1)
         .collect::<Vec<_>>()
@@ -32,12 +69,20 @@ where
     let annotation = just(Colon)
         .ignore_then(borrow.clone().then(lifetime.clone().or_not()).or_not())
         .then(ty.clone())
-        .then(arguments.clone())
-        .map(|((spec, name), args)| {
+        .then(arguments)
+        .map(|((spec, name), arguments)| {
             let (mode, lifetime) = spec.unwrap_or((Mode::Owned, None));
+            let mut args = vec![];
+            let mut types = vec![];
+            for arg in arguments.unwrap_or_default() {
+                match arg {
+                    Ok(l) => args.push(l),
+                    Err(t) => types.push(t),
+                }
+            }
             Annotation {
-                args: args.unwrap_or_default(),
-                name,
+                args,
+                name: application(name, (!types.is_empty()).then_some(types)),
                 mode,
                 lifetime,
             }
@@ -59,6 +104,17 @@ where
             }
             (n, span)
         })
+        .boxed();
+    let qualified = applied_name
+        .clone()
+        .then_ignore(just(Dot))
+        .then(name)
+        .map(|((base, s), (member, _))| (format!("{base}.{member}"), s))
+        .boxed();
+    let callable = qualified
+        .clone()
+        .or(applied_name.clone())
+        .or(place.clone())
         .boxed();
     let expr = recursive(|expr| {
         let fields = name
@@ -99,12 +155,12 @@ where
             just(True).to(Expr::Boolean(true)),
             just(False).to(Expr::Boolean(false)),
             select! {Number(n)=>Expr::Number(n),Decimal(n)=>Expr::Decimal(n),Char(c)=>Expr::Char(c)},
-            name.filter(move |(n, _)| n=="Self" || record_names.contains(n))
+            applied_name.clone().or(name.filter(move |(n, _)| n=="Self" || record_names.contains(n)))
                 .then_ignore(just(Begin).then(sep.clone()).then(just(End)))
                 .map(|n| Expr::Record(n, vec![])),
-            name.then(fields).map(|(n, f)| Expr::Record(n, f)),
-            place.clone().then(args).map(|(n, a)| Expr::Call(n, a)),
-            place.clone().map(Expr::Local),
+            applied_name.clone().or(name).then(fields).map(|(n, f)| Expr::Record(n, f)),
+            callable.clone().then(args).map(|(n, a)| Expr::Call(n, a)),
+            qualified.clone().or(place.clone()).map(Expr::Local),
             expr.delimited_by(just(Open), just(Close)),
         ))
         .boxed();
@@ -134,11 +190,18 @@ where
             vec![(And, Op::And)],
             vec![(Or, Op::Or)],
         ] {
+            let shift = operators.iter().any(|(t,_)| *t==Shr);
+            let compare = operators.iter().any(|(t,_)| *t==Ge);
             let op = any().try_map(move |token, span| {
                 operators.iter().find(|(t, _)| *t == token)
                     .map(|x| x.1)
                     .ok_or_else(|| Simple::new(Some(token.into()), span))
             });
+            let op = just(Greater).then(just(Greater)).to_span()
+                .filter(move |s:&Span| shift && s.end-s.start==2).to(Op::Shr)
+                .or(just(Greater).then(just(Assign)).to_span()
+                    .filter(move |s:&Span| compare && s.end-s.start==2).to(Op::Ge))
+                .or(op);
             level = level.clone()
                 .foldl(op.then(level).repeated(), |a, (op, b)| {
                     Expr::Binary(op, Box::new(a), Box::new(b))
@@ -169,7 +232,7 @@ where
         .to_span()
         .then(expr.clone().or_not())
         .map(|(s, v)| Statement::Return(s, v));
-    let call = place
+    let call = callable
         .clone()
         .then(
             expr.clone()
@@ -181,7 +244,7 @@ where
     let simple = choice((bind, assign, print, ret, call)).boxed();
     let body =
         recursive(|block| {
-            let pattern = place.clone().then(
+            let pattern = qualified.or(place.clone()).then(
                 name.separated_by(just(Comma))
                     .collect::<Vec<_>>()
                     .delimited_by(just(Open), just(Close))
@@ -273,21 +336,36 @@ where
         .separated_by(just(Comma))
         .collect()
         .delimited_by(just(Open), just(Close));
-    let lifetimes = lifetime
+    let parameters = lifetime
         .clone()
         .then(just(Colon).ignore_then(lifetime).or_not())
+        .map(Ok)
+        .or(name.then(just(Colon).ignore_then(name).or_not()).map(Err))
         .separated_by(just(Comma))
         .at_least(1)
         .collect::<Vec<_>>()
         .delimited_by(just(Less), just(Greater))
-        .or_not();
-    let function = name
-        .then(lifetimes)
+        .or_not()
+        .map(|args| {
+            let mut lifetimes = vec![];
+            let mut types = vec![];
+            for arg in args.unwrap_or_default() {
+                match arg {
+                    Ok(l) => lifetimes.push(l),
+                    Err(t) => types.push(t),
+                }
+            }
+            (lifetimes, types)
+        })
+        .boxed();
+    let record_parameters = parameters
+        .clone()
+        .filter(|(lt, _)| lt.iter().all(|(_, bound)| bound.is_none()));
+    let signature = name
+        .then(parameters.clone())
         .then(params)
         .then(annotation.or_not())
-        .then(body.clone())
-        .map(|((((name, lt), params), result), body)| {
-            let lt = lt.unwrap_or_default();
+        .map(|(((name, (lt, generics)), params), result)| {
             let special = result
                 .as_ref()
                 .filter(|t| t.mode == Mode::Owned && t.args.is_empty())
@@ -299,6 +377,7 @@ where
                 result
             };
             Function {
+                generics,
                 never,
                 public: false,
                 owner: None,
@@ -310,9 +389,31 @@ where
                 lifetimes: lt.into_iter().map(|x| x.0).collect(),
                 params,
                 result,
-                body,
+                body: vec![],
             }
         })
+        .boxed();
+    let function = signature
+        .clone()
+        .then(body)
+        .map(|(mut f, b)| {
+            f.body = b;
+            f
+        })
+        .boxed();
+    let trait_decl = just(Token::Trait)
+        .ignore_then(name)
+        .then(
+            just(Declare)
+                .ignore_then(signature)
+                .separated_by(sep.clone().at_least(1))
+                .allow_leading()
+                .allow_trailing()
+                .at_least(1)
+                .collect::<Vec<_>>()
+                .delimited_by(just(Begin), just(End)),
+        )
+        .map(|(name, methods)| bento_ast::Trait { name, methods })
         .boxed();
     let field = just(Pub)
         .or_not()
@@ -338,16 +439,27 @@ where
         .to(false)
         .or(word("class").to(true))
         .then(name)
-        .then(arguments)
+        .then(record_parameters.clone())
+        .then(
+            just(Colon)
+                .ignore_then(
+                    name.separated_by(just(Comma))
+                        .at_least(1)
+                        .collect::<Vec<_>>(),
+                )
+                .or_not(),
+        )
         .then(members)
-        .map(|(((class, name), lt), members)| {
+        .map(|((((class, name), (lt, generics)), implements), members)| {
             let mut r = Record {
+                generics,
+                implements: implements.unwrap_or_default(),
                 variants: vec![],
                 class,
                 name,
                 fields: vec![],
 
-                lifetimes: lt.unwrap_or_default(),
+                lifetimes: lt.into_iter().map(|x| x.0).collect(),
                 destructor: None,
             };
             let mut methods = vec![];
@@ -392,6 +504,7 @@ where
     );
     let enumeration = just(Enum)
         .ignore_then(name)
+        .then(record_parameters)
         .then(
             variant
                 .separated_by(sep.clone().at_least(1))
@@ -401,7 +514,7 @@ where
                 .collect::<Vec<_>>()
                 .delimited_by(just(Begin), just(End)),
         )
-        .map(|(name, items)| {
+        .map(|((name, (lt, generics)), items)| {
             let span = name.1;
             let mut fields = vec![Field {
                 name: ("$tag".into(), span),
@@ -436,16 +549,20 @@ where
                     variants,
                     fields,
                     class: false,
-                    lifetimes: vec![],
+                    generics,
+                    implements: vec![],
+                    lifetimes: lt.into_iter().map(|x| x.0).collect(),
                     destructor: None,
                 },
                 vec![],
             )
         })
         .boxed();
-    let item = just(Declare)
-        .then(just(Pub).or_not())
-        .ignore_then(record.or(enumeration).map(Ok).or(function.map(Err)));
+    let item = just(Declare).then(just(Pub).or_not()).ignore_then(
+        trait_decl
+            .map(Err)
+            .or(record.or(enumeration).map(Ok).or(function.map(Err)).map(Ok)),
+    );
     let import = just(Bake)
         .ignore_then(
             word("std")
@@ -462,11 +579,19 @@ where
         )
         .map(|(import, items)| {
             let mut p = Program {
+                traits: vec![],
                 io: import.is_some(),
                 functions: vec![],
                 records: vec![],
             };
             for item in items {
+                let item = match item {
+                    Ok(i) => i,
+                    Err(t) => {
+                        p.traits.push(t);
+                        continue;
+                    }
+                };
                 match item {
                     Ok((mut r, methods)) => {
                         for mut f in methods {
@@ -481,7 +606,7 @@ where
                                 .map(|(_, t)| t)
                                 .chain(f.result.iter_mut())
                             {
-                                if t.name.0 == "Self" {
+                                if t.name.0 == "Self" && r.generics.is_empty() {
                                     t.name.0 = r.name.0.clone();
                                 }
                             }
@@ -497,7 +622,24 @@ where
 }
 
 pub fn parse(source: &str) -> Result<Program, Error> {
-    let tokens = bento_lexer::lex(source)?;
+    // A closing angle can touch another closing angle or an assignment.
+    // Reassemble adjacent operator tokens only in expression position.
+    let mut tokens = vec![];
+    for (token, span) in bento_lexer::lex(source)? {
+        if matches!(token, Token::Shr | Token::Ge) {
+            tokens.push((Token::Greater, (span.start..span.start + 1).into()));
+            tokens.push((
+                if token == Token::Shr {
+                    Token::Greater
+                } else {
+                    Token::Assign
+                },
+                (span.start + 1..span.end).into(),
+            ));
+        } else {
+            tokens.push((token, span));
+        }
+    }
     let eof = (source.len()..source.len()).into();
     // Distinguish an empty initializer from an empty block after a condition.
     let record_names = tokens

@@ -999,3 +999,161 @@ fn enum_diagnostics() {
         "ambiguous variant",
     );
 }
+
+#[test]
+fn generic_values_and_trait_dispatch() {
+    runs(
+        include_str!("../../../examples/generics.b"),
+        "Ada\n42\nBento\n",
+    );
+    runs(
+        r#"@bake(std.io)
+declare trait Step { declare step(self:ref mut Self, amount:int):int }
+declare type Counter:Step {
+    value:int
+    declare pub step(self:ref mut Self, amount:int):int {
+        self.value += amount
+        return self.value
+    }
+}
+declare apply<T:Step>(obj:ref mut T):int { return obj.step(3) }
+declare repeat<T>(x:T, count:int):T {
+    if count == 0 { return x }
+    return repeat<T>(x, count - 1)
+}
+declare main() {
+    var c = Counter { value: 4 }
+    io.println(apply(ref mut c))
+    io.println(c.value)
+    io.println(repeat("again", 4))
+    io.println(repeat<u8>(16, 1) >> 2)
+}"#,
+        "7\n7\nagain\n4\n",
+    );
+}
+
+#[test]
+fn generic_classes_and_borrowed_results() {
+    runs(
+        r#"@bake(std.io)
+declare class Cell<T> {
+    value:T
+    declare pub new(value:T):Self { return Self { value: value } }
+    declare pub read(self:ref Self):ref T { return self.value }
+    declare drop(self:ref mut Self) { io.println("drop") }
+}
+declare get<@a,T>(c:ref @a Cell<T>):ref @a T { return c.read() }
+declare main() {
+    const c = Cell<string>.new("hello")
+    const x = get(ref c)
+    io.println(x)
+    const d = Cell.new(12)
+    io.println(get(ref d))
+}"#,
+        "hello\n12\ndrop\ndrop\n",
+    );
+}
+
+#[test]
+fn generic_enum_specializations() {
+    runs(
+        r#"@bake(std.io)
+declare enum Maybe<T> { Some(value:T); Empty }
+declare unwrap<T>(m:Maybe<T>,fallback:T):T {
+    match m {
+        case Maybe.Some(value) { return value }
+        case Maybe.Empty { return fallback }
+    }
+}
+declare main() {
+    const a:Maybe<string> = Empty
+    io.println(unwrap(a, "fallback"))
+    io.println(unwrap(Some(3), 5))
+    const b = Maybe<string>.Some("value")
+    io.println(unwrap(b, "unused"))
+}"#,
+        "fallback\n3\nvalue\n",
+    );
+}
+
+#[test]
+fn reject_invalid_trait_implementations_and_bounds() {
+    let tr = "declare trait Read { declare read(self:ref Self):int }";
+    for (item, message) in [
+        ("declare class Bad:Read {}", "missing method"),
+        (
+            "declare class Bad:Read { declare read(self:ref Self):int { return 0 } }",
+            "public method",
+        ),
+        (
+            "declare class Bad:Read { declare pub read(self:ref mut Self):int { return 0 } }",
+            "matching trait",
+        ),
+        (
+            "declare class Bad:Read { declare pub read(self:ref Self):string { return \"bad\" } }",
+            "matching trait",
+        ),
+        ("declare f<T:Unknown>(x:T) {}", "unknown trait"),
+        (
+            "declare f<T,T>(x:T) {}",
+            "duplicate or reserved type parameter",
+        ),
+        ("declare class Bad:Unknown {}", "unknown trait"),
+    ] {
+        rejects(&format!("{tr}\n{item}\ndeclare main() {{}}"), message);
+    }
+    rejects(
+        &format!("{tr}\ndeclare f<T:Read>(x:T) {{}}\ndeclare main() {{ f(1) }}"),
+        "does not implement trait",
+    );
+    rejects(
+        &format!(
+            "{tr}\ndeclare type Holder<T:Read> {{ item:T }}\ndeclare main() {{ const h = Holder {{item:1}} }}"
+        ),
+        "does not implement trait",
+    );
+}
+
+#[test]
+fn generic_calls_preserve_ownership_and_type_checks() {
+    rejects(
+        "declare take<T>(x:T) {}\ndeclare main() { const s = \"moved\"; take(s); take(s) }",
+        "use of moved binding",
+    );
+    rejects(
+        "declare both<T>(a:ref T,b:ref mut T) {}\ndeclare main() { var x = 3; both(ref x, ref mut x) }",
+        "borrow",
+    );
+    rejects(
+        "declare same<T>(a:T,b:T) {}\ndeclare main() { same(1,true) }",
+        "conflicting types",
+    );
+    rejects("declare f<T>() {}\ndeclare main() { f() }", "cannot infer");
+    rejects(
+        "declare f<T>(x:T) {}\ndeclare main() { f<int,string>(1) }",
+        "expected 1 type arguments",
+    );
+    rejects(
+        "declare f<T>(x:T) {}\ndeclare main() { f<Missing>(1) }",
+        "unknown type",
+    );
+}
+
+#[test]
+fn lifetime_and_type_arguments_share_the_same_list() {
+    runs(
+        r#"@bake(std.io)
+declare type View<@a,T> { item:ref @a T }
+declare view<@a,T>(item:ref @a T):View<@a,T> { return View { item:ref item } }
+declare main() {
+    const number = 42
+    const v:View<int>=view(ref number)
+    io.println(v.item >= 42)
+}"#,
+        "true\n",
+    );
+    rejects(
+        "declare unused<T>(x:Unknown):T { return x }\ndeclare main() {}",
+        "unknown type",
+    );
+}

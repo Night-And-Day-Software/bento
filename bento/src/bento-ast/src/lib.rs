@@ -56,22 +56,34 @@ pub struct Annotation {
     pub lifetime: Option<Name>,
     pub args: Vec<Name>,
 }
+#[derive(Clone)]
 pub struct Field {
     pub name: Name,
     pub annotation: Annotation,
     pub public: bool,
     pub default: Option<Expr>,
 }
+#[derive(Clone)]
 pub struct Variant {
     pub name: Name,
     pub fields: std::ops::Range<usize>,
 }
+#[derive(Clone)]
 pub struct Arm {
     pub variant: Name,
     pub bindings: Vec<Name>,
     pub body: Vec<Statement>,
 }
+#[derive(Clone)]
+pub struct Trait {
+    pub name: Name,
+    pub methods: Vec<Function>,
+}
+pub type TypeParam = (Name, Option<Name>);
+#[derive(Clone)]
 pub struct Record {
+    pub generics: Vec<TypeParam>,
+    pub implements: Vec<Name>,
     pub variants: Vec<Variant>,
     pub class: bool,
     pub lifetimes: Vec<Name>,
@@ -79,7 +91,9 @@ pub struct Record {
     pub name: Name,
     pub fields: Vec<Field>,
 }
+#[derive(Clone)]
 pub struct Program {
+    pub traits: Vec<Trait>,
     pub records: Vec<Record>,
     pub io: bool,
     pub functions: Vec<Function>,
@@ -188,7 +202,9 @@ pub enum Mode {
     Shared,
     Exclusive,
 }
+#[derive(Clone)]
 pub struct Function {
+    pub generics: Vec<TypeParam>,
     pub never: bool,
     pub public: bool,
     pub owner: Option<String>,
@@ -199,6 +215,7 @@ pub struct Function {
     pub result: Option<Annotation>,
     pub body: Vec<Statement>,
 }
+#[derive(Clone)]
 pub enum Statement {
     Match(Span, Expr, Vec<Arm>),
     Proof(Span, Vec<(Expr, Span)>, Vec<Statement>),

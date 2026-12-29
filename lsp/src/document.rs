@@ -51,9 +51,10 @@ fn range(text: &str, s: Span) -> Value {
     json!({"start":position(text,s.start),"end":position(text,s.end)})
 }
 
-const WORDS: &str = "declare pub type class enum match case const var return if else for in while loop break continue move ref mut self Self true false proof incorrect result as panic void never number i64";
+const WORDS: &str = "declare pub type class enum trait match case const var return if else for in while loop break continue move ref mut self Self true false proof incorrect result as panic void never number i64";
 fn help(name: &str) -> Option<&'static str> {
     Some(match name {
+        "trait" => "A set of required public methods for implementing types.",
         "enum" => "A type with named variants and optional typed payloads.",
         "match" => "Select an exhaustive set of cases for an enum value.",
         "case" => "Bind a variant payload for this arm. Use _ to ignore a value.",
@@ -168,6 +169,7 @@ impl Document {
                     && (owner.is_none() || s.public || current == owner.as_deref())
                 {
                     let kind = match s.kind {
+                        11 => 8,
                         10 => 13,
                         22 => 20,
                         5 => 7,
@@ -261,19 +263,31 @@ fn index(text: &str) -> Vec<Symbol> {
         let mut ty = None;
         let kind;
         if token(before) == Some(&Declare) && name != "class"
-            || matches!(prev, Some(Type | Enum))
+            || matches!(prev, Some(Type | Enum | Trait))
             || source(i.wrapping_sub(1)) == Some("class")
         {
-            let record =
-                matches!(prev, Some(Type | Enum)) || source(i.wrapping_sub(1)) == Some("class");
-            let open = (i + 1..tokens.len()).find(|&j| matches!(token(j), Some(Begin | Sep)));
-            let close = open.map_or(end, |j| closing[j]);
+            let record = matches!(prev, Some(Type | Enum | Trait))
+                || source(i.wrapping_sub(1)) == Some("class");
+            let open = (i + 1..tokens.len()).find(|&j| matches!(token(j), Some(Begin | Sep | End)));
+            let close = open.map_or(end, |j| {
+                if token(j) == Some(&Begin) {
+                    closing[j]
+                } else {
+                    tokens[j].1.start
+                }
+            });
             let stop = open.map_or(text.len(), |j| tokens[j].1.start);
             if record {
                 public_fields = prev == Some(&Type);
                 class = Some((name.clone(), close));
                 enumeration = prev == Some(&Enum);
-                kind = if enumeration { 10 } else { 5 };
+                kind = if enumeration {
+                    10
+                } else if prev == Some(&Trait) {
+                    11
+                } else {
+                    5
+                };
                 ty = Some(name.clone());
             } else {
                 owner = class.as_ref().map(|(n, _)| n.clone());

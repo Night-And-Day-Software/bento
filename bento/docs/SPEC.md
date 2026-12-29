@@ -334,7 +334,26 @@ declare display<T:Printable>(value:ref T) {
 }
 ```
 
-Generics use monomorphization by default.
+Generics use monomorphization by default. See the [runnable example](../examples/generics.b) for trait dispatch, generic records and enum payloads.
+
+### Bootstrap trait and generic rules
+
+A trait lists required instance methods. Each signature starts with a by-value, shared or exclusive `Self` receiver. A class or value type opts in by listing trait names after its name and type parameters, as in `declare class Player:Printable`. Separate multiple traits with commas. Implement each method with `pub`, matching the receiver, argument types, borrow modes and result. Parameter names after `self` may differ. A matching method alone does not confer a trait.
+
+Free functions, value types, classes and enums can declare type parameters. A parameter can require one trait, as in `T:Printable`. Methods inherit the enclosing type parameters. Write `ref T` or `ref mut T` to borrow a value. Lifetime and type parameters can share a list, as in `declare view<@a,T>(x:ref @a T):ref @a T { return x }`.
+
+```bento
+declare type Pair<A,B> { first:A; second:B }
+declare identity<T>(value:T):T { return value }
+declare main() {
+    const pair:Pair<int,string> = Pair { first:identity(42); second:identity<string>("Bento") }
+    const copy = identity(pair.first)
+}
+```
+
+The compiler infers type arguments from arguments and fields, including nested applications. A local annotation or return type can supply the expected result. Use explicit arguments such as `identity<u8>(42)`, `Pair<int,string> { first:1; second:"one" }` or `Maybe<int>.Empty` when inference is ambiguous. Bare numeric arguments default to `int` or `f64`.
+
+The compiler checks signatures and declared implementations up front. It checks generic bodies when specialized for a concrete set of type arguments. Each specialization uses ordinary method resolution, ownership, contract and cleanup rules. Dispatch is static. The bootstrap has no trait objects, default trait bodies, generic traits or independently generic methods. Trait signatures use elided lifetimes.
 
 ## 14. Control flow
 
