@@ -255,9 +255,11 @@ A reference-valued right-hand side rebinds a mutable binding of the same mode an
 ## 10. Types and methods
 
 ```bento
-declare pub type Vector2 {
+pub struct Vector2 {
     pub x:number
     pub y:number
+}
+impl Vector2 {
     declare pub length(self:ref Self):number {
         return math.sqrt(self.x * self.x + self.y * self.y)
     }
@@ -266,13 +268,24 @@ var position = Vector2 { x: 10; y: 20 }
 position.x = 30
 ```
 
-Types are value-oriented structures with fields and methods.
+A `struct` declares fields, with private visibility by default. Use `pub struct` to export the type and `pub` on each field that callers can initialize or read. Separate inherent `impl` blocks add constructors, associated functions, methods and destructors. Blocks can appear before or after their target in the same file. They share access to private fields and one method namespace. The optional `declare` prefix is accepted on structs and impls.
+
+```bento
+struct Cell<T> { pub data:T }
+impl<T> Cell<T> {
+    declare pub take(self:Self):T { return self.data }
+}
+```
+
+Repeat the target's parameters in order on both the impl and the target. Bounds belong on the struct. The bootstrap rejects specialization, extra impl bounds, foreign targets and conflicting method names. A struct has the same ownership and layout rules as a class. Legacy `declare type` and `declare class` forms still accept inline methods and can also use separate impls.
 
 ## 11. Classes
 
 ```bento
-declare pub class Counter {
+pub struct Counter {
     value:int = 0
+}
+impl Counter {
     declare pub new(start:int):Self {
         return Self { value: start }
     }
@@ -342,9 +355,11 @@ The bootstrap representation stores an integer tag and separate slots for every 
 declare pub trait Printable {
     declare print(self:ref Self)
 }
-declare class Player:Printable {
-    name:string
-    declare pub print(self:ref Self) {
+struct Player {
+    pub name:string
+}
+impl Printable for Player {
+    declare print(self:ref Self) {
         io.println(self.name)
     }
 }
@@ -357,7 +372,7 @@ Generics use monomorphization by default. See the [runnable example](../examples
 
 ### Bootstrap trait and generic rules
 
-A trait lists required instance methods. Each signature starts with a by-value, shared or exclusive `Self` receiver. A class or value type opts in by listing trait names after its name and type parameters, as in `declare class Player:Printable`. Separate multiple traits with commas. Implement each method with `pub`, matching the receiver, argument types, borrow modes and result. Parameter names after `self` may differ. A matching method alone does not confer a trait.
+A trait lists required instance methods. Each signature starts with a by-value, shared or exclusive `Self` receiver. Write `impl Printable for Player` to implement a trait exactly once. Supply all and only the required methods in that block. Their visibility follows the trait. Inherent methods cannot fill missing requirements. Match receivers, argument types, borrow modes and results. Legacy class and type declarations can still list traits after a colon and supply public methods inline. Parameter names after `self` may differ. A matching method alone does not confer a trait.
 
 Free functions, value types, classes and enums can declare type parameters. A parameter can require one trait, as in `T:Printable`. Methods inherit the enclosing type parameters. Write `ref T` or `ref mut T` to borrow a value. Lifetime and type parameters can share a list, as in `declare view<@a,T>(x:ref @a T):ref @a T { return x }`.
 
@@ -484,7 +499,7 @@ Place `@bake` directives before declarations. Each file has its own scope. Only 
 | `@bake(tools.arithmetic.{add as plus, subtract})` | Bring just `plus` and `subtract` into scope |
 | `@bake(std.math as m)` | Use the bundled math module as `m` |
 
-Dotted paths use the final component as the default namespace. For a quoted path, the default is the file stem or folder name. Choose an alias if it is not a valid identifier. When a file and folder share a name, use an explicit quoted path. The short name `math` falls back to `std.math` if no local module exists. Package resolution through `pkg` remains open.
+Dotted paths use the final component as the default namespace. For a quoted path, the default is the file stem or folder name. Choose an alias if it is not a valid identifier. When a file and folder share a name, use an explicit quoted path. The short name `math` falls back to `std.math` if no local module exists. Use `@bake(pkg.http)` to import the entry module of a direct dependency declared in [§24](#24-packages-and-cli).
 
 A folder import loads its immediate `.b` files in sorted order, skipping the importing file. Import subfolders explicitly. A unique export is available as `tools.add` and as `tools.arithmetic.add`. If multiple files export `add`, use the file-qualified form. The compiler rejects duplicate bindings, empty folders and import cycles. It loads each canonical file once, including dependencies reached by several paths.
 
@@ -511,7 +526,7 @@ declare test "addition works" {
 
 A top-level `declare test` takes an optional string label and a block. Tests have no parameters or return value. They can use private declarations and imports from their file. The names `assert`, `assert_eq` and `assert_ne` default to the corresponding §19 functions inside test blocks. Explicit declarations and imports take precedence. The word `test` is contextual, so `declare test()` still defines an ordinary function.
 
-The bootstrap runner discovers tests in the specified entry file in source order. Run each additional file separately. A suite needs no `main`. The runner compiles the suite once and launches a separate process for each test. It never calls the program's `main` automatically. A normal return passes. A panic, trap or unsuccessful exit fails that test and the runner continues. It reports each label or anonymous test's line number, then totals. Compilation errors and failed tests give a nonzero exit status. A file with no tests reports zero tests and succeeds if analysis succeeds.
+The bootstrap runner discovers tests in the specified entry file in source order. With no file argument, project mode runs the entry and every `.b` file under `src/` and `tests/` separately, once per path. A suite needs no `main`. The runner compiles the suite once and launches a separate process for each test. It never calls the program's `main` automatically. A normal return passes. A panic, trap or unsuccessful exit fails that test and the runner continues. It reports each label or anonymous test's line number, then totals. Compilation errors and failed tests give a nonzero exit status. A file with no tests reports zero tests and succeeds if analysis succeeds.
 
 `bento check` checks the entry file's test bodies, including ownership rules. `bento build` and `bento run` parse test syntax and exclude the bodies from semantic analysis and native binaries.
 
@@ -754,7 +769,15 @@ optimization = 2
 debug = false
 ```
 
-Projects contain `bento.toml`, `bento.lock`, `src/`, `tests/`, and `target/`.
+Run `bento new hello` or `bento init` to scaffold an application. Add `--lib` to scaffold a library with a public entry module at `src/lib.b`. Project names are ASCII identifiers. Generated names convert hyphens to underscores. The manifest names an existing entry within the package. Commit the generated `bento.lock`. Build artifacts go under `target/dev/` or `target/release/` with `--release`. Level 0 disables optimization and levels 1–3 select Cranelift speed optimization. Debug metadata remains proposed.
+
+With no source argument, `check`, `build`, `run` and `test` find the nearest manifest from the working directory. Explicit source arguments keep the single-file workflow. `clean` removes the two default package executables. Libraries are checked and compiled through importing applications.
+
+Use `bento add mathkit --path ../mathkit` for a local dependency. The saved path resolves relative to the manifest. A dependency can also use `mathkit = { path = "../mathkit", version = "1" }`. Use `bento remove mathkit` to remove it. The declared name must match the package name. Cycles are errors.
+
+For `bento add http --version 1.0`, set `BENTO_REGISTRY` to a local directory containing unpacked packages such as `http/1.2.0/bento.toml`. Version strings use Cargo-style SemVer requirements. Each dependency path keeps its compatible locked version or initially selects the highest matching version. A missing pinned version is an error. Local paths track live sources. No network registry, publishing or content verification is defined.
+
+The following table includes planned commands. Benchmarks, source formatting, documentation generation and IR inspection remain proposed.
 
 | Command | Purpose |
 |---|---|
@@ -806,4 +829,4 @@ First produce a working native executable. Then implement ownership, composites 
 
 ## Proposed decisions and open questions
 
-`number` is `f64`, `int` is `i64`, borrowing uses `ref`, declarations are private by default, generics are monomorphized, inheritance is excluded, and proofs initially use runtime contracts. These are proposed language design choices, not requirements of the selected libraries. A formal grammar, precise ABI, lifetime rules, a stable contract ABI and package resolution algorithm remain to be specified.
+`number` is `f64`, `int` is `i64`, borrowing uses `ref`, declarations are private by default, generics are monomorphized, inheritance is excluded, and proofs initially use runtime contracts. These are proposed language design choices, not requirements of the selected libraries. A formal grammar, precise ABI, lifetime rules, a stable contract ABI and remote registry protocol remain to be specified.

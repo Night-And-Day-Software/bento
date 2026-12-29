@@ -1,7 +1,9 @@
 use anyhow::{Context, Result, ensure};
 use ariadne::{Config, IndexType, Label, Report, ReportKind, Source};
 use bento_driver::Mode;
+use bento_package as project;
 use clap::{Parser, Subcommand};
+use project::{Edit, Project};
 use std::{fs, path::PathBuf, process::Command};
 
 #[derive(Parser)]
@@ -9,34 +11,144 @@ use std::{fs, path::PathBuf, process::Command};
 struct Cli {
     #[command(subcommand)]
     command: Action,
+    #[arg(long, global = true)]
+    release: bool,
 }
 #[derive(Subcommand)]
 enum Action {
+    /// Create a new package.
+    New {
+        path: PathBuf,
+        #[arg(long)]
+        lib: bool,
+    },
+    /// Initialize the current directory.
+    Init {
+        #[arg(long)]
+        lib: bool,
+    },
+    /// Resolve and add a package.
+    Add {
+        name: String,
+        #[arg(long)]
+        path: Option<PathBuf>,
+        #[arg(long)]
+        version: Option<String>,
+    },
+    Remove {
+        name: String,
+    },
+    /// Remove generated package binaries.
+    Clean,
     /// Analyze a Bento source file without generating code.
-    Check { source: PathBuf },
+    Check {
+        source: Option<PathBuf>,
+    },
     /// Run test blocks declared in a Bento source file.
-    Test { source: PathBuf },
+    Test {
+        source: Option<PathBuf>,
+    },
     /// Compile and link a native executable.
     Build {
-        source: PathBuf,
+        source: Option<PathBuf>,
         #[arg(short, long)]
         output: Option<PathBuf>,
     },
     /// Compile and execute a temporary binary.
-    Run { source: PathBuf },
+    Run {
+        source: Option<PathBuf>,
+    },
 }
 
 fn main() -> Result<()> {
-    let action = Cli::parse().command;
-    let path = match &action {
-        Action::Test { source }
-        | Action::Check { source }
+    let cli = Cli::parse();
+    let action = cli.command;
+    let source = match &action {
+        Action::New { path, lib } => return project::init(path, true, *lib),
+        Action::Init { lib } => return project::init(std::path::Path::new("."), false, *lib),
+        Action::Add {
+            name,
+            path,
+            version,
+        } => {
+            return Project::open(
+                &project::root()?,
+                Some(Edit::Add(name.clone(), path.clone(), version.clone())),
+            )
+            .map(drop);
+        }
+        Action::Remove { name } => {
+            return Project::open(&project::root()?, Some(Edit::Remove(name.clone()))).map(drop);
+        }
+        Action::Clean => return project::clean(&project::root()?),
+        Action::Check { source }
+        | Action::Test { source }
         | Action::Build { source, .. }
         | Action::Run { source } => source,
+    };
+    if let Some(path) = source {
+        let project = path
+            .canonicalize()
+            .ok()
+            .and_then(|p| project::find(&p))
+            .map(|root| Project::inspect(&root))
+            .transpose()?;
+        return execute(&action, path, project.as_ref(), cli.release, None);
+    }
+    let root = project::root()?;
+    let project = Project::open(&root, None)?;
+    let optimize = if cli.release {
+        project.release
+    } else {
+        project.dev
+    };
+    let mut files = vec![project.entry.clone()];
+    if matches!(action, Action::Test { .. }) {
+        project::suites(&root.join("src"), &mut files)?;
+        project::suites(&root.join("tests"), &mut files)?;
+        files.sort();
+        files.dedup();
+    }
+    let mut failures = 0;
+    for file in files {
+        let output = if matches!(
+            action,
+            Action::Run { .. } | Action::Build { output: None, .. }
+        ) {
+            Some(project::output(&root, &project.name, cli.release, true)?)
+        } else {
+            None
+        };
+        if let Err(e) = execute(&action, &file, Some(&project), optimize, output) {
+            if !matches!(action, Action::Test { .. }) {
+                return Err(e);
+            }
+            eprintln!("{}: {e:#}", file.display());
+            failures += 1;
+        }
+    }
+    ensure!(failures == 0, "{failures} failed test suites");
+    Ok(())
+}
+
+fn execute(
+    action: &Action,
+    path: &std::path::Path,
+    project: Option<&Project>,
+    optimize: bool,
+    artifact: Option<PathBuf>,
+) -> Result<()> {
+    let build = if optimize {
+        bento_driver::build_optimized
+    } else {
+        bento_driver::build
     };
     let source =
         fs::read_to_string(path).with_context(|| format!("cannot read {}", path.display()))?;
     let mut sources = bento_driver::Sources::default();
+    if let Some(p) = project {
+        sources.packages = p.packages.clone();
+    }
     let functions = bento_driver::check_file(
         path,
         source,
@@ -61,9 +173,11 @@ fn main() -> Result<()> {
     })?;
     match action {
         Action::Check { .. } => Ok(()),
-        Action::Build { source, output } => {
-            let output =
-                output.unwrap_or_else(|| source.with_extension(std::env::consts::EXE_EXTENSION));
+        Action::Build { output, .. } => {
+            let output = output
+                .clone()
+                .or(artifact)
+                .unwrap_or_else(|| path.with_extension(std::env::consts::EXE_EXTENSION));
             if output.exists() {
                 ensure!(
                     {
@@ -73,7 +187,7 @@ fn main() -> Result<()> {
                     "output would overwrite source"
                 );
             }
-            bento_driver::build(&functions, &output)
+            build(&functions, &output)
         }
         Action::Test { .. } => {
             let tests: Vec<_> = functions
@@ -88,7 +202,7 @@ fn main() -> Result<()> {
                 .join("tests")
                 .with_extension(std::env::consts::EXE_EXTENSION);
             if !tests.is_empty() {
-                bento_driver::build(&functions, &output)?;
+                build(&functions, &output)?;
             }
             let mut failed = 0;
             for (i, name) in tests.iter().enumerate() {
@@ -109,14 +223,16 @@ fn main() -> Result<()> {
         }
         Action::Run { .. } => {
             let dir = tempfile::tempdir()?;
-            let output = dir
-                .path()
-                .join("program")
-                .with_extension(std::env::consts::EXE_EXTENSION);
-            bento_driver::build(&functions, &output)?;
+            let output = artifact.unwrap_or_else(|| {
+                dir.path()
+                    .join("program")
+                    .with_extension(std::env::consts::EXE_EXTENSION)
+            });
+            build(&functions, &output)?;
             let status = Command::new(output).status()?;
             ensure!(status.success(), "program exited with {status}");
             Ok(())
         }
+        _ => unreachable!(),
     }
 }

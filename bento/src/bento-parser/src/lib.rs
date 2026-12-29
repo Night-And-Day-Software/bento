@@ -94,7 +94,7 @@ where
 
 fn parser<'a, I>(
     record_names: std::collections::HashSet<String>,
-) -> impl Parser<'a, I, Module, extra::Err<Simple<'a, Token>>>
+) -> impl Parser<'a, I, Result<Module, Error>, extra::Err<Simple<'a, Token>>>
 where
     I: ValueInput<'a, Token = Token, Span = Span>,
 {
@@ -547,6 +547,27 @@ where
         )
         .map(|(name, methods)| bento_ast::Trait { name, methods })
         .boxed();
+    let implementation = just(Declare)
+        .or_not()
+        .ignore_then(word("impl"))
+        .ignore_then(record_parameters.clone())
+        .then(path.clone().then_ignore(just(For)).or_not())
+        .then(name.then(record_parameters.clone()))
+        .then(
+            just(Declare)
+                .ignore_then(just(Pub).or_not())
+                .then(function.clone())
+                .map(|(vis, mut f)| {
+                    f.public = vis.is_some();
+                    f
+                })
+                .separated_by(sep.clone().at_least(1))
+                .allow_leading()
+                .allow_trailing()
+                .collect::<Vec<_>>()
+                .delimited_by(just(Begin), just(End)),
+        )
+        .boxed();
     let field = just(Pub)
         .or_not()
         .then(param.clone())
@@ -568,8 +589,9 @@ where
         .delimited_by(just(Begin), just(End))
         .boxed();
     let record = just(Type)
-        .to(false)
-        .or(word("class").to(true))
+        .to((false, false))
+        .or(word("class").to((true, false)))
+        .or(word("struct").to((true, true)))
         .then(name)
         .then(record_parameters.clone())
         .then(
@@ -583,49 +605,55 @@ where
                 .or_not(),
         )
         .then(members)
-        .map(|((((class, name), (lt, generics)), implements), members)| {
-            let mut r = Record {
-                generics,
-                implements: implements.unwrap_or_default(),
-                variants: vec![],
-                class,
-                name,
-                fields: vec![],
-
-                lifetimes: lt.into_iter().map(|x| x.0).collect(),
-                destructor: None,
-            };
-            let mut methods = vec![];
-            for member in members {
-                match member {
-                    Ok(((vis, field), default)) => {
-                        r.fields.push(Field {
-                            name: field.0,
-                            annotation: field.1,
-                            public: vis.is_some() || !class,
-                            default,
-                        });
-                    }
-                    Err(f) => methods.push(*f),
-                }
-            }
-            // Even a fieldless class needs a place for loans and drop state.
-            if class && r.fields.is_empty() {
-                let span = r.name.1;
-                r.fields.push(Field {
-                    name: ("$unit".into(), span),
-                    annotation: Annotation {
-                        name: ("boolean".into(), span),
-                        mode: Mode::Owned,
-                        lifetime: None,
-                        args: vec![],
-                    },
-                    public: false,
-                    default: Some(Expr::Boolean(false)),
-                });
-            }
-            (r, methods)
+        .filter(|(((((_, structure), _), _), implements), members)| {
+            !structure || (implements.is_none() && members.iter().all(Result::is_ok))
         })
+        .map(
+            |(((((class, _), name), (lt, generics)), implements), members)| {
+                let mut r = Record {
+                    generics,
+                    trait_blocks: vec![],
+                    implements: implements.unwrap_or_default(),
+                    variants: vec![],
+                    class,
+                    name,
+                    fields: vec![],
+
+                    lifetimes: lt.into_iter().map(|x| x.0).collect(),
+                    destructor: None,
+                };
+                let mut methods = vec![];
+                for member in members {
+                    match member {
+                        Ok(((vis, field), default)) => {
+                            r.fields.push(Field {
+                                name: field.0,
+                                annotation: field.1,
+                                public: vis.is_some() || !class,
+                                default,
+                            });
+                        }
+                        Err(f) => methods.push(*f),
+                    }
+                }
+                // Even a fieldless class needs a place for loans and drop state.
+                if class && r.fields.is_empty() {
+                    let span = r.name.1;
+                    r.fields.push(Field {
+                        name: ("$unit".into(), span),
+                        annotation: Annotation {
+                            name: ("boolean".into(), span),
+                            mode: Mode::Owned,
+                            lifetime: None,
+                            args: vec![],
+                        },
+                        public: false,
+                        default: Some(Expr::Boolean(false)),
+                    });
+                }
+                (r, methods)
+            },
+        )
         .boxed();
     let variant = name.then(
         param
@@ -683,6 +711,7 @@ where
                     fields,
                     class: false,
                     generics,
+                    trait_blocks: vec![],
                     implements: vec![],
                     lifetimes: lt.into_iter().map(|x| x.0).collect(),
                     destructor: None,
@@ -691,11 +720,14 @@ where
             )
         })
         .boxed();
-    let item = just(Declare).ignore_then(just(Pub).or_not()).then(
-        trait_decl
-            .map(Err)
-            .or(record.or(enumeration).map(Ok).or(function.map(Err)).map(Ok)),
-    );
+    let item = just(Declare)
+        .ignore_then(just(Pub).or_not())
+        .or(just(Pub).or_not().then_ignore(word("struct").rewind()))
+        .then(
+            trait_decl
+                .map(Err)
+                .or(record.or(enumeration).map(Ok).or(function.map(Err)).map(Ok)),
+        );
     let alias = just(As).ignore_then(name).or_not();
     let selection = just(Dot).ignore_then(
         name.then(alias.clone())
@@ -726,8 +758,9 @@ where
         .then_ignore(sep.clone().at_least(1).ignored().or(end().ignored()));
     sep.ignore_then(import.repeated().collect::<Vec<_>>())
         .then(
-            test.map(Err)
-                .or(item.map(Ok))
+            implementation
+                .map(Err)
+                .or(test.map(Err).or(item.map(Ok)).map(Ok))
                 .separated_by(just(Sep).repeated().at_least(1))
                 .allow_trailing()
                 .collect::<Vec<_>>(),
@@ -743,7 +776,59 @@ where
                 records: vec![],
             };
             let mut tests = vec![];
-            for declaration in items {
+            let mut declarations = Vec::new();
+            let mut blocks = Vec::new();
+            for item in items {
+                match item {
+                    Ok(d) => declarations.push(d),
+                    Err(block) => blocks.push(block),
+                }
+            }
+            // Attach methods before assigning function indices so drop and Self
+            // follow the same rules for inline and separate declarations.
+            for ((((lt, params), bound), (target, (args, types))), mut methods) in blocks {
+                let Some((record, functions)) = declarations.iter_mut().find_map(|d| {
+                    if let Ok((_, Ok(Ok(pair)))) = d
+                        && pair.0.name.0 == target.0
+                        && pair.0.variants.is_empty()
+                    {
+                        Some(pair)
+                    } else {
+                        None
+                    }
+                }) else {
+                    return Err((target.1, format!("unknown impl target '{}'", target.0)));
+                };
+                let names = |xs: &[TypeParam]| xs.iter().map(|x| x.0.0.clone()).collect::<Vec<_>>();
+                let declared = names(&record.generics);
+                let lifetimes = record
+                    .lifetimes
+                    .iter()
+                    .map(|n| n.0.clone())
+                    .collect::<Vec<_>>();
+                if names(&params) != declared
+                    || names(&types) != declared
+                    || names(&lt) != lifetimes
+                    || names(&args) != lifetimes
+                    || params.iter().chain(&types).any(|(_, b)| b.is_some())
+                {
+                    return Err((
+                        target.1,
+                        "impl must repeat the record parameters in declaration order".into(),
+                    ));
+                }
+                if let Some(bound) = bound {
+                    for f in &mut methods {
+                        f.public = true;
+                    }
+                    record
+                        .trait_blocks
+                        .push((bound.1, methods.iter().map(|f| f.name.clone()).collect()));
+                    record.implements.push(bound);
+                }
+                functions.extend(methods);
+            }
+            for declaration in declarations {
                 let (vis, item) = match declaration {
                     Ok(item) => item,
                     Err(test) => {
@@ -793,12 +878,12 @@ where
                     }
                 }
             }
-            Module {
+            Ok(Module {
                 tests,
                 program: p,
                 imports,
                 exports,
-            }
+            })
         })
 }
 
@@ -919,7 +1004,9 @@ fn parse_tokens(source: &str, tokens: &[(Token, Span)], offset: usize) -> Result
             };
             match &pair[0].0 {
                 Token::Type => Some(name.clone()),
-                Token::Id(keyword) if keyword == "class" => Some(name.clone()),
+                Token::Id(keyword) if keyword == "class" || keyword == "struct" => {
+                    Some(name.clone())
+                }
                 _ => None,
             }
         })
@@ -934,5 +1021,5 @@ fn parse_tokens(source: &str, tokens: &[(Token, Span)], offset: usize) -> Result
                 .filter(|s| !s.is_empty())
                 .unwrap_or("end of file");
             (span, format!("unexpected {found:?}"))
-        })
+        })?
 }

@@ -1,7 +1,9 @@
 @bake(std.io)
-declare pub class Counter {
+pub struct Counter {
     value:int = 0
     step:u8 = 1
+}
+impl Counter {
 
     declare pub new(start:int):Self {
         return Self { value: start }

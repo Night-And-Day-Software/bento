@@ -57,7 +57,7 @@ fn range(text: &str, s: Span) -> Value {
     json!({"start":position(text,s.start),"end":position(text,s.end)})
 }
 
-const WORDS: &str = "declare test pub type class enum trait match case const var return if else for in while loop break continue move ref mut self Self true false proof incorrect result as panic void never number i64 Box List Option Result Some None none Ok Err";
+const WORDS: &str = "declare test pub type class struct impl enum trait match case const var return if else for in while loop break continue move ref mut self Self true false proof incorrect result as panic void never number i64 Box List Option Result Some None none Ok Err";
 fn help(name: &str) -> Option<&'static str> {
     Some(match name {
         "Option" => "Option<T> contains Some(value) or None.",
@@ -125,6 +125,11 @@ impl Document {
     pub fn diagnostics(&mut self, uri: &str) -> Vec<Value> {
         let path = local_path(uri).unwrap_or_else(|| std::path::PathBuf::from("untitled.b"));
         let mut sources = bento_hir::modules::Sources::default();
+        if let Some(root) = bento_package::find(&path)
+            && let Ok(project) = bento_package::Project::inspect(&root)
+        {
+            sources.packages = project.packages;
+        }
         let result = sources
             .load_with_tests(&path, self.text.clone())
             .and_then(|ast| {
@@ -360,6 +365,24 @@ fn index(text: &str) -> Vec<Symbol> {
             _ => (),
         }
         let Id(name) = tok else { continue };
+        if name == "impl" && scopes.is_empty() {
+            if let Some(open) =
+                (i + 1..tokens.len()).find(|&j| matches!(token(j), Some(Begin | Sep)))
+                && token(open) == Some(&Begin)
+            {
+                let mut depth = 0;
+                for j in i + 1..open {
+                    match token(j) {
+                        Some(Less) => depth += 1,
+                        Some(Greater) => depth -= 1,
+                        Some(Id(n)) if depth == 0 => class = Some((n.clone(), closing[open])),
+                        _ => (),
+                    }
+                }
+                enumeration = false;
+            }
+            continue;
+        }
         let prev = token(i.wrapping_sub(1));
         let public = prev == Some(&Pub);
         let before = i.saturating_sub(1 + usize::from(public));
@@ -368,12 +391,12 @@ fn index(text: &str) -> Vec<Symbol> {
         let mut detail = name.clone();
         let mut ty = None;
         let kind;
-        if token(before) == Some(&Declare) && name != "class"
+        if token(before) == Some(&Declare) && !matches!(name.as_str(), "class" | "struct" | "impl")
             || matches!(prev, Some(Type | Enum | Trait))
-            || source(i.wrapping_sub(1)) == Some("class")
+            || matches!(source(i.wrapping_sub(1)), Some("class" | "struct"))
         {
             let record = matches!(prev, Some(Type | Enum | Trait))
-                || source(i.wrapping_sub(1)) == Some("class");
+                || matches!(source(i.wrapping_sub(1)), Some("class" | "struct"));
             let open = (i + 1..tokens.len()).find(|&j| matches!(token(j), Some(Begin | Sep | End)));
             let close = open.map_or(end, |j| {
                 if token(j) == Some(&Begin) {

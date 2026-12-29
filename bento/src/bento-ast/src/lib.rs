@@ -83,6 +83,7 @@ pub type TypeParam = (Name, Option<Name>);
 #[derive(Clone)]
 pub struct Record {
     pub generics: Vec<TypeParam>,
+    pub trait_blocks: Vec<(Span, Vec<Name>)>,
     pub implements: Vec<Name>,
     pub variants: Vec<Variant>,
     pub class: bool,

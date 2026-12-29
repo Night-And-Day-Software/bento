@@ -33,3 +33,6 @@ pub fn check_file(
     )?;
     bento_mir::check(functions)
 }
+pub fn build_optimized(program: &bento_mir::Program, output: &Path) -> anyhow::Result<()> {
+    bento_linker::link(bento_codegen::object_with_options(program, true)?, output)
+}

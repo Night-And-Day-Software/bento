@@ -154,11 +154,22 @@ fn enum_members_and_exhaustiveness() {
 
 #[test]
 fn trait_symbols_and_generic_diagnostics() {
+    let source = include_str!("../../bento/examples/generics.b");
+    let (line, header) = source
+        .lines()
+        .enumerate()
+        .find(|(_, s)| s.starts_with("declare display<"))
+        .unwrap();
     let messages = session(vec![
         request(1, "initialize", 0, 0),
-        open(include_str!("../../bento/examples/generics.b")),
+        open(source),
         request(2, "textDocument/documentSymbol", 0, 0),
-        request(3, "textDocument/definition", 10, 20),
+        request(
+            3,
+            "textDocument/definition",
+            line,
+            header.find("Printable").unwrap() + 1,
+        ),
         request(4, "shutdown", 0, 0),
         exit(),
     ]);

@@ -161,6 +161,24 @@ fn validate(p: &Program) -> Result<()> {
             let tr = traits
                 .get(name)
                 .ok_or_else(|| (*span, format!("unknown trait '{name}'")))?;
+            if let Some((_, members)) = r.trait_blocks.iter().find(|(s, _)| s == span) {
+                for (method, at) in members {
+                    if !tr.methods.iter().any(|m| &m.name.0 == method) {
+                        return Err((
+                            *at,
+                            format!("method '{method}' is not a member of trait {name}"),
+                        ));
+                    }
+                }
+                for m in &tr.methods {
+                    if !members.iter().any(|n| n.0 == m.name.0) {
+                        return Err((
+                            *span,
+                            format!("missing method '{}' required by {name}", m.name.0),
+                        ));
+                    }
+                }
+            }
             for m in &tr.methods {
                 let key = format!("{}.{}", r.name.0, m.name.0);
                 let Some(f) = p.functions.iter().find(|f| f.name.0 == key) else {
@@ -358,6 +376,7 @@ impl Expansion<'_> {
                 name: (name.into(), span),
                 fields,
                 generics: vec![],
+                trait_blocks: vec![],
                 implements: vec![],
                 variants: vec![],
                 class: false,

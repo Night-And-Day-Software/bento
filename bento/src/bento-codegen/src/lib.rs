@@ -14,8 +14,14 @@ use cranelift_object::{ObjectBuilder, ObjectModule};
 use numeric::{abi, helper, native};
 
 pub fn object(program: &mir::Program) -> Result<Vec<u8>> {
+    object_with_options(program, false)
+}
+pub fn object_with_options(program: &mir::Program, optimize: bool) -> Result<Vec<u8>> {
     let functions = program.bodies();
     let mut flags = settings::builder();
+    if optimize {
+        flags.set("opt_level", "speed")?;
+    }
     flags.set("is_pic", "true")?;
     flags.set("enable_llvm_abi_extensions", "true")?;
     let isa = cranelift_native::builder()

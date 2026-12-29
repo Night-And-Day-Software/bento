@@ -20,6 +20,7 @@ pub struct File {
 #[derive(Default)]
 pub struct Sources {
     files: Vec<File>,
+    pub packages: HashMap<PathBuf, HashMap<String, PathBuf>>,
     pub has_exports: bool,
     pub has_tests: bool,
     pub imported: Vec<Name>,
@@ -261,8 +262,16 @@ impl Loader<'_> {
                 self.visit(format!("<{}>", i.path).into(), Some(src.into()), s)?,
             ));
         }
-        if !i.literal && i.path.starts_with("pkg.") {
-            return Err((s, "package imports are not implemented".into()));
+        if !i.literal
+            && let Some(name) = i.path.strip_prefix("pkg.")
+        {
+            let entry = from
+                .ancestors()
+                .find_map(|dir| self.sources.packages.get(dir))
+                .and_then(|deps| deps.get(name))
+                .cloned()
+                .ok_or_else(|| (s, format!("undeclared package '{name}'")))?;
+            return Ok((name.to_owned(), self.visit(entry, None, s)?));
         }
         if i.path.is_empty() {
             return Err((s, "empty import path".into()));

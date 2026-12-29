@@ -1,0 +1,10 @@
+[package]
+name = "bento-package"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+anyhow.workspace = true
+tempfile.workspace = true
+toml_edit = "0.22"
+semver = "1"

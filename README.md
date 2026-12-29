@@ -21,6 +21,34 @@ nix build ./nix
 
 Without `-o`, `build` writes the executable beside the source with the platform executable extension. Cargo compiles the [Rust runtime](bento/runtime/io.rs) once and embeds its object file in Bento. Generated programs use libc for output and allocation and libm for floating-point remainder. The Nix package provides the platform linker driver. Set `CC` to override it. Building Bento programs requires no Rust toolchain.
 
+## Projects and dependencies
+
+```sh
+bento new mathkit --lib
+bento new demo
+cd demo
+bento add mathkit --path ../mathkit
+```
+
+Replace `src/main.b` with the following program.
+
+```bento
+@bake(pkg.mathkit)
+@bake(std.io)
+
+struct Answer { value:int }
+impl Answer {
+    declare pub new():Self { return Self { value: mathkit.answer() } }
+    declare pub get(self:ref Self):int { return self.value }
+}
+declare main() {
+    const answer = Answer.new()
+    io.println(answer.get())
+}
+```
+
+Run `bento run` to print `42`. Use `bento test` for project tests and `bento build --release` for an optimized binary. See [package resolution](bento/docs/SPEC.md#24-packages-and-cli), [inherent impls](bento/examples/counter.b) and [trait impls](bento/examples/generics.b).
+
 ## Implemented subset
 
 - An entry file with `declare main()`, imported modules, functions with typed parameters, and owned or borrowed results. Omitted result types mean `void`.

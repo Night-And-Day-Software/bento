@@ -2,9 +2,11 @@
 declare pub trait Printable {
     declare print(self:ref Self)
 }
-declare class Player:Printable {
+struct Player {
     pub name:string
-    declare pub print(self:ref Self) {
+}
+impl Printable for Player {
+    declare print(self:ref Self) {
         io.println(self.name)
     }
 }

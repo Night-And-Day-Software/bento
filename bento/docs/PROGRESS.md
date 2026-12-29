@@ -33,3 +33,11 @@
 - Kept the simplified dotted import in [main.b](../examples/modules/main.b) and preserved the original folder, alias and selective imports in [imports.b](../examples/modules/imports.b). The CLI test checks both outputs.
 - Passed the focused `shipped_programs` test, all 94 workspace tests, all 11 Bento tests across three files, formatting and `git diff --check`. The native MVP printed `35`. The ownership model matched 522 traces and rejected 207 invalid sequences.
 - No remaining issues for this test.
+
+## Projects, packages and separate implementations
+
+- Added the shared package resolver, application and library scaffolding, manifest editing, local path and directory registry dependencies, version locks, package imports, dev and release outputs, cleaning and recursive project tests. Editor diagnostics read the graph without writing it.
+- Added field-only structs, multiple inherent blocks and explicit trait implementations. Generic blocks reuse the record parameters. Updated the counter, generics, editor and specification examples. Existing classes and value types still compile.
+- Verified project creation, nested imports, registry pins, cycles, trait membership and negative cases. The README project printed `42` in both profiles. The native MVP printed `35`. All three Bento files passed separately (2 original, 5 heap, 4 formatting). The independent ownership model matched 522 native traces and rejected 207 invalid sequences.
+- The registry uses a local directory. Remote distribution, content verification and debug metadata remain open. Impls require a same-file target, matching generic parameter names and unique method names across blocks. Specialization and cross-module impls remain open.
+- Passed 98 compiler workspace tests, 8 language server tests, formatting in both workspaces, compiler workspace Clippy with warnings denied, local documentation link and anchor checks, and staged whitespace checks.

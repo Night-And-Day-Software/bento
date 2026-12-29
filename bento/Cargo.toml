@@ -15,6 +15,7 @@ bento-mir = { path = "src/bento-mir" }
 bento-codegen = { path = "src/bento-codegen" }
 bento-linker = { path = "src/bento-linker" }
 bento-driver = { path = "src/bento-driver" }
+bento-package = { path = "src/bento-package" }
 anyhow = "1"
 ariadne = "0.5"
 chumsky = { version = "0.10", default-features = false, features = ["std"] }

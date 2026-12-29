@@ -9,6 +9,7 @@ bento-lexer = { path = "../bento/src/bento-lexer" }
 bento-parser = { path = "../bento/src/bento-parser" }
 bento-hir = { path = "../bento/src/bento-hir" }
 bento-mir = { path = "../bento/src/bento-mir" }
+bento-package = { path = "../bento/src/bento-package" }
 serde_json = "1"
 
 [profile.dev]
