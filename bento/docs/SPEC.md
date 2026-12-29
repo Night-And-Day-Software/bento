@@ -126,13 +126,13 @@ Use single quotes for one Unicode scalar, as in `'界'`. Character escapes inclu
 
 ## 7. Functions
 
-Private by default; `pub` exports a declaration. Omitted return type means `void`.
+Functions are private by default. Write `pub declare` to export a function and `-> T` for its result. An omitted result means `void`. The bootstrap compiler also accepts `declare pub` and `:T` returns.
 
 ```bento
-declare add(a:number, b:number):number {
+declare add(a: number, b: number) -> number {
     return a + b
 }
-declare pub multiply(a:number, b:number):number {
+pub declare multiply(a: number, b: number) -> number {
     return a * b
 }
 declare greet(name:string = "World") {
@@ -357,7 +357,7 @@ Write the receiver first in an impl, trait signature or inline method. The compi
 
 Use the explicit form for named lifetimes. Methods with a first parameter named `self` take a binding or field as receiver. A call borrows the receiver according to `ref Self` or `ref mut Self` before evaluating the other arguments. A by-value receiver follows ordinary copy and move rules. Call functions without a receiver through the type name. A constructor named `new` must return an owned instance and cannot take a receiver.
 
-The [destructor](../src/bento-codegen/tests/fixtures/classes.b) must be a private `declare drop(ref mut self)` returning void. Only the compiler invokes it. A class with custom cleanup requires owned fields. Initialize it as a whole. It moves as a unit even when all fields are numeric. Field reads, cloning and in-place updates are permitted. Partial moves are rejected.
+The [destructor](../tests/fixtures/classes.b) must be a private `declare drop(ref mut self)` returning void. Only the compiler invokes it. A class with custom cleanup requires owned fields. Initialize it as a whole. It moves as a unit even when all fields are numeric. Field reads, cloning and in-place updates are permitted. Partial moves are rejected.
 
 On normal scope exit, process bindings in reverse declaration order. Invoke the enclosing destructor while its fields are intact, then clean up fields in reverse order. On replacement, evaluate the new value first and run the old instance's destructors before overwriting its storage. Discarded call results receive the same cleanup. Uninitialized and moved-out instances skip destruction. An abort or trap can bypass cleanup.
 
@@ -498,7 +498,7 @@ Use typed errors instead of exceptions. `?` propagates errors. `panic()` handles
 
 ### Bootstrap propagation rules
 
-The [implicit prelude](../src/bento-parser/src/prelude.b) defines `Option<T>` with `Some(value)` and `None`, and `Result<T,E>` with `Ok(value)` and `Err(error)`. The spelling `none` also denotes `None`. Use these enums without an import. A binding annotation, function parameter or return type can supply the missing type arguments. Use an explicit constructor such as `Result<int,string>.Ok(42)` or `Option<int>.None` when context is insufficient.
+The [implicit prelude](../libraries/std/prelude.b) defines `Option<T>` with `Some(value)` and `None`, and `Result<T,E>` with `Ok(value)` and `Err(error)`. The spelling `none` also denotes `None`. Use these enums without an import. A binding annotation, function parameter or return type can supply the missing type arguments. Use an explicit constructor such as `Result<int,string>.Ok(42)` or `Option<int>.None` when context is insufficient.
 
 ```bento
 declare double(x:Option<int>):Option<int> {
@@ -618,11 +618,11 @@ The [runnable example](../examples/stdlib.b) uses these bundled modules. The lar
 | [std.compile](#compile-time-checks) | `prevent`, `assert` |
 | `std.io` | `println` for scalar values |
 | [std.fmt](#string-interpolation-and-formatting) | `format`, `to_string` |
-| [std.math](../src/bento-hir/src/modules/std/math.b) | `min`, `max`, `clamp`, `abs`, `square`, `sqrt` |
-| [std.string](../src/bento-hir/src/modules/std/string.b) | `len`, `concat`, `copy`, `equals`, `is_empty`, `or_default` |
-| [std.option](../src/bento-hir/src/modules/std/option.b) | `is_some`, `is_none`, `unwrap_or` |
-| [std.result](../src/bento-hir/src/modules/std/result.b) | `is_ok`, `is_err`, `unwrap_or` |
-| [std.test](../src/bento-hir/src/modules/std/test.b) | `assert`, `assert_eq`, `assert_ne` |
+| [std.math](../libraries/std/math.b) | `min`, `max`, `clamp`, `abs`, `square`, `sqrt` |
+| [std.string](../libraries/std/string.b) | `len`, `concat`, `copy`, `equals`, `is_empty`, `or_default` |
+| [std.option](../libraries/std/option.b) | `is_some`, `is_none`, `unwrap_or` |
+| [std.result](../libraries/std/result.b) | `is_ok`, `is_err`, `unwrap_or` |
+| [std.test](../libraries/std/test.b) | `assert`, `assert_eq`, `assert_ne` |
 
 Use `string.len(ref text)` for the UTF-8 byte count. `string.concat(ref a, ref b)` and `string.copy(ref a)` allocate independent strings. Option and Result predicates borrow their input. Both `unwrap_or` functions consume the enum and evaluate the fallback before the call. `math.sqrt` accepts a `number` and panics for negative inputs. Reversed clamp bounds and failed assertions also panic. Assertions are ordinary calls. See [§18](#18-testing) for their use in test blocks.
 
@@ -691,14 +691,27 @@ Elements can include owned strings, records, enums and nested containers. Heap i
 
 ## 20. FFI
 
+The [native example](../examples/ffi.b) calls the system C library.
+
 ```bento
-declare extern "C" puts(text:ptr<const u8>):i32
-unsafe {
-    puts(c"Hello from Bento")
+extern "C" {
+    declare puts(text: cstr) -> i32
+}
+
+declare main() {
+    unsafe {
+        puts(c"Hello from Bento")
+    }
 }
 ```
 
-Use the platform C ABI. Raw pointer dereferencing, unchecked memory operations and unverified foreign calls require `unsafe`.
+Group signatures in `extern "C"` or use a single declaration such as `declare extern "C" puts(text:ptr<const u8>):i32`. A public import retains its original C symbol across module boundaries. The platform C ABI applies to fixed signatures. Supported values are `i32`, `u32`, `i64` (`int`), `u64`, `isize`, `usize`, `f32`, `f64` and `cstr` (`ptr<const u8>`). Use `i32` for a 32-bit C int. Omit the result for C void.
+
+A C literal such as `c"Hello"` points to immutable NUL-terminated UTF-8 data valid for the entire program. Braces are literal. A Bento `string` owns storage and cannot be passed as a C pointer. Foreign pointers carry no ownership or lifetime guarantees. Calls require a lexically enclosing `unsafe` block. The caller must verify the signature, pointer validity and foreign preconditions. Ordinary Bento type and ownership checks still apply.
+
+Use `bento run main.b -L ./native -l sample` to search for libsample. The same repeatable options work with build and test. Checking alone does not resolve linker symbols. Variadics, callbacks, aggregate ABI layout, pointer dereferencing and unchecked memory operations remain open.
+
+The compiler embeds [Bento output helpers](../libraries/std/io.b) and compiles them separately from the user module into the same object. Integer, boolean and Unicode character output use C calls. [Native helpers](../libraries/std/io.rs) still handle allocation, string operations, floating-point output, formatting, panic, numeric conversions and tracing.
 
 ## 21. Compiler architecture
 
@@ -750,45 +763,26 @@ Additional proposed dependencies: `cranelift-native`, `object`, `rustc-hash`, an
 
 ## 23. Repository structure
 
-The proposed layout below is relative to the repository root. The Cargo workspace lives in `bento/` and the flake in `nix/`. Some crates and documentation are planned for later milestones.
+The [compiler package](../Cargo.toml) builds a Rust library and the `bento` executable. The native editor server has its own manifest and depends on that library. Paths below are relative to the repository root.
 
 ```text
 bento/
 ├── Cargo.toml
 ├── Cargo.lock
+├── build.rs
 ├── src/
-│   ├── bento-cli/
-│   ├── bento-driver/
-│   ├── bento-span/
-│   ├── bento-lexer/
-│   ├── bento-parser/
-│   ├── bento-ast/
-│   ├── bento-hir/
-│   ├── bento-resolve/
-│   ├── bento-types/
-│   ├── bento-mir/
-│   ├── bento-borrowck/
-│   ├── bento-proof/
-│   ├── bento-codegen/
-│   ├── bento-linker/
-│   ├── bento-diagnostics/
-│   └── bento-package/
-├── std/
-├── runtime/
+│   ├── main.rs
+│   ├── lib.rs
+│   ├── ast/ lexer/ parser/ hir/ mir/
+│   └── codegen/ linker/ driver/ package/
+├── libraries/std/
 ├── tests/
-│   ├── syntax/
-│   ├── semantic/
-│   ├── ownership/
-│   ├── proof/
-│   ├── codegen/
-│   └── integration/
-├── benches/
 ├── examples/
+├── editor/
+│   ├── client/ server/
+│   └── lsp/
 └── docs/
-    ├── SPEC.md
-    ├── ARCHITECTURE.md
-    ├── STDLIB.md
-    └── ROADMAP.md
+nix/
 ```
 
 ## 24. Packages and CLI

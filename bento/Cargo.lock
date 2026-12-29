@@ -96,105 +96,22 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "3a8241f3ebb85c056b509d4327ad0358fbbba6ffb340bf388f26350aeda225b1"
 
 [[package]]
-name = "bento-ast"
-version = "0.1.0"
-dependencies = [
- "chumsky",
-]
-
-[[package]]
-name = "bento-cli"
+name = "bento"
 version = "0.1.0"
 dependencies = [
  "anyhow",
  "ariadne",
- "bento-driver",
- "bento-package",
+ "chumsky",
  "clap",
- "tempfile",
-]
-
-[[package]]
-name = "bento-codegen"
-version = "0.1.0"
-dependencies = [
- "anyhow",
- "bento-ast",
- "bento-hir",
- "bento-mir",
- "bento-parser",
  "cranelift-codegen",
  "cranelift-frontend",
  "cranelift-module",
  "cranelift-native",
  "cranelift-object",
- "tempfile",
-]
-
-[[package]]
-name = "bento-driver"
-version = "0.1.0"
-dependencies = [
- "anyhow",
- "bento-ast",
- "bento-codegen",
- "bento-hir",
- "bento-linker",
- "bento-mir",
- "bento-parser",
-]
-
-[[package]]
-name = "bento-hir"
-version = "0.1.0"
-dependencies = [
- "bento-ast",
- "bento-parser",
-]
-
-[[package]]
-name = "bento-lexer"
-version = "0.1.0"
-dependencies = [
- "bento-ast",
  "logos",
-]
-
-[[package]]
-name = "bento-linker"
-version = "0.1.0"
-dependencies = [
- "anyhow",
- "tempfile",
-]
-
-[[package]]
-name = "bento-mir"
-version = "0.1.0"
-dependencies = [
- "anyhow",
- "bento-ast",
- "bento-hir",
- "bento-parser",
-]
-
-[[package]]
-name = "bento-package"
-version = "0.1.0"
-dependencies = [
- "anyhow",
  "semver",
  "tempfile",
  "toml_edit",
-]
-
-[[package]]
-name = "bento-parser"
-version = "0.1.0"
-dependencies = [
- "bento-ast",
- "bento-lexer",
- "chumsky",
 ]
 
 [[package]]

@@ -22,7 +22,7 @@ nix build ./nix
 ./mvp
 ```
 
-Without `-o`, `build` writes the executable beside the source with the platform executable extension. Cargo compiles the [Rust runtime](bento/runtime/io.rs) once and embeds its object file in Bento. Generated programs use libc for output and allocation and libm for floating-point remainder. The Nix package provides the platform linker driver. Set `CC` to override it. Building Bento programs requires no Rust toolchain.
+Without `-o`, `build` writes the executable beside the source with the platform executable extension. The compiler builds [Bento output helpers](bento/libraries/std/io.b) with each program. Cargo compiles the [remaining native helpers](bento/libraries/std/io.rs) once and embeds its object file in Bento. Generated programs use libc for output and allocation and libm for floating-point remainder. The Nix package provides the platform linker driver. Set `CC` to override it. Building Bento programs requires no Rust toolchain.
 
 ## Projects and dependencies
 
@@ -141,9 +141,9 @@ Use `declare test { ... }` for an anonymous test. Each test runs in its own proc
 
 ## Editor support
 
-The [VS Code extension](editor/README.md) includes syntax highlighting, interpolation, snippets and a bundled TypeScript language server with signature help. Set `bento.serverPath` to the native server for compiler diagnostics.
+The [VS Code extension](bento/editor/README.md) includes syntax highlighting, interpolation, snippets and a bundled TypeScript language server with signature help. Set `bento.serverPath` to the native server for compiler diagnostics.
 
-The [Bento language server](lsp/README.md) runs over stdio. It provides compiler diagnostics, completion, hover, go-to-definition and document symbols for `.b` files.
+The [Bento language server](bento/editor/lsp/README.md) runs over stdio. It provides compiler diagnostics, completion, hover, go-to-definition and document symbols for `.b` files.
 
 ## Ownership and borrowing
 
@@ -163,7 +163,7 @@ Run [the control-flow example](bento/examples/ownership_flow.b) with `nix run ./
 - Stored references remain borrowed through their last reachable use. A returned reference must originate from an input. With one reference parameter, the compiler infers the lifetime. Use `@a` annotations to specify the relationship when several input lifetimes are possible.
 - [Mixed records](bento/examples/ownership_records.b) can hold both owned and borrowed fields. Each returned reference retains all possible origins allowed by its lifetime. Write `@a:@b` when `@a` must outlive `@b`.
 - [Reference rebinding](bento/examples/ownership_rebind.b) uses `r = ref mut other` on a `var`. An ordinary assignment such as `r = 3` updates the target. A `const` reference can still mutate its target if it holds exclusive access.
-- [Class destructors](bento/src/bento-codegen/tests/fixtures/classes.b) run before field cleanup. Classes with custom destructors require owned fields and whole-instance initialization and moves. Cleanup covers normal exits. There is no unwinding.
+- [Class destructors](bento/tests/fixtures/classes.b) run before field cleanup. Classes with custom destructors require owned fields and whole-instance initialization and moves. Cleanup covers normal exits. There is no unwinding.
 
 ## Develop
 
@@ -172,19 +172,19 @@ nix develop ./nix
 cd bento
 cargo run -- run examples/mvp.b
 cargo fmt --all -- --check
-rustfmt --edition 2024 --check runtime/io.rs runtime/trace.rs
+rustfmt --edition 2024 --check libraries/std/io.rs libraries/std/trace.rs
 cargo test --workspace
 cargo clippy --workspace --all-targets -- -D warnings
 ```
 
-The [CLI](bento/src/bento-cli) handles arguments, diagnostics and execution. The [driver](bento/src/bento-driver) coordinates the compiler stages.
+The [CLI](bento/src/main.rs) handles arguments, diagnostics and execution. The [driver](bento/src/driver) coordinates the compiler stages.
 
-| Crate | Responsibility |
+| Module | Responsibility |
 |---|---|
-| [bento-lexer](bento/src/bento-lexer) | Logos tokens and source spans |
-| [bento-ast](bento/src/bento-ast) | Syntax tree and shared source types |
-| [bento-parser](bento/src/bento-parser) | Chumsky grammar and syntax diagnostics |
-| [bento-hir](bento/src/bento-hir) | Name resolution, layout, typing and lifetime relationships |
-| [bento-mir](bento/src/bento-mir) | Control flow, ownership verification and cleanup |
-| [bento-codegen](bento/src/bento-codegen) | Verified MIR to native objects through Cranelift |
-| [bento-linker](bento/src/bento-linker) | Host linking with the [runtime](bento/runtime/io.rs) |
+| [lexer](bento/src/lexer) | Logos tokens and source spans |
+| [ast](bento/src/ast) | Syntax tree and shared source types |
+| [parser](bento/src/parser) | Chumsky grammar and syntax diagnostics |
+| [hir](bento/src/hir) | Name resolution, layout, typing and lifetime relationships |
+| [mir](bento/src/mir) | Control flow, ownership verification and cleanup |
+| [codegen](bento/src/codegen) | Verified MIR to native objects through Cranelift |
+| [linker](bento/src/linker) | Host linking with the [runtime](bento/libraries/std/io.rs) |

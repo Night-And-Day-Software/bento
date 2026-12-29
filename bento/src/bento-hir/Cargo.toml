@@ -1,8 +1,0 @@
-[package]
-name = "bento-hir"
-version.workspace = true
-edition.workspace = true
-
-[dependencies]
-bento-ast.workspace = true
-bento-parser = { path = "../bento-parser" }

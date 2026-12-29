@@ -1,21 +1,11 @@
-[workspace]
-members = ["src/bento-*"]
-resolver = "3"
-
-[workspace.package]
+[package]
+name = "bento"
 version = "0.1.0"
 edition = "2024"
 
-[workspace.dependencies]
-bento-ast = { path = "src/bento-ast" }
-bento-lexer = { path = "src/bento-lexer" }
-bento-parser = { path = "src/bento-parser" }
-bento-hir = { path = "src/bento-hir" }
-bento-mir = { path = "src/bento-mir" }
-bento-codegen = { path = "src/bento-codegen" }
-bento-linker = { path = "src/bento-linker" }
-bento-driver = { path = "src/bento-driver" }
-bento-package = { path = "src/bento-package" }
+[dependencies]
+semver = "1"
+toml_edit = "0.22"
 anyhow = "1"
 ariadne = "0.5"
 chumsky = { version = "0.10", default-features = false, features = ["std"] }

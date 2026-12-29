@@ -23,13 +23,13 @@
           src = pkgs.lib.fileset.toSource {
             root = ../.;
             fileset = pkgs.lib.fileset.unions [
-              ../bento/Cargo.toml ../bento/src ../bento/examples/generics.b
-              ../lsp/Cargo.toml ../lsp/Cargo.lock ../lsp/src ../lsp/tests
+              ../bento/Cargo.toml ../bento/src ../bento/examples/generics.b ../bento/build.rs ../bento/libraries
+              ../bento/editor/lsp/Cargo.toml ../bento/editor/lsp/Cargo.lock ../bento/editor/lsp/src ../bento/editor/lsp/tests
             ];
           };
-          cargoRoot = "lsp";
-          buildAndTestSubdir = "lsp";
-          cargoLock.lockFile = ../lsp/Cargo.lock;
+          cargoRoot = "bento/editor/lsp";
+          buildAndTestSubdir = "bento/editor/lsp";
+          cargoLock.lockFile = ../bento/editor/lsp/Cargo.lock;
           buildType = "debug";
         };
 
@@ -39,7 +39,7 @@
           src = pkgs.lib.fileset.toSource {
             root = ../bento;
             fileset = pkgs.lib.fileset.unions [
-              ../bento/Cargo.toml ../bento/Cargo.lock ../bento/src ../bento/runtime ../bento/examples
+              ../bento/Cargo.toml ../bento/Cargo.lock ../bento/src ../bento/libraries ../bento/build.rs ../bento/tests ../bento/examples
             ];
           };
           cargoLock.lockFile = ../bento/Cargo.lock;
