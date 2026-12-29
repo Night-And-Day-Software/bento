@@ -889,3 +889,113 @@ declare main(){
         "borrowed",
     );
 }
+
+#[test]
+fn enum_dispatch_and_joins() {
+    runs(
+        include_str!("../../../examples/enums.b"),
+        "north\n12\n3.14159265358979\n",
+    );
+    runs(
+        r#"@bake(std.io)
+declare enum E { None; Value(n:int) }
+declare make(n:ref mut int):E {n+=1; return E.Value(n)}
+declare unwrap(e:E):int {
+    proof { result > 0 } incorrect {return -1}
+    match e {
+        case E.None {return 0}
+        case Value(n) {return n}
+    }
+}
+declare main(){
+    var count=0
+    const n:int
+    match make(ref mut count) {
+        case None {n=0}
+        case Value(v) {n=v}
+    }
+    io.println(n)
+    io.println(count)
+    io.println(unwrap(E.None))
+    io.println(unwrap(Value(3)))
+}"#,
+        "1\n1\n-1\n3\n",
+    );
+}
+
+#[test]
+fn enum_payload_owners_and_loans() {
+    runs(
+        r#"@bake(std.io)
+declare type Pair {label:string; count:u8}
+declare enum Event { Empty; Text(s:string); Data(pair:Pair) }
+declare show(e:ref Event){
+    match e {case Text(s){io.println(s)}; case _ {}}
+}
+declare main(){
+    var x=Event.Text("hello")
+    show(ref x)
+    const y=x.clone()
+    match y {case Text(s){io.println(s)}; case _ {}}
+    x=Event.Data(Pair{label:"count"; count:3})
+    match ref mut x {case Data(p){p.count+=2}; case _ {}}
+    match x {case Data(p){io.println(p.label); io.println(p.count)}; case _ {}}
+}"#,
+        "hello\nhello\ncount\n5\n",
+    );
+    let source = |body: &str| {
+        format!(
+            "declare enum E {{Text(s:string); Empty}}\ndeclare main(){{var e=Text(\"hi\"); {body}}}"
+        )
+    };
+    rejects(&source("match e {case _ {}}; const y=e"), "moved");
+    rejects(
+        &source("match ref e {case Text(s){e=Empty; const t=s.clone()}; case _ {}}"),
+        "borrowed",
+    );
+    rejects(
+        &source("match ref e {case Text(s){const t=s}; case _ {}}"),
+        "cannot move out",
+    );
+}
+
+#[test]
+fn enum_diagnostics() {
+    for (body, message) in [
+        ("match e {case A {}}", "non-exhaustive"),
+        ("match e {case A {}; case A {}}", "duplicate case"),
+        ("match e {case _ {}; case A {}}", "unreachable case"),
+        ("match e {case C {}}", "unknown variant"),
+        ("match e {case B(x) {}; case A {}}", "expects 2 bindings"),
+        ("match e {case B(x,x) {}; case A {}}", "duplicate binding"),
+        (
+            "match e {case B(x,_) {}; case A {}}; const y=x",
+            "unknown binding",
+        ),
+        ("const x=E.B(true,1)", "expected owned int"),
+        ("const x=B(1)", "expects 2 arguments"),
+        ("const x=E.Unknown", "unknown enum variant"),
+        ("match 1 {case _ {}}", "expects an enum"),
+    ] {
+        rejects(
+            &format!("declare enum E {{A; B(x:int,y:int)}}\ndeclare main(){{const e=A; {body}}}"),
+            message,
+        );
+    }
+    rejects(
+        "declare enum E { A; A }\ndeclare main(){}",
+        "duplicate enum variant",
+    );
+    rejects(
+        "declare enum E { A(x:ref int) }\ndeclare main(){}",
+        "must be owned",
+    );
+    rejects(
+        "declare enum E { A(x:E) }\ndeclare main(){}",
+        "recursive value",
+    );
+    rejects(
+        "declare enum E { A }\ndeclare enum F { A }\ndeclare main(){const a=A}",
+        "ambiguous variant",
+    );
+}

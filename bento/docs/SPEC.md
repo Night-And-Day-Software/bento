@@ -299,13 +299,23 @@ declare enum Shape {
 }
 declare area(shape:Shape):number {
     match shape {
-        case Circle(r) { return math.PI * r * r }
+        case Circle(r) { return 3.141592653589793 * r * r }
         case Rectangle(w, h) { return w * h }
     }
 }
 ```
 
-Pattern matching must be exhaustive.
+Pattern matching must be exhaustive. The [native example](../examples/enums.b) constructs both unit and payload variants.
+
+### Bootstrap enum rules
+
+Declare at least one variant. Use `Direction.North` for a unit variant and `Shape.Rectangle(3, 4)` for a payload variant. Payload arguments follow declaration order. A unique variant name can omit its enum prefix when no local or function shadows it.
+
+A `match` statement evaluates its input once. Each `case` names a variant of the input enum, optionally qualified, and binds its payload by position. Bindings are local to the arm. Use `_` to ignore one payload or `case _ {}` as a final catch-all. Duplicate, unreachable and missing cases are errors. Nested enums can be inspected with another match inside the arm.
+
+Matching by value follows ordinary copy and move rules. If any variant contains an owned string, matching by value consumes the enum even if the active variant is empty. Use `match ref value` to inspect payloads or `match ref mut value` to update them in place. Matching a reference binding reborrows it.
+
+The bootstrap representation stores an integer tag and separate slots for every variant. Only the active payload is accessible. Inactive string slots are null and require no allocation or cleanup. Payloads containing stored references or custom destructors are rejected. Recursive value layouts remain unsupported.
 
 ## 13. Traits and generics
 

@@ -51,9 +51,12 @@ fn range(text: &str, s: Span) -> Value {
     json!({"start":position(text,s.start),"end":position(text,s.end)})
 }
 
-const WORDS: &str = "declare pub type class const var return if else for in while loop break continue move ref mut self Self true false proof incorrect result as panic void never number i64";
+const WORDS: &str = "declare pub type class enum match case const var return if else for in while loop break continue move ref mut self Self true false proof incorrect result as panic void never number i64";
 fn help(name: &str) -> Option<&'static str> {
     Some(match name {
+        "enum" => "A type with named variants and optional typed payloads.",
+        "match" => "Select an exhaustive set of cases for an enum value.",
+        "case" => "Bind a variant payload for this arm. Use _ to ignore a value.",
         "proof" => {
             "Boolean contract conditions. Preconditions run on entry and conditions using result run before each normal return."
         }
@@ -165,6 +168,8 @@ impl Document {
                     && (owner.is_none() || s.public || current == owner.as_deref())
                 {
                     let kind = match s.kind {
+                        10 => 13,
+                        22 => 20,
                         5 => 7,
                         6 => 2,
                         8 => 5,
@@ -180,7 +185,15 @@ impl Document {
             .symbols
             .iter()
             .find(|s| s.span.start == start && s.span.end == end)
-            .or_else(|| self.lookup(word, start, owner.as_deref()));
+            .or_else(|| self.lookup(word, start, owner.as_deref()))
+            .or_else(|| {
+                let mut variants = self
+                    .symbols
+                    .iter()
+                    .filter(|s| s.kind == 22 && s.name == word);
+                let first = variants.next()?;
+                (owner.is_none() && variants.next().is_none()).then_some(first)
+            });
         if method == "textDocument/definition" {
             return symbol.map_or(
                 Value::Null,
@@ -221,6 +234,7 @@ fn index(text: &str) -> Vec<Symbol> {
     let mut result = vec![];
     let mut class: Option<(String, usize)> = None;
     let mut public_fields = false;
+    let mut enumeration = false;
     let mut function: Option<(usize, usize)> = None;
     let mut scopes = vec![];
     for (i, (tok, span)) in tokens.iter().enumerate() {
@@ -247,17 +261,19 @@ fn index(text: &str) -> Vec<Symbol> {
         let mut ty = None;
         let kind;
         if token(before) == Some(&Declare) && name != "class"
-            || prev == Some(&Type)
+            || matches!(prev, Some(Type | Enum))
             || source(i.wrapping_sub(1)) == Some("class")
         {
-            let record = prev == Some(&Type) || source(i.wrapping_sub(1)) == Some("class");
+            let record =
+                matches!(prev, Some(Type | Enum)) || source(i.wrapping_sub(1)) == Some("class");
             let open = (i + 1..tokens.len()).find(|&j| matches!(token(j), Some(Begin | Sep)));
             let close = open.map_or(end, |j| closing[j]);
             let stop = open.map_or(text.len(), |j| tokens[j].1.start);
             if record {
                 public_fields = prev == Some(&Type);
                 class = Some((name.clone(), close));
-                kind = 5;
+                enumeration = prev == Some(&Enum);
+                kind = if enumeration { 10 } else { 5 };
                 ty = Some(name.clone());
             } else {
                 owner = class.as_ref().map(|(n, _)| n.clone());
@@ -270,6 +286,16 @@ fn index(text: &str) -> Vec<Symbol> {
                     .trim()
                     .trim_start_matches("declare ")
             );
+        } else if enumeration && class.is_some() {
+            if !matches!(prev, Some(Begin | Sep)) {
+                continue;
+            }
+            kind = 22;
+            owner = class.as_ref().map(|(n, _)| n.clone());
+            let stop = (i + 1..tokens.len())
+                .find(|&j| matches!(token(j), Some(Sep | End)))
+                .map_or(text.len(), |j| tokens[j].1.start);
+            detail = text[span.start..stop].trim().into();
         } else if matches!(prev, Some(Var | Const | For))
             || token(i + 1) == Some(&Colon)
                 && (function.is_some_and(|(open, _)| span.start < open)
@@ -325,7 +351,7 @@ fn index(text: &str) -> Vec<Symbol> {
             scope,
             owner,
             ty,
-            public: public || kind == 8 && public_fields,
+            public: public || kind == 22 || kind == 8 && public_fields,
         });
     }
     result

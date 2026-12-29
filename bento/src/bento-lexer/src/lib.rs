@@ -6,6 +6,12 @@ pub enum Token {
     #[token("--[", block_comment)]
     Comment,
 
+    #[token("enum")]
+    Enum,
+    #[token("match")]
+    Match,
+    #[token("case")]
+    Case,
     #[token("proof")]
     Proof,
     #[token("incorrect")]

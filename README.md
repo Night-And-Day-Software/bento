@@ -31,6 +31,10 @@ Without `-o`, `build` writes the executable beside the source with the platform 
 - Newline or semicolon statement separators and single-line or multiline comments.
 - Boolean conditions, integer comparisons, `if` and `else`, `while`, `loop`, integer ranges in `for`, `break`, `continue`, and early returns.
 
+## Enums and pattern matching
+
+Run `nix run ./nix -- run bento/examples/enums.b` for [unit variants and typed payloads](bento/examples/enums.b). The compiler checks each match for exhaustiveness. Use `match ref` to inspect an owned value without consuming it.
+
 ## Mathematical contracts
 
 [Contract checks](bento/examples/contracts.b) run on function entry and before normal returns. Conditions that mention `result` inspect the return value. A failed check runs `incorrect`, which must return or diverge. See [§8](bento/docs/SPEC.md#8-mathematical-contracts) for the exact rules.

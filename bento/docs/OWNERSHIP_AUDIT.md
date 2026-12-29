@@ -29,6 +29,8 @@ All nine original positive/negative probe pairs now run as [semantic integration
 
 HIR resolves each leaf field to an independent slot. MIR evaluates right-hand sides before overwriting destinations. Each control-flow edge transports slot state. The forward worklist intersects definite initialization and unions possible ownership and prior writes until the loop states stabilize. Temporary registers must be consumed before crossing a basic block edge. A short-circuit expression preserves its enclosing registers and merges possible moves at its join. A separate backward analysis follows reference uses across successors. The verifier checks loan conflicts, return origins and owner transfers before native code generation.
 
+The enum cleanup trace checks that cloning, replacing and matching an enum allocate and release only active string payloads.
+
 The backend uses the null state of each owned string slot as a drop flag. Taking a string clears the old slot. Cleanup skips empty slots, including along branches where a sibling path still owns the string. Aggregate returns use caller-provided stack storage. References carry slot addresses. Cranelift checks the generated IR, while Bento enforces ownership.
 
 Four MIR mutation tests cover 16 malformed variants. The [native trace helper](../runtime/trace.rs) assigns allocation identities and optionally checks each printed string against live allocations. The [codegen tests](../src/bento-codegen/src/lib.rs) exercise [control flow](../src/bento-codegen/tests/fixtures/cleanup.b), [string replacement](../src/bento-codegen/tests/fixtures/destruction.b), [mixed records](../examples/ownership_records.b) and [class destruction](../src/bento-codegen/tests/fixtures/classes.b).
@@ -47,7 +49,7 @@ nix develop ../nix -c cargo test --workspace -- --nocapture --test-threads=1
 nix shell nixpkgs#python3 nixpkgs#valgrind -c python3 tests/ownership_sequences.py result/bin/bento --valgrind
 ```
 
-- The workspace contains 55 tests, including 27 ownership integration tests, 20 general CLI tests, four MIR mutation tests and four native cleanup traces. All passed with no ignored cases.
+- The workspace contains 59 tests, including 30 ownership integration tests, 20 general CLI tests, four MIR mutation tests and five native cleanup traces. All passed with no ignored cases.
 - The independent model enumerates all 729 length-three sequences from nine operations on two strings. It checks accepted programs against predicted native output and requires the expected moved-binding diagnostic for rejected programs.
 - On x86-64 Linux, 522 accepted traces matched and 207 invalid traces failed at the first invalid access. Valgrind recorded 1,868 allocations and 1,868 frees for the combined model. Eight separate runs of the ownership examples and native fixtures recorded another 58 allocations and 58 frees. All nine runs reported zero errors and zero bytes live at exit.
 - The [control-flow example](../examples/ownership_flow.b) and [record fixture](../src/bento-cli/tests/fixtures/records.b) exercise paths outside the bounded model.

@@ -5,6 +5,7 @@ use bento_hir::{Action, Destructor, Function, Slot, Value};
 use std::collections::HashSet;
 pub type Reg = usize;
 pub enum Inst {
+    InactiveString,
     Boolean(bool),
     Literal(Ty, u128),
     StringEqual([(Reg, bool); 2]),
@@ -125,6 +126,7 @@ impl Builder<'_> {
                 let r = self.at(Inst::Load(*i), *s);
                 self.emit(Inst::Clone(r))
             }
+            Value::InactiveString => self.emit(Inst::InactiveString),
             Value::Boolean(b) => self.emit(Inst::Boolean(*b)),
             Value::StringEqual(a, b) => {
                 let args = [a, b].map(|v| (self.expr(v), matches!(**v, Value::Borrow(..))));

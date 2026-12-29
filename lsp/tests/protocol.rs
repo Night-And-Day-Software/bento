@@ -125,3 +125,29 @@ fn navigation_completion_and_contract_help() {
     assert_eq!(replies[6]["result"]["range"]["start"]["line"], 1);
     assert_eq!(replies[7]["error"]["code"], -32601);
 }
+
+#[test]
+fn enum_members_and_exhaustiveness() {
+    let messages = session(vec![
+        request(1, "initialize", 0, 0),
+        open("declare enum E { A; B(n:int) }\ndeclare main(){const e=E.A; match e {case A {}}}"),
+        request(2, "textDocument/completion", 1, 25),
+        request(3, "textDocument/definition", 1, 25),
+        request(4, "shutdown", 0, 0),
+        exit(),
+    ]);
+    assert!(
+        messages[1]["params"]["diagnostics"][0]["message"]
+            .as_str()
+            .unwrap()
+            .contains("missing B")
+    );
+    assert!(
+        messages[2]["result"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|s| s["label"] == "B")
+    );
+    assert_eq!(messages[3]["result"]["range"]["start"]["line"], 0);
+}

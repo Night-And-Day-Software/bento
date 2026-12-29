@@ -300,7 +300,7 @@ fn body(f: &Body, functions: &[Body], at: &mut usize) -> Result<()> {
                     }
                     out = Some(Value(Ty::Boolean))
                 }
-                Inst::String(_) => out = Some(Value(Ty::String)),
+                Inst::InactiveString | Inst::String(_) => out = Some(Value(Ty::String)),
                 Inst::Load(i) | Inst::Take(i) | Inst::Address(i, _) => {
                     let slot = f.slots.get(i).context("unknown slot")?;
                     let state = &slots[i];

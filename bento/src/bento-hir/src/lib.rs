@@ -1,6 +1,7 @@
 //! Resolve source places to independent leaf slots. A record operation evaluates
 //! all its operands before writing any destination field.
 mod contracts;
+mod enums;
 use bento_ast::{self as syntax, Annotation, Error, Expr, Mode, Name, Op, Span, Statement, Ty};
 use std::collections::{HashMap, HashSet};
 
@@ -60,6 +61,7 @@ pub enum Action {
 }
 #[derive(Clone)]
 pub enum Value {
+    InactiveString,
     Boolean(bool),
     Literal(Ty, u128),
     StringEqual(Box<Value>, Box<Value>),
@@ -414,6 +416,9 @@ impl Scope<'_> {
         Some((place, ty, op))
     }
     fn typed(&self, e: &Expr, s: Span, hint: Option<Ty>) -> Result<(String, Mode, Vec<Value>)> {
+        if let Some(value) = self.constructor(e)? {
+            return Ok(value);
+        }
         match e {
             Expr::Record(n, fields) => {
                 let name = if n.0 == "Self" {
@@ -428,6 +433,9 @@ impl Scope<'_> {
                     .iter()
                     .find(|r| r.name.0 == name)
                     .ok_or_else(|| (n.1, "unknown record".into()))?;
+                if !r.variants.is_empty() {
+                    return Err((n.1, "expected enum variant constructor".into()));
+                }
                 // Keep source evaluation order even when the literal lists fields
                 // in a different order from the type declaration.
                 let mut values = vec![];
@@ -727,6 +735,7 @@ impl Scope<'_> {
         let mut actions = vec![];
         for stmt in body {
             match stmt {
+                Statement::Match(s, e, arms) => actions.push(self.match_enum(*s, e, arms)?),
                 Statement::Bind(m, n, ann, expr) => {
                     let init = expr
                         .as_ref()
@@ -1027,6 +1036,7 @@ pub fn resolve(p: &syntax::Program) -> Result<Vec<Function>> {
         }
         layout(p, &r.name, &mut layouts, &mut HashSet::new())?;
     }
+    enums::validate(p, &layouts)?;
     let mut cx = Context {
         program: p,
         functions: HashMap::new(),

@@ -341,6 +341,7 @@ pub fn object(program: &mir::Program) -> Result<Vec<u8>> {
                     let call = b.ins().call(callee, &[get(r)]);
                     b.inst_results(call).first().copied()
                 }
+                Inst::InactiveString => Some(zero),
                 Inst::Boolean(v) => Some(b.ins().iconst(types::I64, i64::from(v))),
                 Inst::Literal(t, n) => Some(numeric::literal(&mut b, t, n)),
                 Inst::Call(i, ref args) => {
@@ -417,6 +418,28 @@ mod tests {
         let result = Command::new(root.join("program")).output().unwrap();
         assert!(result.status.success(), "{result:?}");
         result
+    }
+
+    #[test]
+    fn enum_cleanup_only_releases_active_payloads() {
+        let result = trace_program(
+            r#"@bake(std.io)
+declare enum Message { Empty; First(s:string); Second(t:string) }
+declare main(){
+    var m=Message.First("one")
+    const copy=m.clone()
+    m=Second("two")
+    match copy {case First(s){io.println(s)}; case _ {}}
+    m=Empty
+    const empty=m.clone()
+}"#,
+            true,
+        );
+        assert_eq!(result.stdout, b"one\n");
+        assert_eq!(
+            result.stderr,
+            b"+0 one\n+1 one\n+2 two\n-0 one\n=1 one\n-1 one\n-2 two\n"
+        );
     }
 
     #[test]

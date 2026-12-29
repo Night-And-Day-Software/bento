@@ -170,6 +170,7 @@ where
         .then(expr.clone().or_not())
         .map(|(s, v)| Statement::Return(s, v));
     let call = place
+        .clone()
         .then(
             expr.clone()
                 .separated_by(just(Comma))
@@ -178,67 +179,94 @@ where
         )
         .map(|(n, args)| Statement::Call(n, args));
     let simple = choice((bind, assign, print, ret, call)).boxed();
-    let body = recursive(|block| {
-        let conditions = expr
-            .clone()
-            .map_with(|e, extra| (e, extra.span()))
+    let body =
+        recursive(|block| {
+            let pattern = place.clone().then(
+                name.separated_by(just(Comma))
+                    .collect::<Vec<_>>()
+                    .delimited_by(just(Open), just(Close))
+                    .or_not(),
+            );
+            let arm = just(Case).ignore_then(pattern).then(block.clone()).map(
+                |((variant, args), body)| Arm {
+                    variant,
+                    bindings: args.unwrap_or_default(),
+                    body,
+                },
+            );
+            let matching = just(Match)
+                .to_span()
+                .then(expr.clone())
+                .then(
+                    arm.separated_by(sep.clone().at_least(1))
+                        .allow_leading()
+                        .allow_trailing()
+                        .collect()
+                        .delimited_by(just(Begin), just(End)),
+                )
+                .map(|((span, value), arms)| Statement::Match(span, value, arms))
+                .boxed();
+            let conditions = expr
+                .clone()
+                .map_with(|e, extra| (e, extra.span()))
+                .separated_by(sep.clone().at_least(1))
+                .at_least(1)
+                .allow_leading()
+                .allow_trailing()
+                .collect::<Vec<_>>()
+                .delimited_by(just(Begin), just(End));
+            let proof = just(Proof)
+                .to_span()
+                .then(conditions)
+                .then_ignore(sep.clone())
+                .then_ignore(just(Incorrect))
+                .then(block.clone())
+                .map(|((s, c), handler)| Statement::Proof(s, c, handler))
+                .boxed();
+            let branch = just(If)
+                .ignore_then(expr.clone())
+                .then(block.clone())
+                .then(
+                    sep.clone()
+                        .ignore_then(just(Else))
+                        .ignore_then(block.clone())
+                        .or_not(),
+                )
+                .map(|((c, t), e)| Statement::If(c, t, e.unwrap_or_default()));
+            let repeat = just(While)
+                .ignore_then(expr.clone())
+                .map(Some)
+                .or(just(Loop).to(None))
+                .then(block.clone())
+                .map(|(c, b)| Statement::While(c, b));
+            let range = just(For)
+                .ignore_then(name)
+                .then_ignore(just(In))
+                .then(expr.clone())
+                .then(just(Range).to(false).or(just(Inclusive).to(true)))
+                .then(expr.clone())
+                .then(block.clone())
+                .map(|((((n, a), inc), b), body)| Statement::For(n, a, b, inc, body));
+            let jump = just(Break)
+                .to(true)
+                .or(just(Continue).to(false))
+                .map_with(|b, e| Statement::Jump(e.span(), b));
+            choice((
+                simple,
+                proof,
+                matching,
+                branch,
+                repeat,
+                range,
+                jump,
+                block.map(Statement::Block),
+            ))
             .separated_by(sep.clone().at_least(1))
-            .at_least(1)
             .allow_leading()
             .allow_trailing()
             .collect::<Vec<_>>()
-            .delimited_by(just(Begin), just(End));
-        let proof = just(Proof)
-            .to_span()
-            .then(conditions)
-            .then_ignore(sep.clone())
-            .then_ignore(just(Incorrect))
-            .then(block.clone())
-            .map(|((s, c), handler)| Statement::Proof(s, c, handler))
-            .boxed();
-        let branch = just(If)
-            .ignore_then(expr.clone())
-            .then(block.clone())
-            .then(
-                sep.clone()
-                    .ignore_then(just(Else))
-                    .ignore_then(block.clone())
-                    .or_not(),
-            )
-            .map(|((c, t), e)| Statement::If(c, t, e.unwrap_or_default()));
-        let repeat = just(While)
-            .ignore_then(expr.clone())
-            .map(Some)
-            .or(just(Loop).to(None))
-            .then(block.clone())
-            .map(|(c, b)| Statement::While(c, b));
-        let range = just(For)
-            .ignore_then(name)
-            .then_ignore(just(In))
-            .then(expr.clone())
-            .then(just(Range).to(false).or(just(Inclusive).to(true)))
-            .then(expr.clone())
-            .then(block.clone())
-            .map(|((((n, a), inc), b), body)| Statement::For(n, a, b, inc, body));
-        let jump = just(Break)
-            .to(true)
-            .or(just(Continue).to(false))
-            .map_with(|b, e| Statement::Jump(e.span(), b));
-        choice((
-            simple,
-            proof,
-            branch,
-            repeat,
-            range,
-            jump,
-            block.map(Statement::Block),
-        ))
-        .separated_by(sep.clone().at_least(1))
-        .allow_leading()
-        .allow_trailing()
-        .collect::<Vec<_>>()
-        .delimited_by(just(Begin), just(End))
-    });
+            .delimited_by(just(Begin), just(End))
+        });
     let param = name.then(annotation.clone());
     let params = param
         .clone()
@@ -288,7 +316,7 @@ where
         .boxed();
     let field = just(Pub)
         .or_not()
-        .then(param)
+        .then(param.clone())
         .then(just(Assign).ignore_then(expr).or_not())
         .map(Ok);
     let method = just(Declare)
@@ -314,6 +342,7 @@ where
         .then(members)
         .map(|(((class, name), lt), members)| {
             let mut r = Record {
+                variants: vec![],
                 class,
                 name,
                 fields: vec![],
@@ -353,9 +382,70 @@ where
             (r, methods)
         })
         .boxed();
+    let variant = name.then(
+        param
+            .separated_by(just(Comma))
+            .at_least(1)
+            .collect::<Vec<_>>()
+            .delimited_by(just(Open), just(Close))
+            .or_not(),
+    );
+    let enumeration = just(Enum)
+        .ignore_then(name)
+        .then(
+            variant
+                .separated_by(sep.clone().at_least(1))
+                .at_least(1)
+                .allow_leading()
+                .allow_trailing()
+                .collect::<Vec<_>>()
+                .delimited_by(just(Begin), just(End)),
+        )
+        .map(|(name, items)| {
+            let span = name.1;
+            let mut fields = vec![Field {
+                name: ("$tag".into(), span),
+                annotation: Annotation {
+                    name: ("int".into(), span),
+                    mode: Mode::Owned,
+                    lifetime: None,
+                    args: vec![],
+                },
+                public: true,
+                default: None,
+            }];
+            let mut variants = vec![];
+            for (name, args) in items {
+                let start = fields.len();
+                for (arg, annotation) in args.unwrap_or_default() {
+                    fields.push(Field {
+                        name: (format!("${}${}", name.0, arg.0), arg.1),
+                        annotation,
+                        public: true,
+                        default: None,
+                    });
+                }
+                variants.push(Variant {
+                    name,
+                    fields: start..fields.len(),
+                });
+            }
+            (
+                Record {
+                    name,
+                    variants,
+                    fields,
+                    class: false,
+                    lifetimes: vec![],
+                    destructor: None,
+                },
+                vec![],
+            )
+        })
+        .boxed();
     let item = just(Declare)
         .then(just(Pub).or_not())
-        .ignore_then(record.map(Ok).or(function.map(Err)));
+        .ignore_then(record.or(enumeration).map(Ok).or(function.map(Err)));
     let import = just(Bake)
         .ignore_then(
             word("std")

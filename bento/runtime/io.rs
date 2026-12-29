@@ -33,9 +33,12 @@ pub extern "C" fn bento_print_boolean(value: i64) {
 }
 
 /// # Safety
-/// The source must point to a live NUL-terminated string for this call.
+/// The source must be a live NUL-terminated string or an inactive enum slot.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn bento_clone(source: *const c_char) -> *mut c_char {
+    if source.is_null() {
+        return ptr::null_mut();
+    }
     let bytes = unsafe { CStr::from_ptr(source) }.to_bytes_with_nul();
     let copy = unsafe { malloc(bytes.len()) }.cast::<c_char>();
     if copy.is_null() {

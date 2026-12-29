@@ -62,7 +62,17 @@ pub struct Field {
     pub public: bool,
     pub default: Option<Expr>,
 }
+pub struct Variant {
+    pub name: Name,
+    pub fields: std::ops::Range<usize>,
+}
+pub struct Arm {
+    pub variant: Name,
+    pub bindings: Vec<Name>,
+    pub body: Vec<Statement>,
+}
 pub struct Record {
+    pub variants: Vec<Variant>,
     pub class: bool,
     pub lifetimes: Vec<Name>,
     pub destructor: Option<usize>,
@@ -190,6 +200,7 @@ pub struct Function {
     pub body: Vec<Statement>,
 }
 pub enum Statement {
+    Match(Span, Expr, Vec<Arm>),
     Proof(Span, Vec<(Expr, Span)>, Vec<Statement>),
     Bind(bool, Name, Option<Annotation>, Option<Expr>),
     If(Expr, Vec<Statement>, Vec<Statement>),
