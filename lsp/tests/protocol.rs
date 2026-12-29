@@ -305,3 +305,19 @@ fn shorthand_receiver_private_completion() {
             .any(|s| s["label"] == "x")
     );
 }
+
+#[test]
+fn static_proof_diagnostic_tracks_the_failing_call() {
+    let source = "@bake(std.compile)\ndeclare check(a:int):int { proof { a != 0 } incorrect { compile.prevent() }; return a }\ndeclare main() {\n check(5)\n check(0)\n}";
+    let replies = session(vec![
+        request(1, "initialize", 0, 0),
+        open(source),
+        json!({"jsonrpc":"2.0","method":"textDocument/didChange","params":{"textDocument":{"uri":URI,"version":2},"contentChanges":[{"text":source.replace("check(0)", "check(1)")} ]}}),
+        request(2, "shutdown", 0, 0),
+        exit(),
+    ]);
+    let error = &replies[1]["params"]["diagnostics"][0];
+    assert_eq!(error["range"]["start"]["line"], 4);
+    assert!(error["message"].as_str().unwrap().contains("proof failed"));
+    assert_eq!(replies[2]["params"]["diagnostics"], json!([]));
+}

@@ -272,6 +272,59 @@ fn compile_time_contracts() {
                 .exists()
         );
     }
-    fs::write(&path, "@bake(std.compile.{prevent as stop})\ndeclare f(x:int){proof { x>0 } incorrect {stop()}}\ndeclare main(){}").unwrap();
+    fs::write(&path, "@bake(std.compile.{prevent as stop})\ndeclare f(x:int){proof { x>0 } incorrect {stop()}}\ndeclare main(){var x = 1; f(x)}").unwrap();
     reject(&path, "constant boolean");
+}
+
+#[test]
+fn static_proofs_check_each_call() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("main.b");
+    let source = r#"@bake(std.io)
+@bake(std.compile)
+declare testProofChecker(a:int):int {
+    proof { a != 0 } incorrect { compile.prevent() }
+    return a
+}
+declare main() {
+    io.println(testProofChecker(5))
+    io.println(testProofChecker(0))
+}"#;
+    fs::write(&path, source).unwrap();
+    for action in ["check", "build", "run"] {
+        let output = invoke(action, &path);
+        let error = String::from_utf8_lossy(&output.stderr);
+        assert!(!output.status.success());
+        assert!(
+            error.contains("proof failed") && error.contains("main.b:9:"),
+            "{error}"
+        );
+        assert!(output.stdout.is_empty());
+    }
+    fs::write(&path, source.replace("Checker(0)", "Checker(1 - 2)")).unwrap();
+    run(&path, "5\n-1\n");
+
+    fs::write(
+        dir.path().join("guard.b"),
+        r#"@bake(std.compile.{prevent as stop})
+declare pub guard(flag:boolean, x:int, ignored:int) {
+    proof { flag; x != 0; 10 / x > 0 } incorrect { stop() }
+}"#,
+    )
+    .unwrap();
+    let call = |args: &str| {
+        fs::write(
+            &path,
+            format!("@bake(guard)\ndeclare main() {{ var n = 1; guard.guard({args}, n) }}"),
+        )
+        .unwrap()
+    };
+    call("true, 2");
+    run(&path, "");
+    call("false, 2");
+    reject(&path, "proof failed");
+    call("true, 0");
+    reject(&path, "proof failed");
+    call("true, n");
+    reject(&path, "cannot prove");
 }

@@ -422,6 +422,7 @@ impl Scope<'_> {
             }
             values.append(&mut pack);
         }
+        modules::compile::check_call(f, &args, n.1)?;
         let ty = f
             .result
             .as_ref()

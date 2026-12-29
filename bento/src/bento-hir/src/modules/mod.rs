@@ -1,6 +1,6 @@
 //! Resolve imports relative to their declaring file. Source offsets are unique
 //! across the graph so even errors from MIR can be mapped back to one file.
-mod compile;
+pub(super) mod compile;
 mod names;
 use super::*;
 use bento_parser::{Import, Module};
@@ -198,6 +198,7 @@ impl Loader<'_> {
                 line += source[previous..test.span.start].matches('\n').count();
                 previous = test.span.start;
                 let mut f = syntax::Function {
+                    static_conditions: vec![],
                     test: Some(test.label.unwrap_or_else(|| format!("line {line}"))),
                     name: (format!("$test{}", test.span.start), test.span),
                     public: false,

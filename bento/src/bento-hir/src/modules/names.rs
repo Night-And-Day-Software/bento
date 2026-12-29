@@ -288,7 +288,11 @@ impl Namespace {
                 return Err((*site, "compile.prevent expects no arguments".into()));
             }
             for (expr, span) in conditions {
-                compile::require(expr, *span, "compile.prevent: proof failed")?;
+                if compile::depends_on_parameters(expr, *span, &f.params)? {
+                    f.static_conditions.push(expr.clone());
+                } else {
+                    compile::require(expr, *span, "compile.prevent: proof failed")?;
+                }
             }
             f.body[0] = Statement::Block(vec![]);
         }
