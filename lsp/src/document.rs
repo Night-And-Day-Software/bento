@@ -77,6 +77,8 @@ fn help(name: &str) -> Option<&'static str> {
             "Handles a failed contract. Every path must return or diverge. A fallback return bypasses this contract."
         }
         "result" => "The candidate return value, evaluated once before checking postconditions.",
+        "prevent" => "compile.prevent() rejects a failing static proof. Use it alone in incorrect.",
+        "assert" => "assert(condition, message) in std.compile checks a constant at compile time.",
         "panic" => "panic(message:string) aborts the program without unwinding.",
         "ref" => "Borrow a value. Use ref mut for exclusive access.",
         "move" => "Transfer ownership and invalidate the previous binding.",

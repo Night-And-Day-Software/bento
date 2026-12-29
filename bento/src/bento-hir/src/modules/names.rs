@@ -11,17 +11,12 @@ pub(super) struct Exports {
 }
 
 impl Exports {
-    pub fn fmt() -> Self {
+    pub fn intrinsics(names: &[&str]) -> Self {
         let mut exports = Self::default();
-        for name in ["format", "to_string"] {
+        for &name in names {
             exports.public.insert(name.into(), vec![format!("#{name}")]);
         }
         exports
-    }
-    pub fn io() -> Self {
-        let mut e = Self::default();
-        e.public.insert("println".into(), vec!["#println".into()]);
-        e
     }
     pub fn child(&mut self, stem: &str, file: Self) {
         for (key, values) in file.public {
@@ -145,7 +140,10 @@ impl Namespace {
     pub fn builtins(&self) -> Vec<(String, String)> {
         let mut result = vec![];
         let mut add = |path: String, key: &str| {
-            if matches!(key, "#format" | "#to_string" | "#println") {
+            if matches!(
+                key,
+                "#format" | "#to_string" | "#println" | "#prevent" | "#assert"
+            ) {
                 result.push((path, key[1..].to_owned()));
             }
         };
@@ -281,6 +279,19 @@ impl Namespace {
         for t in f.params.iter_mut().map(|(_, t)| t).chain(&mut f.result) {
             self.name(&mut t.name, false)?;
         }
+        // A static contract occupies the same leading slot as a runtime proof.
+        if let Some(Statement::Proof(_, conditions, handler)) = f.body.first()
+            && let [Statement::Call((name, site), args)] = handler.as_slice()
+            && self.path(name, *site, true)? == "#prevent"
+        {
+            if !args.is_empty() {
+                return Err((*site, "compile.prevent expects no arguments".into()));
+            }
+            for (expr, span) in conditions {
+                compile::require(expr, *span, "compile.prevent: proof failed")?;
+            }
+            f.body[0] = Statement::Block(vec![]);
+        }
         self.block(&mut f.body)
     }
     pub fn resolve(&mut self, p: &mut Program) -> Result<Exports> {
@@ -342,6 +353,9 @@ impl Namespace {
             }
             Expr::Call(n, args) => {
                 self.name(n, true)?;
+                if matches!(n.0.as_str(), "#prevent" | "#assert") {
+                    return Err((n.1, "std.compile calls must be statements".into()));
+                }
                 for a in args {
                     self.expr(a)?;
                 }
@@ -384,6 +398,24 @@ impl Namespace {
                 }
                 Call(n, args) => {
                     self.name(n, true)?;
+                    if n.0 == "#prevent" {
+                        return Err((n.1, "compile.prevent() must be the only statement in the incorrect block of a leading proof".into()));
+                    }
+                    if n.0 == "#assert" {
+                        let [condition, Expr::String(message)] = args.as_slice() else {
+                            return Err((
+                                n.1,
+                                "compile.assert expects a condition and a string literal".into(),
+                            ));
+                        };
+                        compile::require(
+                            condition,
+                            n.1,
+                            &format!("compile.assert failed: {message}"),
+                        )?;
+                        *stmt = Block(vec![]);
+                        continue;
+                    }
                     for a in &mut *args {
                         self.expr(a)?;
                     }

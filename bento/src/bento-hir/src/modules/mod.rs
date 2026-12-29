@@ -1,5 +1,6 @@
 //! Resolve imports relative to their declaring file. Source offsets are unique
 //! across the graph so even errors from MIR can be mapped back to one file.
+mod compile;
 mod names;
 use super::*;
 use bento_parser::{Import, Module};
@@ -249,11 +250,14 @@ impl Loader<'_> {
         let s = i.span;
         if !i.literal && i.path.starts_with("std.") {
             let name = i.path.rsplit('.').next().unwrap().to_owned();
+            if i.path == "std.compile" {
+                return Ok((name, Exports::intrinsics(&["prevent", "assert"])));
+            }
             if i.path == "std.fmt" {
-                return Ok((name, Exports::fmt()));
+                return Ok((name, Exports::intrinsics(&["format", "to_string"])));
             }
             if i.path == "std.io" {
-                return Ok((name, Exports::io()));
+                return Ok((name, Exports::intrinsics(&["println"])));
             }
             let src = standard(&i.path)
                 .ok_or_else(|| (s, format!("unknown standard module '{}'", i.path)))?;

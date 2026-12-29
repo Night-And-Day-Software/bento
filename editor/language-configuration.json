@@ -6,6 +6,7 @@
     {"open": "\"", "close": "\"", "notIn": ["string", "comment"]},
     {"open": "'", "close": "'", "notIn": ["string", "comment"]}
   ],
-  "surroundingPairs": [["{", "}"], ["(", ")"], ["[", "]"], ["\"", "\""], ["'", "'"]],
+  "surroundingPairs": [["{", "}"], ["(", ")"], ["[", "]"], ["\"", "\""], ["'", "'"], ["<", ">"]],
+  "folding": {"markers": {"start": "^\\s*(?:--\\[|--\\s*#?region\\b|.*\\{\\s*$)", "end": "^\\s*(?:\\]--|--\\s*#?endregion\\b|\\})"}},
   "indentationRules": {"increaseIndentPattern": "^.*\\{\\s*$", "decreaseIndentPattern": "^\\s*\\}"}
 }

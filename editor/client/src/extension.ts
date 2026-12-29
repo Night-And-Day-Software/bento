@@ -1,20 +1,17 @@
-const vscode = require('vscode')
-const fs = require('node:fs')
-const path = require('node:path')
-const { LanguageClient, TransportKind } = require('vscode-languageclient/node')
+import * as vscode from 'vscode'
+import * as path from 'node:path'
+import { LanguageClient, ServerOptions, TransportKind } from 'vscode-languageclient/node'
 
-let client
+let client: LanguageClient | undefined
 let pending = Promise.resolve()
 
-function serverPath(context) {
+function serverOptions(context: vscode.ExtensionContext): ServerOptions {
   const configured = vscode.workspace.getConfiguration('bento').get('serverPath', '').trim()
   if (configured) {
     if (!path.isAbsolute(configured)) throw new Error('bento.serverPath must be an absolute path.')
-    return configured
+    return { command: configured, transport: TransportKind.stdio }
   }
-  const file = process.platform === 'win32' ? 'bento-lsp.exe' : 'bento-lsp'
-  const bundled = context.asAbsolutePath(path.join('bin', file))
-  return fs.existsSync(bundled) ? bundled : file
+  return { module: context.asAbsolutePath('dist/server.js'), transport: TransportKind.ipc }
 }
 
 async function stop() {
@@ -23,13 +20,12 @@ async function stop() {
   if (previous) await previous.dispose()
 }
 
-function activate(context) {
+export function activate(context: vscode.ExtensionContext) {
   const output = vscode.window.createOutputChannel('Bento')
   function restart() {
     pending = pending.then(async () => {
       await stop()
-      const command = serverPath(context)
-      client = new LanguageClient('bento', 'Bento', { command, transport: TransportKind.stdio }, {
+      client = new LanguageClient('bento', 'Bento', serverOptions(context), {
         documentSelector: ['file', 'untitled'].map(scheme => ({ scheme, language: 'bento' })),
         outputChannel: output
       })
@@ -49,8 +45,7 @@ function activate(context) {
   return restart()
 }
 
-async function deactivate() {
+export async function deactivate() {
   await pending
   await stop()
 }
-module.exports = { activate, deactivate }

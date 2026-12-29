@@ -231,3 +231,47 @@ fn folder_and_file_conflicts_are_explicit() {
     fs::write(&main,"@bake(\"items.b\" as single)\n@bake(\"items/\" as group)\n@bake(std.io)\ndeclare main(){io.println(single.n()+group.n())}").unwrap();
     run(&main, "3\n");
 }
+
+#[test]
+fn compile_time_contracts() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("main.b");
+    let write = |body: &str| {
+        fs::write(
+            &path,
+            format!("@bake(std.compile as c)\ndeclare main() {{ {body} }}"),
+        )
+        .unwrap()
+    };
+    write(
+        r#"proof { 2 + 3 * 4 == 14; !false; true || 1 / 0 == 1 } incorrect { c.prevent() }; c.assert(-2 < 0 && true, "unexpected")"#,
+    );
+    run(&path, "");
+    for (body, error) in [
+        ("proof { false } incorrect { c.prevent() }", "proof failed"),
+        ("c.prevent()", "only statement"),
+        (
+            "proof { false } incorrect { return; c.prevent() }",
+            "only statement",
+        ),
+        ("proof { true } incorrect { c.prevent(1) }", "no arguments"),
+        (r#"c.assert(false, "missing feature")"#, "missing feature"),
+        (r#"c.assert(1 / 0 == 0, "bad")"#, "division by zero"),
+        (
+            r#"c.assert(9223372036854775807 + 1 == 0, "bad")"#,
+            "overflow",
+        ),
+        (r#"c.assert(1, "bad")"#, "boolean"),
+        ("c.assert(true)", "string literal"),
+    ] {
+        write(body);
+        reject(&path, error);
+        assert!(
+            !path
+                .with_extension(std::env::consts::EXE_EXTENSION)
+                .exists()
+        );
+    }
+    fs::write(&path, "@bake(std.compile.{prevent as stop})\ndeclare f(x:int){proof { x>0 } incorrect {stop()}}\ndeclare main(){}").unwrap();
+    reject(&path, "constant boolean");
+}

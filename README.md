@@ -7,11 +7,14 @@ Bento is an experimental ahead-of-time compiler. The Rust bootstrap compiler imp
 With Nix flakes enabled, run these commands from the repository root.
 
 ```sh
-nix run ./nix -- check bento/examples/mvp.b
-nix run ./nix -- run bento/examples/mvp.b
+nix develop ./nix#bento
+bento check bento/examples/mvp.b
+bento run bento/examples/mvp.b
 ```
 
-The second command compiles and runs the program, which prints `35`. To keep the native executable, use the packaged compiler directly.
+The program prints `35`. Enter this shell once and keep running `bento` as you edit files. Nix builds or reuses the compiler on shell entry. Each subsequent invocation uses that same binary, even when you edit examples that are also compiler test inputs. Re-enter after changing compiler sources. Use `nix develop ./nix` for Rust compiler development.
+
+Try `bento run bento/examples/compile.b` for [compile-time proofs and assertions](bento/docs/SPEC.md#compile-time-checks). To keep a compiler across shell sessions and save the native executable, run these commands from the repository root.
 
 ```sh
 nix build ./nix
@@ -138,7 +141,7 @@ Use `declare test { ... }` for an anonymous test. Each test runs in its own proc
 
 ## Editor support
 
-The [VS Code extension](editor/README.md) adds syntax highlighting, interpolation, snippets and a language server client.
+The [VS Code extension](editor/README.md) includes syntax highlighting, interpolation, snippets and a bundled TypeScript language server with signature help. Set `bento.serverPath` to the native server for compiler diagnostics.
 
 The [Bento language server](lsp/README.md) runs over stdio. It provides compiler diagnostics, completion, hover, go-to-definition and document symbols for `.b` files.
 

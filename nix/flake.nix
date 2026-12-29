@@ -2,12 +2,15 @@
   description = "Bento native compiler";
   inputs.nixpkgs.url = "github:NixOS/nixpkgs/nixos-unstable";
 
-  outputs = { nixpkgs, ... }:
+  outputs = { self, nixpkgs, ... }:
     let
       systems = [ "x86_64-linux" "aarch64-linux" "aarch64-darwin" ];
       eachSystem = f: nixpkgs.lib.genAttrs systems (system: f nixpkgs.legacyPackages.${system});
     in {
       devShells = eachSystem (pkgs: {
+        bento = pkgs.mkShellNoCC {
+          packages = [ self.packages.${pkgs.stdenv.hostPlatform.system}.default ];
+        };
         default = pkgs.mkShell {
           packages = with pkgs; [ cargo rustc rustfmt clippy ];
         };

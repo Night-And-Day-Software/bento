@@ -191,6 +191,25 @@ Within each phase, conditions run in source order and stop at the first false va
 
 The handler sees parameters. It cannot use `result` or body locals. Every path must return or diverge. A fallback return bypasses the contract and cleans up any discarded candidate. `panic(message)` writes the string to standard error and aborts without unwinding. Checked arithmetic traps, including overflow, follow §15 and bypass the handler.
 
+### Compile-time checks
+
+Import `std.compile` for checks that must pass before code generation. See the [runnable example](../examples/compile.b).
+
+```bento
+@bake(std.compile)
+
+declare main() {
+    proof { 2 + 3 == 5 } incorrect { compile.prevent() }
+    compile.assert(6 * 7 == 42, "Unexpected product")
+}
+```
+
+`compile.prevent()` takes no arguments and must be the sole statement in the `incorrect` handler of a leading proof. This makes the whole proof static. A false condition stops compilation at that condition. An ordinary handler keeps the runtime behavior above.
+
+`compile.assert(condition, "message")` is a standalone statement. A false condition reports the supplied string literal. These checks run during module resolution, including in unused functions and runtime branches, before generic specialization. The test inclusion rules in [§18](#18-testing) apply. Successful checks emit no runtime calls.
+
+Both forms require a constant boolean. The bootstrap accepts boolean and `int` literals, parentheses, unary `!` and `-`, checked integer arithmetic (`+`, `-`, `*`, `/`, `%`), comparisons, boolean equality and short-circuit `&&` and `||`. Both operands must be well typed. Parameters, `result`, local bindings (including `const`), calls and casts are outside this subset. Use an ordinary runtime contract for input-dependent checks.
+
 ## 9. Ownership and borrowing
 
 Non-copyable values move on assignment and by-value argument passing. Primitive numeric types, booleans, characters, and eligible composites copy automatically.
@@ -578,6 +597,7 @@ The [runnable example](../examples/stdlib.b) uses these bundled modules. The lar
 
 | Module | Available functions |
 |---|---|
+| [std.compile](#compile-time-checks) | `prevent`, `assert` |
 | `std.io` | `println` for scalar values |
 | [std.fmt](#string-interpolation-and-formatting) | `format`, `to_string` |
 | [std.math](../src/bento-hir/src/modules/std/math.b) | `min`, `max`, `clamp`, `abs`, `square`, `sqrt` |
