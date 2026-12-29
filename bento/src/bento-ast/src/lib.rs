@@ -41,7 +41,7 @@ impl Op {
         use Op::*;
         match self {
             And | Or | Not => t == Ty::Boolean,
-            Eq | Ne => t != Ty::String,
+            Eq | Ne => !t.is_owner(),
             Lt | Le | Gt | Ge => t.numeric() || t == Ty::Char,
             Neg => t.signed() || t.float(),
             Add | Sub | Mul | Div | Rem => t.numeric(),
@@ -117,8 +117,12 @@ pub enum Ty {
     Char,
     Boolean,
     String,
+    Heap,
 }
 impl Ty {
+    pub fn is_owner(self) -> bool {
+        matches!(self, Self::String | Self::Heap)
+    }
     pub const ALL: [Self; 17] = [
         Self::I8,
         Self::I16,
@@ -157,9 +161,13 @@ impl Ty {
             Self::Char => "char",
             Self::Boolean => "boolean",
             Self::String => "string",
+            Self::Heap => "$heap",
         }
     }
     pub fn parse(s: &str) -> Option<Self> {
+        if s == Self::Heap.name() {
+            return Some(Self::Heap);
+        }
         Self::ALL.into_iter().find(|t| t.name() == s)
     }
     pub fn float(self) -> bool {

@@ -225,7 +225,17 @@ impl Loader<'_> {
             r.destructor = r.destructor.map(|i| i + base);
             self.program.records.push(r);
         }
-        self.program.functions.extend(program.functions);
+        for f in program.functions {
+            if f.name.1.start != f.name.1.end
+                || !self
+                    .program
+                    .functions
+                    .iter()
+                    .any(|old| old.name.0 == f.name.0)
+            {
+                self.program.functions.push(f);
+            }
+        }
         self.program.traits.extend(program.traits);
         self.program.io |= program.io;
         Ok(exports)

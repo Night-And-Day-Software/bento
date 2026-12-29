@@ -1,3 +1,4 @@
+mod heap;
 mod numeric;
 use anyhow::{Result, anyhow};
 use bento_ast::{Mode, Ty};
@@ -28,9 +29,11 @@ pub fn object(program: &mir::Program) -> Result<Vec<u8>> {
     let print_string =
         module.declare_function("bento_print_string", Linkage::Import, &print_sig)?;
     let drop_string = module.declare_function("bento_drop", Linkage::Import, &print_sig)?;
+    let drop_heap = module.declare_function("bento_heap_drop", Linkage::Import, &print_sig)?;
     let mut clone_sig = print_sig.clone();
     clone_sig.returns.push(int);
     let clone_string = module.declare_function("bento_clone", Linkage::Import, &clone_sig)?;
+    let clone_heap = module.declare_function("bento_heap_clone", Linkage::Import, &clone_sig)?;
     // Declare all signatures first so forward calls work.
     let mut declarations = vec![];
     for (i, f) in functions.iter().enumerate() {
@@ -80,7 +83,7 @@ pub fn object(program: &mir::Program) -> Result<Vec<u8>> {
                 if i < f.params {
                     let arg = b.block_params(entry)[i];
                     b.ins().store(MemFlags::new(), arg, addr, 0);
-                } else if slot.ty == Ty::String {
+                } else if slot.ty.is_owner() {
                     b.ins().store(MemFlags::new(), zero, addr, 0);
                 }
                 addr
@@ -139,6 +142,10 @@ pub fn object(program: &mir::Program) -> Result<Vec<u8>> {
                 b.ins().stack_store(zero, flag, 0);
             }
             let value = match *inst {
+                Inst::Heap(op, ref item) => {
+                    heap::emit(&mut module, &mut b, entry, f, op, item)?;
+                    None
+                }
                 Inst::Require(_) => None,
                 Inst::Destroy(d) if f.slots[d.start].mode == Mode::Exclusive => {
                     // Replacing a borrowed instance runs its destructor on the
@@ -257,22 +264,27 @@ pub fn object(program: &mir::Program) -> Result<Vec<u8>> {
                     let value = b
                         .ins()
                         .load(native(f.slots[i].ty), MemFlags::new(), target, 0);
-                    if matches!(inst, Inst::Take(_)) && f.slots[i].ty == Ty::String {
+                    if matches!(inst, Inst::Take(_)) && f.slots[i].ty.is_owner() {
                         b.ins().store(MemFlags::new(), zero, target, 0);
                     }
                     Some(value)
                 }
-                Inst::End(i) if f.slots[i].mode != Mode::Owned || f.slots[i].ty != Ty::String => {
-                    None
-                }
-                Inst::Release(_) | Inst::End(_) => {
-                    // A moved or never initialized string has a null drop flag.
+                Inst::End(i) if f.slots[i].mode != Mode::Owned || !f.slots[i].ty.is_owner() => None,
+                Inst::Release(i) | Inst::End(i) => {
+                    // A moved or never initialized owner has a null drop flag.
                     let ptr = b.ins().load(types::I64, MemFlags::new(), target, 0);
                     let drop_block = b.create_block();
                     let after = b.create_block();
                     b.ins().brif(ptr, drop_block, &[], after, &[]);
                     b.switch_to_block(drop_block);
-                    let release = module.declare_func_in_func(drop_string, b.func);
+                    let release = module.declare_func_in_func(
+                        if f.slots[i].ty == Ty::Heap {
+                            drop_heap
+                        } else {
+                            drop_string
+                        },
+                        b.func,
+                    );
                     b.ins().call(release, &[ptr]);
                     b.ins().store(MemFlags::new(), zero, target, 0);
                     b.ins().jump(after, &[]);
@@ -337,9 +349,10 @@ pub fn object(program: &mir::Program) -> Result<Vec<u8>> {
                     helper(&mut module, &mut b, symbol, &[get(r)], None)?;
                     None
                 }
-                Inst::Clone(r) | Inst::Drop(r) | Inst::Print(_, r) => {
+                Inst::Clone(_, r) | Inst::Drop(r) | Inst::Print(_, r) => {
                     let id = match inst {
-                        Inst::Clone(_) => clone_string,
+                        Inst::Clone(Ty::Heap, _) => clone_heap,
+                        Inst::Clone(..) => clone_string,
                         Inst::Drop(_) => drop_string,
                         Inst::Print(Ty::Boolean, _) => print_bool,
                         Inst::Print(Ty::String, _) => print_string,
@@ -349,7 +362,7 @@ pub fn object(program: &mir::Program) -> Result<Vec<u8>> {
                     let call = b.ins().call(callee, &[get(r)]);
                     b.inst_results(call).first().copied()
                 }
-                Inst::InactiveString => Some(zero),
+                Inst::InactiveOwner(_) => Some(zero),
                 Inst::Boolean(v) => Some(b.ins().iconst(types::I64, i64::from(v))),
                 Inst::Literal(t, n) => Some(numeric::literal(&mut b, t, n)),
                 Inst::Call(i, ref args) => {
@@ -377,7 +390,8 @@ pub fn object(program: &mir::Program) -> Result<Vec<u8>> {
         if !matches!(
             f.code.last(),
             Some(
-                Inst::Unreachable
+                Inst::Heap(..)
+                    | Inst::Unreachable
                     | Inst::Exit(_)
                     | Inst::ReturnRecord(_)
                     | Inst::Jump(_)

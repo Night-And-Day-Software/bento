@@ -851,7 +851,10 @@ pub fn parse_at(source: &str, offset: usize) -> Result<Module, Error> {
         _ => false,
     });
     let mut program = parse_tokens(source, &tokens, offset)?;
-    if prelude {
+    let heap = tokens
+        .iter()
+        .any(|(t, _)| matches!(t, Token::Id(n) if n=="List" || n=="Box"));
+    if prelude || heap {
         let source = include_str!("prelude.b");
         let mut builtins = bento_lexer::lex(source)?;
         // Built-in definitions have no byte offsets in the user's file.
@@ -867,6 +870,41 @@ pub fn parse_at(source: &str, offset: usize) -> Result<Module, Error> {
         let mut records = parse_tokens(source, &builtins, 0)?.program.records;
         records.append(&mut program.program.records);
         program.program.records = records;
+        if heap {
+            let source = include_str!("heap.b");
+            let mut tokens = bento_lexer::lex(source)?;
+            for (token, span) in &mut tokens {
+                if let Token::Id(n) = token {
+                    match n.as_str() {
+                        "T" => *n = "$T".into(),
+                        "HeapSlot" => *n = "$heap".into(),
+                        "storage" => *n = "$storage".into(),
+                        _ => {}
+                    }
+                }
+                *span = (0..0).into();
+            }
+            let builtins = parse_tokens(source, &tokens, 0)?.program;
+            // Existing programs may declare their own Box or List.
+            for record in builtins.records {
+                if program
+                    .program
+                    .records
+                    .iter()
+                    .any(|r| r.name.0 == record.name.0)
+                {
+                    continue;
+                }
+                program.program.functions.extend(
+                    builtins
+                        .functions
+                        .iter()
+                        .filter(|f| f.owner.as_ref() == Some(&record.name.0))
+                        .cloned(),
+                );
+                program.program.records.push(record);
+            }
+        }
     }
     Ok(program)
 }

@@ -27,7 +27,7 @@ impl Loan {
 #[derive(Clone, Debug, PartialEq, Eq)]
 enum Register {
     Value(Ty),
-    View,
+    View(Ty),
     Address(Loan),
     Record(Vec<Option<Register>>),
 }
@@ -167,7 +167,7 @@ fn finish(f: &Body, slots: &[State], regs: &mut Regs, result: Option<Reg>) -> Re
     for (i, (slot, state)) in f.slots.iter().zip(slots).enumerate() {
         if i < f.params && slot.mode != Mode::Owned {
             ensure!(state.live || slot.embedded, "borrowed slot emptied");
-        } else if slot.ty == Ty::String || slot.mode != Mode::Owned {
+        } else if slot.ty.is_owner() || slot.mode != Mode::Owned {
             ensure!(!state.maybe, "owner leaked or loan not ended");
         }
     }
@@ -316,7 +316,30 @@ fn body(f: &Body, functions: &[Body], at: &mut usize) -> Result<()> {
                     }
                     out = Some(Value(Ty::Boolean))
                 }
-                Inst::InactiveString | Inst::String(_) => out = Some(Value(Ty::String)),
+                Inst::Heap(op, ref layout) => {
+                    ensure!(
+                        pc == 0 && f.code.len() == 1 && f.params == f.slots.len(),
+                        "invalid heap method"
+                    );
+                    ensure!(
+                        op.valid(layout, &f.slots, f.result_ty, &f.record, &f.modes)
+                            && f.sources.len() == f.modes.len()
+                            && f.sources.iter().zip(&f.modes).all(|(sources, mode)| {
+                                if *mode == Mode::Owned {
+                                    sources.is_empty()
+                                } else {
+                                    sources == &[0]
+                                }
+                            }),
+                        "invalid heap signature"
+                    );
+                    break;
+                }
+                Inst::InactiveOwner(t) => {
+                    ensure!(t.is_owner(), "invalid inactive owner");
+                    out = Some(Value(t));
+                }
+                Inst::String(_) => out = Some(Value(Ty::String)),
                 Inst::Load(i) | Inst::Take(i) | Inst::Address(i, _) => {
                     let slot = f.slots.get(i).context("unknown slot")?;
                     let state = &slots[i];
@@ -338,12 +361,12 @@ fn body(f: &Body, functions: &[Body], at: &mut usize) -> Result<()> {
                     check_free(&uses[pc], &slots, &regs, i, mode, &slot.name)?;
                     match *inst {
                         Inst::Load(_) => {
-                            if slot.ty == Ty::String {
+                            if slot.ty.is_owner() {
                                 ensure!(
-                                    matches!(f.code.get(pc+1),Some(Inst::Print(Ty::String,r)|Inst::Clone(r)) if *r==pc),
+                                    matches!(f.code.get(pc+1),Some(Inst::Print(Ty::String,r)|Inst::Clone(_,r)) if *r==pc),
                                     "escaping string view"
                                 );
-                                out = Some(View);
+                                out = Some(View(slot.ty));
                             } else {
                                 out = Some(Value(slot.ty));
                             }
@@ -461,7 +484,7 @@ fn body(f: &Body, functions: &[Body], at: &mut usize) -> Result<()> {
                         ensure!(
                             state.live
                                 || matches!(inst, Inst::Store(..))
-                                    && slot.ty == Ty::String
+                                    && slot.ty.is_owner()
                                     && pc > 0
                                     && matches!(f.code[pc-1],Inst::Release(j) if j==i),
                             "use of moved reference"
@@ -469,7 +492,7 @@ fn body(f: &Body, functions: &[Body], at: &mut usize) -> Result<()> {
                     }
                     if matches!(inst, Inst::Release(_)) {
                         ensure!(
-                            slot.ty == Ty::String && slot.mode != Mode::Shared,
+                            slot.ty.is_owner() && slot.mode != Mode::Shared,
                             "invalid release of immutable binding '{}'",
                             slot.name
                         );
@@ -480,7 +503,7 @@ fn body(f: &Body, functions: &[Body], at: &mut usize) -> Result<()> {
                         state.clear();
                     } else if let Inst::Store(_, r) = *inst {
                         ensure!(
-                            slot.ty != Ty::String || !state.maybe,
+                            !slot.ty.is_owner() || !state.maybe,
                             "overwriting live owner"
                         );
                         ensure!(
@@ -542,12 +565,12 @@ fn body(f: &Body, functions: &[Body], at: &mut usize) -> Result<()> {
                 Inst::ReadRef(r, t) => {
                     let loan = address(&mut regs, r)?;
                     ensure!(loan.ty == t, "reference type mismatch");
-                    if loan.ty == Ty::String {
+                    if loan.ty.is_owner() {
                         ensure!(
                             matches!(f.code.get(pc+1),Some(Inst::Print(Ty::String,x)) if *x==pc),
                             "escaping reference view"
                         );
-                        out = Some(View);
+                        out = Some(View(loan.ty));
                     } else {
                         out = Some(Value(loan.ty));
                     }
@@ -578,7 +601,7 @@ fn body(f: &Body, functions: &[Body], at: &mut usize) -> Result<()> {
                 }
                 Inst::Discard(r) => match regs.remove(&r) {
                     Some(Address(_)) => (),
-                    Some(Value(t)) if t != Ty::String => (),
+                    Some(Value(t)) if !t.is_owner() => (),
                     _ => bail!("cannot discard owner"),
                 },
                 Inst::Guard(r, _) => {
@@ -619,12 +642,12 @@ fn body(f: &Body, functions: &[Body], at: &mut usize) -> Result<()> {
                     consume(&mut regs, b, t)?;
                     out = Some(Value(if op.comparison() { Ty::Boolean } else { t }));
                 }
-                Inst::Clone(r) => {
-                    ensure!(regs.remove(&r) == Some(View), "invalid clone");
-                    out = Some(Value(Ty::String));
+                Inst::Clone(ty, r) => {
+                    ensure!(regs.remove(&r) == Some(View(ty)), "invalid clone");
+                    out = Some(Value(ty));
                 }
                 Inst::Print(ty, r) => {
-                    if ty == Ty::String && regs.get(&r) == Some(&View) {
+                    if ty == Ty::String && regs.get(&r) == Some(&View(Ty::String)) {
                         regs.remove(&r);
                     } else if ty != Ty::String {
                         consume(&mut regs, r, ty)?;
@@ -661,6 +684,28 @@ mod tests {
         edit(&mut bodies[0]);
         let err = program(&bodies).unwrap_err().1;
         assert!(format!("{err:#}").contains(expected), "{err:#}");
+    }
+
+    #[test]
+    fn heap_borrow_must_protect_its_receiver() {
+        let ast = syntax::parse("declare main() { const b=Box.new(1) }").unwrap();
+        let mut bodies = mir::check(hir::resolve(&ast).unwrap()).unwrap().0;
+        let borrow = bodies
+            .iter_mut()
+            .find(|f| {
+                matches!(
+                    f.code.first(),
+                    Some(Inst::Heap(mir::HeapOp::Get(_, Mode::Shared), _))
+                )
+            })
+            .unwrap();
+        borrow.sources[0].clear();
+        assert!(
+            program(&bodies)
+                .unwrap_err()
+                .1
+                .contains("invalid heap signature")
+        );
     }
 
     #[test]

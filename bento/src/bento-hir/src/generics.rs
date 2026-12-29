@@ -373,6 +373,13 @@ impl Expansion<'_> {
         types.insert("Self".into(), name.into());
         let mut r = template.clone();
         r.name.0 = name.into();
+        if template
+            .fields
+            .first()
+            .is_some_and(|f| f.annotation.name.0 == "$heap")
+        {
+            r.name.1 = span;
+        }
         r.generics.clear();
         r.destructor = None;
         for field in &mut r.fields {
@@ -552,7 +559,8 @@ impl Expansion<'_> {
         {
             let (kind, params) = parts(&owner);
             match (kind, n.0.rsplit('.').next(), params.as_slice()) {
-                ("Option", Some("Some"), [t])
+                ("Box", Some("new"), [t])
+                | ("Option", Some("Some"), [t])
                 | ("Result", Some("Ok"), [t, _])
                 | ("Result", Some("Err"), [_, t]) => hints.push((*t).to_owned()),
                 _ => {}
@@ -721,6 +729,29 @@ impl Expansion<'_> {
         Ok(Some(owner))
     }
 
+    // A final subscript on a list lowers to its checked accessor. Leave
+    // fixed arrays and paths with other dynamic projections to MIR lowering.
+    fn list_index(&self, n: &Name, indices: &[Expr], locals: &Types) -> Option<(String, Expr)> {
+        let (base, field) = n.0.rsplit_once('.')?;
+        let index = match (field, indices) {
+            ("#", [index]) => index.clone(),
+            (_, []) => Expr::Number(field.strip_prefix('$')?.parse().ok()?),
+            _ => return None,
+        };
+        let ty = self.place(base, locals)?;
+        if !ty.starts_with("List<")
+            || !self.out.records.iter().any(|r| {
+                r.name.0 == ty
+                    && r.fields
+                        .first()
+                        .is_some_and(|f| f.annotation.name.0 == "$heap")
+            })
+        {
+            return None;
+        }
+        Some((base.into(), index))
+    }
+
     fn expr(
         &mut self,
         e: &mut Expr,
@@ -728,6 +759,20 @@ impl Expansion<'_> {
         types: &Types,
         hint: Option<&str>,
     ) -> Result<Option<String>> {
+        let (place, indices) = match &*e {
+            Expr::Indexed(place, indices) => (&**place, indices.as_slice()),
+            other => (other, &[][..]),
+        };
+        if let Expr::Local(n) | Expr::Clone(n) | Expr::Borrow(n, _) = place
+            && let Some((base, index)) = self.list_index(n, indices, locals)
+        {
+            let method = match place {
+                Expr::Borrow(_, Mode::Shared) => "borrow",
+                Expr::Borrow(_, Mode::Exclusive) => "borrow_mut",
+                _ => "get",
+            };
+            *e = Expr::Call((format!("{base}.{method}"), n.1), vec![index]);
+        }
         Ok(Some(match e {
             Expr::Local(n)
                 if self.place(&n.0, locals).is_none()
@@ -817,6 +862,52 @@ impl Expansion<'_> {
                 }
             }
             Expr::Call(n, args) => return self.call(n, args, locals, types, hint),
+            Expr::Record(n, fields)
+                if n.0.starts_with("$array")
+                    && hint.is_some_and(|h| h.starts_with("List<"))
+                    && self
+                        .source
+                        .records
+                        .iter()
+                        .any(|r| r.name.0 == "List" && r.name.1.start == r.name.1.end) =>
+            {
+                let owner = hint.unwrap();
+                let item = parts(owner).1[0];
+                self.ensure(owner, n.1)?;
+                let key = format!("{owner}.$literal{}", fields.len());
+                // Reuse normal argument evaluation, including moves and ? cleanup.
+                if !self.out.functions.iter().any(|f| f.name.0 == key) {
+                    let mut f = self
+                        .out
+                        .functions
+                        .iter()
+                        .find(|f| f.name.0 == format!("{owner}.new"))
+                        .unwrap()
+                        .clone();
+                    f.name.0 = key.clone();
+                    f.params = (0..fields.len())
+                        .map(|i| {
+                            (
+                                (format!("$arg{i}"), n.1),
+                                Annotation {
+                                    name: (item.into(), n.1),
+                                    mode: Mode::Owned,
+                                    lifetime: None,
+                                    args: vec![],
+                                },
+                            )
+                        })
+                        .collect();
+                    self.enqueue(f, Types::new())?;
+                }
+                let mut args = vec![];
+                for (_, mut value) in std::mem::take(fields) {
+                    self.expr(&mut value, locals, types, Some(item))?;
+                    args.push(value);
+                }
+                *e = Expr::Call((key, n.1), args);
+                owner.into()
+            }
             Expr::Record(n, fields) if n.0 == "$tuple" || n.0.starts_with("$array") => {
                 let tuple = n.0 == "$tuple";
                 let expected = hint.map(parts).filter(|(base, _)| *base == n.0);
@@ -930,6 +1021,16 @@ impl Expansion<'_> {
     ) -> Result<()> {
         use Statement::*;
         for statement in body {
+            let assignment = match &*statement {
+                Assign(n, None, value) => Some((n, &[][..], value)),
+                IndexedAssign(n, indices, None, value) => Some((n, indices.as_slice(), value)),
+                _ => None,
+            };
+            if let Some((n, indices, value)) = assignment
+                && let Some((base, index)) = self.list_index(n, indices, &locals)
+            {
+                *statement = Call((format!("{base}.set"), n.1), vec![index, value.clone()]);
+            }
             match statement {
                 Bind(_, name, annotation, init) => {
                     if let Some(t) = annotation {

@@ -116,7 +116,7 @@ Array indices are zero-based integers. Tuple fields use zero-based positions suc
 
 Literal indices and tuple fields follow the record rules for partial moves, assignment and borrowing in [§9](#9-ownership-and-borrowing). A runtime index borrows a possible element, so all candidates must be initialized and available for that borrow. Copyable values can be read directly. Borrow or clone an owned string selected at runtime. Moving it out requires a literal index.
 
-Arrays and tuples use the bootstrap compiler's flattened record layout. Each array or tuple can contain up to 1024 scalar slots including nested fields. Empty aggregates, slices and growable lists remain outside this subset. See the [runnable example](../examples/aggregates.b).
+Arrays and tuples use the bootstrap compiler's flattened record layout. Each array or tuple can contain up to 1024 scalar slots including nested fields. Empty fixed aggregates and slices remain outside this subset. See [§19](#bootstrap-boxes-and-lists) for growable lists. See the [runnable example](../examples/aggregates.b).
 
 ### Bootstrap scalar rules
 
@@ -334,7 +334,7 @@ A `match` statement evaluates its input once. Each `case` names a variant of the
 
 Matching by value follows ordinary copy and move rules. If any variant contains an owned string, matching by value consumes the enum even if the active variant is empty. Use `match ref value` to inspect payloads or `match ref mut value` to update them in place. Matching a reference binding reborrows it.
 
-The bootstrap representation stores an integer tag and separate slots for every variant. Only the active payload is accessible. Inactive string slots are null and require no allocation or cleanup. Payloads containing stored references or custom destructors are rejected. Recursive value layouts remain unsupported.
+The bootstrap representation stores an integer tag and separate slots for every variant. Only the active payload is accessible. Inactive string slots are null and require no allocation or cleanup. Payloads containing stored references or custom destructors are rejected. Recursive value layouts require indirection through a [box or list](#bootstrap-boxes-and-lists).
 
 ## 13. Traits and generics
 
@@ -563,6 +563,37 @@ The [runnable example](../examples/stdlib.b) uses these bundled modules. The lar
 | [std.test](../src/bento-hir/src/modules/std/test.b) | `assert`, `assert_eq`, `assert_ne` |
 
 Use `string.len(ref text)` for the UTF-8 byte count. `string.concat(ref a, ref b)` and `string.copy(ref a)` allocate independent strings. Option and Result predicates borrow their input. Both `unwrap_or` functions consume the enum and evaluate the fallback before the call. `math.sqrt` accepts a `number` and panics for negative inputs. Reversed clamp bounds and failed assertions also panic. Assertions are ordinary calls. See [§18](#18-testing) for their use in test blocks.
+
+### Bootstrap boxes and lists
+
+The prelude supplies `Box<T>` and `List<T>`. A box owns one heap value. A list owns a growable buffer and starts empty with `List<T>.new()`. The compiler can infer the type argument to `Box.new(value)` from its argument. An expected list type turns a bracket literal into a list, including `[]`. Without that context, a bracket literal follows the fixed array rules in [§6](#6-types).
+
+```bento
+declare main() {
+    var boxed = Box.new(42)
+    boxed.set(7)
+    var items:List<int> = [1, 2, 3]
+    items.push(boxed.into_inner())
+    const first = ref mut items[0]
+    first += 10
+    items[1] = 5
+    const last:Option<int> = items.pop()
+}
+```
+
+| Operation | Box | List |
+|---|---|---|
+| Read an independent copy | `get()` | `get(i)` or `items[i]` |
+| Borrow the element | `borrow()` | `borrow(i)` or `ref items[i]` |
+| Borrow exclusively | `borrow_mut()` | `borrow_mut(i)` or `ref mut items[i]` |
+| Replace and destroy the old element | `set(value)` | `set(i, value)` or `items[i] = value` |
+| Transfer ownership out | `into_inner()` consumes the box | `pop()` returns `Some(value)` or `None` when empty |
+
+Use `push(value)` to append, `len()` for the element count as an `int`, `is_empty()` to check for zero elements and `clear()` to destroy all elements while retaining capacity. List indices are zero-based `int` values. Negative and out-of-range indices abort at runtime. Subscripts on list bindings and fields use the same receiver borrowing and argument evaluation rules as the corresponding method calls. For compound updates or further projections, bind an element reference first.
+
+Both containers move by default. Calling `.clone()` duplicates the contents recursively, as does reading an owned element with `get`. An element borrow protects the whole container through its last use, including against growth, replacement and destruction. Cleanup releases list elements in reverse order. Allocation failure aborts.
+
+Elements can include owned strings, records, enums and nested containers. Heap indirection permits recursive values such as a boxed link in an enum. The bootstrap rejects elements containing stored references or custom destructors. Its private runtime layout uses one 16-byte slot per flattened leaf and is subject to change. See the [example](../examples/heap.b) and [native tests](../examples/heap_tests.b).
 
 ## 20. FFI
 

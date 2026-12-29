@@ -56,6 +56,15 @@ nix run ./nix -- run bento/examples/stdlib.b
 
 The [standard library example](bento/examples/stdlib.b) uses math, UTF-8 strings, optional values, typed errors and assertions. See the [implemented functions](bento/docs/SPEC.md#bootstrap-standard-library).
 
+## Boxes and growable lists
+
+Use `Box.new(value)` to own a heap value or `List<int>.new()` to start an empty list. A typed literal such as `var items:List<int> = [1, 2, 3]` also creates a list. See [ownership and access rules](bento/docs/SPEC.md#bootstrap-boxes-and-lists).
+
+```sh
+nix run ./nix -- run bento/examples/heap.b
+nix run ./nix -- test bento/examples/heap_tests.b
+```
+
 ## Arrays and tuples
 
 Run `nix run ./nix -- run bento/examples/aggregates.b` to sum a [fixed array and return a tuple](bento/examples/aggregates.b). Use `values[i]` to read or update an element and `summary.0` to access the first tuple field. See [§6](bento/docs/SPEC.md#bootstrap-arrays-tuples-and-indexing) for bounds and ownership rules.

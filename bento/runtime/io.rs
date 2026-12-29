@@ -2,6 +2,7 @@
 #![no_std]
 #![cfg_attr(bento_trace, no_main)]
 
+mod heap;
 use core::{
     ffi::{CStr, c_char, c_int, c_void},
     ptr,

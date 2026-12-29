@@ -1,11 +1,13 @@
 //! Expressions use block-local registers. Values surviving a control-flow edge
 //! reside in slots. Every lexical exit explicitly ends its locals in reverse order.
 use bento_ast::{Error, Mode, Op, Span, Ty};
+pub use bento_hir::HeapOp;
 use bento_hir::{Action, Destructor, Function, Slot, Value};
 use std::collections::HashSet;
 pub type Reg = usize;
 pub enum Inst {
-    InactiveString,
+    Heap(bento_hir::HeapOp, Vec<Ty>),
+    InactiveOwner(Ty),
     Boolean(bool),
     Literal(Ty, u128),
     StringEqual([(Reg, bool); 2]),
@@ -29,7 +31,7 @@ pub enum Inst {
     Address(usize, Mode),
     Pin(usize, Reg),
     Discard(Reg),
-    Clone(Reg),
+    Clone(Ty, Reg),
     Drop(Reg),
 
     Call(usize, Vec<Reg>),
@@ -122,14 +124,14 @@ impl Builder<'_> {
     fn expr(&mut self, v: &Value) -> Reg {
         match v {
             Value::Transfer(i, s) => self.at(Inst::Transfer(*i), *s),
-            Value::Local(i, s) if self.f.slots[*i].ty != Ty::String => self.at(Inst::Load(*i), *s),
+            Value::Local(i, s) if !self.f.slots[*i].ty.is_owner() => self.at(Inst::Load(*i), *s),
             Value::Local(i, s) | Value::Move(i, s) => self.at(Inst::Take(*i), *s),
             Value::Borrow(i, s, m) => self.at(Inst::Address(*i, *m), *s),
             Value::Clone(i, s) => {
                 let r = self.at(Inst::Load(*i), *s);
-                self.emit(Inst::Clone(r))
+                self.emit(Inst::Clone(self.f.slots[*i].ty, r))
             }
-            Value::InactiveString => self.emit(Inst::InactiveString),
+            Value::InactiveOwner(t) => self.emit(Inst::InactiveOwner(*t)),
             Value::Boolean(b) => self.emit(Inst::Boolean(*b)),
             Value::StringBytes(a) => {
                 let r = self.expr(a);
@@ -198,6 +200,10 @@ impl Builder<'_> {
                 return Err((self.f.span, "unreachable statement".into()));
             }
             match action {
+                Action::Heap(op, layout) => {
+                    self.emit(Inst::Heap(*op, layout.clone()));
+                    terminated = true;
+                }
                 Action::Panic(message) => {
                     let r = self.expr(message);
                     self.emit(Inst::Panic(r));
@@ -256,7 +262,7 @@ impl Builder<'_> {
                         {
                             self.at(Inst::Pin(i, r), *s);
                         } else {
-                            if !first && slot.ty == Ty::String {
+                            if !first && slot.ty.is_owner() {
                                 self.at(Inst::Release(i), *s);
                             }
                             self.at(Inst::Store(i, r), *s);

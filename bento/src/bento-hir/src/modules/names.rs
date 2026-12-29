@@ -274,6 +274,9 @@ impl Namespace {
             }
         }
         for f in &mut p.functions {
+            if f.name.1.start == f.name.1.end {
+                continue;
+            }
             self.name(&mut f.name, false)?;
             if let Some(owner) = &mut f.owner {
                 *owner = self.symbols[owner].clone();

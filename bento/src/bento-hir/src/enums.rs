@@ -11,7 +11,23 @@ pub(super) fn validate(p: &syntax::Program, layouts: &HashMap<String, Layout>) -
                 r.destructor.is_some() || r.fields.iter().any(|f| has_drop(p, &f.annotation.name.0))
             })
     }
-    for r in p.records.iter().filter(|r| !r.variants.is_empty()) {
+    for r in &p.records {
+        if let ("Box" | "List", args) = generics::parts(&r.name.0)
+            && r.fields
+                .first()
+                .is_some_and(|f| f.annotation.name.0 == "$heap")
+        {
+            let item = args[0];
+            if layouts[item].iter().any(|f| f.2 != Mode::Owned) || has_drop(p, item) {
+                return Err((
+                    r.name.1,
+                    "heap elements must be owned and cannot contain custom destructors".into(),
+                ));
+            }
+        }
+        if r.variants.is_empty() {
+            continue;
+        }
         let mut names = HashSet::new();
         for v in &r.variants {
             if v.name.0 == "_" {
@@ -102,7 +118,7 @@ impl Scope<'_> {
                 // Null owners use the same drop flag as a moved string.
                 for (_, t, ..) in &self.cx.layouts[ty] {
                     values.push(match t {
-                        Ty::String => Value::InactiveString,
+                        t if t.is_owner() => Value::InactiveOwner(*t),
                         Ty::Boolean => Value::Boolean(false),
                         _ => Value::Literal(*t, 0),
                     });

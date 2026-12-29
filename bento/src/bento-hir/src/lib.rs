@@ -3,6 +3,8 @@
 mod contracts;
 mod enums;
 mod generics;
+mod heap;
+pub use heap::HeapOp;
 pub mod modules;
 mod propagate;
 use bento_ast::{self as syntax, Annotation, Error, Expr, Mode, Name, Op, Span, Statement, Ty};
@@ -38,6 +40,7 @@ pub struct Slot {
 }
 #[derive(Clone)]
 pub enum Action {
+    Heap(HeapOp, Vec<Ty>),
     Check(Value, Vec<Action>, Span),
     Panic(Value),
     Diverge(usize, Vec<Value>),
@@ -65,7 +68,7 @@ pub enum Action {
 }
 #[derive(Clone)]
 pub enum Value {
-    InactiveString,
+    InactiveOwner(Ty),
     Boolean(bool),
     Literal(Ty, u128),
     StringEqual(Box<Value>, Box<Value>),
@@ -257,7 +260,7 @@ impl Scope<'_> {
             let id = self.slots.len();
             self.locals.insert(name.clone(), id);
             self.slots.push(Slot {
-                name,
+                name: name.trim_end_matches(".$storage").to_owned(),
                 ty: *ty,
                 mode: effective,
                 mutable: if effective == Mode::Owned {
@@ -549,16 +552,16 @@ impl Scope<'_> {
                             return Err((n.1, "partial move from class with destructor".into()));
                         }
                         Expr::Local(_)
-                            if protected && (whole || (*t == Ty::String && !suffix.is_empty())) =>
+                            if protected && (whole || (t.is_owner() && !suffix.is_empty())) =>
                         {
                             return Err((n.1, "partial move from class with destructor".into()));
                         }
-                        Expr::Local(_) if protected && *t == Ty::String => {
+                        Expr::Local(_) if protected && t.is_owner() => {
                             return Err((n.1, "partial move from class with destructor".into()));
                         }
                         Expr::Local(_) if whole => Value::Move(i, n.1),
                         Expr::Move(_) => Value::Move(i, n.1),
-                        Expr::Clone(_) if *t == Ty::String => Value::Clone(i, n.1),
+                        Expr::Clone(_) if t.is_owner() => Value::Clone(i, n.1),
                         _ => Value::Local(i, n.1),
                     });
                 }
@@ -1072,6 +1075,7 @@ pub fn resolve_module(p: &syntax::Program, require_main: bool) -> Result<Vec<Fun
     let p = &concrete;
     let mut layouts = Ty::ALL
         .into_iter()
+        .chain([Ty::Heap])
         .map(|t| (scalar_name(t), vec![(String::new(), t, Mode::Owned, None)]))
         .collect::<HashMap<_, _>>();
     let mut names = HashSet::new();
@@ -1283,7 +1287,11 @@ pub fn resolve_module(p: &syntax::Program, require_main: bool) -> Result<Vec<Fun
             }
         }
         let params = scope.slots.len();
-        let body = scope.function_body(f)?;
+        let body = if let Some(action) = heap::intrinsic(f, &cx)? {
+            vec![action]
+        } else {
+            scope.function_body(f)?
+        };
         functions.push(Function {
             test: f.test.clone(),
             never: f.never,
