@@ -31,8 +31,9 @@ fn reject(path: &Path, expected: &str) {
 #[test]
 fn shipped_programs() {
     let examples = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../examples");
+    run(&examples.join("modules/main.b"), "5\n");
     run(
-        &examples.join("modules/main.b"),
+        &examples.join("modules/imports.b"),
         "5\n14\n9\nHello from Bento\n",
     );
     run(

@@ -51,6 +51,7 @@ This example uses the files in [examples/modules](bento/examples/modules). A fol
 
 ```sh
 nix run ./nix -- run bento/examples/modules/main.b
+nix run ./nix -- run bento/examples/modules/imports.b
 nix run ./nix -- run bento/examples/stdlib.b
 ```
 

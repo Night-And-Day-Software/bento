@@ -488,7 +488,7 @@ Dotted paths use the final component as the default namespace. For a quoted path
 
 A folder import loads its immediate `.b` files in sorted order, skipping the importing file. Import subfolders explicitly. A unique export is available as `tools.add` and as `tools.arithmetic.add`. If multiple files export `add`, use the file-qualified form. The compiler rejects duplicate bindings, empty folders and import cycles. It loads each canonical file once, including dependencies reached by several paths.
 
-An executable requires `declare main()` in the entry file. A library with public declarations can be checked separately using `bento check`. See the [multi-file program](../examples/modules/main.b), its [message module](../examples/modules/message.b) and the [folder member that imports a sibling](../examples/modules/tools/scale.b).
+An executable requires `declare main()` in the entry file. A library with public declarations can be checked separately using `bento check`. See the [dotted import](../examples/modules/main.b), the [multi-file program](../examples/modules/imports.b), its [message module](../examples/modules/message.b) and the [folder member that imports a sibling](../examples/modules/tools/scale.b).
 
 ## 18. Testing
 

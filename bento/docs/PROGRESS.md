@@ -27,3 +27,9 @@
 - Passed compiler and runtime formatting, Clippy, 94 workspace tests, 8 LSP tests, the three separate Bento suites (4 formatting, 5 heap, 2 original), and the native MVP printing `35`. Valgrind reported no leaks or errors in the combined formatting test bodies or the independent ownership model (522 matched, 207 rejected).
 - Passed the grammar and isolated VS Code extension host tests. Installed the Linux x64 VSIX in a temporary profile and verified its bundled server against the local build. Checked documentation links, the spec example and staged whitespace.
 - Formatting covers scalar values and literal templates. Custom formatters and dynamic templates remain open. The local package uses this machine's Nix runtime. Other platforms need a compatible language server build.
+
+## §17 module example coverage
+
+- Kept the simplified dotted import in [main.b](../examples/modules/main.b) and preserved the original folder, alias and selective imports in [imports.b](../examples/modules/imports.b). The CLI test checks both outputs.
+- Passed the focused `shipped_programs` test, all 94 workspace tests, all 11 Bento tests across three files, formatting and `git diff --check`. The native MVP printed `35`. The ownership model matched 522 traces and rejected 207 invalid sequences.
+- No remaining issues for this test.
