@@ -110,6 +110,7 @@ fn standard(name: &str) -> Option<&'static str> {
         "std.math" => include_str!("../../../libraries/std/math.b"),
         "std.string" => include_str!("../../../libraries/std/string.b"),
         "std.test" => include_str!("../../../libraries/std/test.b"),
+        "std.slice" => include_str!("../../../libraries/std/slice.b"),
         "std.option" => include_str!("../../../libraries/std/option.b"),
         "std.result" => include_str!("../../../libraries/std/result.b"),
         _ => return None,
@@ -155,7 +156,7 @@ impl Loader<'_> {
             imports,
             exports,
             mut program,
-        } = crate::parser::parse_at(&files[id].text, offset)?;
+        } = crate::parser::parse_module(&files[id].text, offset, id == 0 && self.include_tests)?;
         if id == 0 {
             self.sources.has_exports = !exports.is_empty();
             self.sources.has_tests = !tests.is_empty();

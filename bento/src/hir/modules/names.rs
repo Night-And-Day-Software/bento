@@ -367,6 +367,7 @@ impl Namespace {
         let saved = self.locals.clone();
         for stmt in body {
             match stmt {
+                Statement::Closure(..) => unreachable!("closures expanded during parsing"),
                 Bind(_, n, t, e) => {
                     if let Some(t) = t {
                         self.name(&mut t.name, false)?;

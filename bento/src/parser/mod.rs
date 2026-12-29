@@ -1,3 +1,4 @@
+mod closures;
 mod strings;
 use crate::ast::*;
 use crate::lexer::Token;
@@ -121,18 +122,28 @@ where
         .ignore_then(just(Mut).to(Mode::Exclusive).or_not())
         .map(|m| m.unwrap_or(Mode::Shared));
     let lifetime = just(At).ignore_then(name);
+    let pointer = word("ptr")
+        .ignore_then(just(Less))
+        .ignore_then(just(Const).to("const").or(just(Mut).to("mut")));
+    let scalar = just(Int)
+        .to("int".to_owned())
+        .or(select! {Id(n)=>n})
+        .map(|n| match n.as_str() {
+            "i64" => "int".into(),
+            "number" => "f64".into(),
+            "cstr" => "*const u8".into(),
+            _ => n,
+        });
+    let nested = pointer
+        .clone()
+        .then(scalar.clone())
+        .then_ignore(just(Greater))
+        .map(|(mode, element)| format!("*{mode} {element}"));
     let ty = choice((
-        word("ptr")
-            .ignore_then(just(Less))
-            .ignore_then(just(Const).to("const").or(just(Mut).to("mut")))
-            .then(just(Int).to("int".to_owned()).or(select! {Id(n)=>n}))
+        pointer
+            .then(nested.or(scalar))
             .then_ignore(just(Greater))
             .map(|(mode, element)| {
-                let element = match element.as_str() {
-                    "i64" => "int",
-                    "number" => "f64",
-                    n => n,
-                };
                 if mode == "const" && element == "u8" {
                     "cstr".into()
                 } else {
@@ -352,6 +363,21 @@ where
         level
     })
     .boxed();
+    let closure = just(Const)
+        .ignore_then(name)
+        .then_ignore(just(Assign))
+        .then(
+            name.then(annotation.clone())
+                .separated_by(just(Comma))
+                .collect::<Vec<_>>()
+                .delimited_by(just(Open), just(Close)),
+        )
+        .then(result_type.clone())
+        .then_ignore(just(Assign))
+        .then_ignore(just(Greater))
+        .then(expr.clone())
+        .map(|(((n, params), result), body)| Statement::Closure(n, params, result, body))
+        .boxed();
     let bind = just(Var)
         .to(true)
         .or(just(Const).to(false))
@@ -396,7 +422,7 @@ where
         .then_ignore(just(Assign))
         .then(expr.clone())
         .map(|((s, p), v)| Statement::Call(("#store".into(), s), vec![p, v]));
-    let simple = choice((bind, store, assign, print, ret, call)).boxed();
+    let simple = choice((closure, bind, store, assign, print, ret, call)).boxed();
     let body =
         recursive(|block| {
             let pattern = qualified.or(path.clone()).then(
@@ -465,6 +491,51 @@ where
                 .then(expr.clone())
                 .then(block.clone())
                 .map(|((((n, a), inc), b), body)| Statement::For(n, a, b, inc, body));
+            // A named cursor advances in place. Evaluate a cursor factory only once.
+            let iterate = just(For)
+                .ignore_then(name)
+                .then_ignore(just(In))
+                .then(
+                    expr.clone()
+                        .filter(|e| matches!(e, Expr::Call(..)))
+                        .or(name.map(Expr::Local)),
+                )
+                .then(block.clone())
+                .map(|((binding, source), body)| {
+                    let span = binding.1;
+                    let (cursor, init) = match source {
+                        Expr::Local(n) => (n.0, None),
+                        value => (format!("$iter{}", span.start), Some(value)),
+                    };
+                    let next = Expr::Call((format!("{cursor}.next"), span), vec![]);
+                    let repeat = Statement::While(
+                        None,
+                        vec![Statement::Match(
+                            span,
+                            next,
+                            vec![
+                                Arm {
+                                    variant: ("Some".into(), span),
+                                    bindings: vec![binding],
+                                    body,
+                                },
+                                Arm {
+                                    variant: ("None".into(), span),
+                                    bindings: vec![],
+                                    body: vec![Statement::Jump(span, true)],
+                                },
+                            ],
+                        )],
+                    );
+                    if let Some(init) = init {
+                        Statement::Block(vec![
+                            Statement::Bind(true, (cursor, span), None, Some(init)),
+                            repeat,
+                        ])
+                    } else {
+                        repeat
+                    }
+                });
             let jump = just(Break)
                 .to(true)
                 .or(just(Continue).to(false))
@@ -479,6 +550,7 @@ where
                 branch,
                 repeat,
                 range,
+                iterate,
                 jump,
                 block.map(Statement::Block),
             ))
@@ -785,10 +857,19 @@ where
         })
         .boxed();
     let abi = word("extern").then(just(Text("C".into())));
-    let foreign = signature(false).map(|mut f| {
-        f.foreign = Some(f.name.0.clone());
-        f
-    });
+    let foreign = signature(false)
+        .then(
+            word("variadic")
+                .ignore_then(select! {Number(n)=>n}.delimited_by(just(Open), just(Close)))
+                .or_not(),
+        )
+        .map(|(mut f, fixed)| {
+            f.foreign = Some(Foreign {
+                symbol: f.name.0.clone(),
+                fixed,
+            });
+            f
+        });
     let extern_block = abi
         .clone()
         .ignore_then(
@@ -979,7 +1060,7 @@ where
 }
 
 pub fn parse(source: &str) -> Result<Program, Error> {
-    let module = parse_at(source, 0)?;
+    let module = parse_module(source, 0, false)?;
     for i in module.imports {
         if i.literal || i.path != "std.io" || i.alias.is_some() || !i.members.is_empty() {
             return Err((i.span, "imports require a source file path".into()));
@@ -989,6 +1070,14 @@ pub fn parse(source: &str) -> Result<Program, Error> {
 }
 
 pub fn parse_at(source: &str, offset: usize) -> Result<Module, Error> {
+    parse_module(source, offset, true)
+}
+
+pub(crate) fn parse_module(
+    source: &str,
+    offset: usize,
+    include_tests: bool,
+) -> Result<Module, Error> {
     // A closing angle can touch another closing angle or an assignment.
     // Reassemble adjacent operator tokens only in expression position.
     let mut tokens = vec![];
@@ -1026,6 +1115,7 @@ pub fn parse_at(source: &str, offset: usize) -> Result<Module, Error> {
         _ => false,
     });
     let mut program = parse_tokens(source, &tokens, offset)?;
+    closures::expand(&mut program, include_tests)?;
     let heap = tokens
         .iter()
         .any(|(t, _)| matches!(t, Token::Id(n) if n=="List" || n=="Box"));

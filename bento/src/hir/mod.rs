@@ -12,9 +12,31 @@ use crate::ast::{self as syntax, Annotation, Error, Expr, Mode, Name, Op, Span, 
 use std::collections::{HashMap, HashSet};
 
 #[derive(Clone)]
+pub enum CType {
+    Scalar(Ty),
+    Struct(Vec<Ty>),
+}
+#[derive(Clone)]
+pub struct CImport {
+    pub symbol: String,
+    pub fixed: Option<usize>,
+    pub params: Vec<CType>,
+    pub result: Option<CType>,
+}
+impl CImport {
+    pub fn needs_bridge(&self) -> bool {
+        self.fixed.is_some()
+            || self
+                .params
+                .iter()
+                .chain(&self.result)
+                .any(|t| matches!(t, CType::Struct(_)))
+    }
+}
+#[derive(Clone)]
 pub struct Function {
     pub name: String,
-    pub foreign: Option<String>,
+    pub foreign: Option<CImport>,
     pub test: Option<String>,
     pub never: bool,
     pub main: bool,
@@ -74,6 +96,7 @@ pub enum Action {
 }
 #[derive(Clone)]
 pub enum Value {
+    Callback(usize),
     RawLoad(Ty, Box<Value>),
     Offset(Ty, Box<Value>, Box<Value>),
     InactiveOwner(Ty),
@@ -601,6 +624,29 @@ impl<'a> Scope<'a> {
                 }
                 Ok((ty, mode, values))
             }
+            Expr::Call(n, args) if n.0 == "c_callback" => {
+                if !self.unsafe_block {
+                    return Err((n.1, "C callback requires an unsafe block".into()));
+                }
+                let [Expr::Local(target)] = args.as_slice() else {
+                    return Err((n.1, "expected a named callback function".into()));
+                };
+                let (id, _) = self.target(target)?;
+                let f = &self.cx.program.functions[id];
+                if f.owner.is_some()
+                    || f.foreign.is_some()
+                    || f.name.0 == "main"
+                    || f.never
+                    || f.test.is_some()
+                    || !f.hybrid_conditions.is_empty()
+                    || !f.params.iter().map(|(_, t)| t).chain(&f.result).all(|t| {
+                        t.mode == Mode::Owned && Ty::parse(&t.name.0).is_some_and(Ty::c_abi)
+                    })
+                {
+                    return Err((target.1, "unsupported C callback signature".into()));
+                }
+                Ok(("usize".into(), Mode::Owned, vec![Value::Callback(id)]))
+            }
             Expr::Call(n, args) if matches!(n.0.as_str(), "#load" | "ptr_offset") => {
                 let Some((ptr, rest)) = args.split_first() else {
                     return Err((n.1, "expected a pointer".into()));
@@ -684,6 +730,7 @@ impl<'a> Scope<'a> {
         match e {
             Expr::Local(n) | Expr::Move(n) | Expr::Clone(n) => Ty::parse(&self.place(n).ok()?.0),
             Expr::CString(_) => Ty::parse("cstr"),
+            Expr::Call(n, _) if n.0 == "c_callback" => Some(Ty::Usize),
             Expr::Call(n, args) if n.0 == "ptr_offset" => self.known(args.first()?),
             Expr::Call(n, args) if n.0 == "#load" => match self.known(args.first()?)? {
                 Ty::Ptr(p) => Some(p.element),
@@ -867,6 +914,7 @@ impl<'a> Scope<'a> {
             let lowered = self.lower_statement(stmt, &mut actions)?;
             let stmt = lowered.as_ref().unwrap_or(stmt);
             match stmt {
+                Statement::Closure(..) => unreachable!("closures expanded during parsing"),
                 Statement::Match(s, e, arms) => actions.push(self.match_enum(*s, e, arms)?),
                 Statement::Bind(m, n, ann, expr) => {
                     let init = expr
@@ -1258,6 +1306,9 @@ pub fn resolve_module(p: &syntax::Program, require_main: bool) -> Result<Vec<Fun
                 ));
             }
         }
+        if f.name.0 == "c_callback" {
+            return Err((f.name.1, "c_callback is a built-in function".into()));
+        }
         if f.name.0 == "ptr_offset" {
             return Err((f.name.1, "ptr_offset is a built-in function".into()));
         }
@@ -1432,34 +1483,62 @@ pub fn resolve_module(p: &syntax::Program, require_main: bool) -> Result<Vec<Fun
             ));
         }
         checks.push(preconditions);
-        let body = if let Some(symbol) = &f.foreign {
+        let mut foreign = None;
+        let body = if let Some(import) = &f.foreign {
+            let symbol = &import.symbol;
             if symbol == "main"
                 || symbol.starts_with("bento_")
                 || f.never
                 || !f.lifetimes.is_empty()
+                || !symbol
+                    .bytes()
+                    .all(|c| c.is_ascii_alphanumeric() || c == b'_')
             {
                 return Err((span, "invalid C declaration or reserved symbol".into()));
             }
-            for t in f.params.iter().map(|(_, t)| t).chain(&f.result) {
-                if t.mode != Mode::Owned
-                    || !matches!(
-                        Ty::parse(&t.name.0),
-                        Some(
-                            Ty::Ptr(_)
-                                | Ty::I32
-                                | Ty::U32
-                                | Ty::Int
-                                | Ty::U64
-                                | Ty::Isize
-                                | Ty::Usize
-                                | Ty::F32
-                                | Ty::F64
-                        )
-                    )
-                {
-                    return Err((t.name.1, "unsupported C ABI type".into()));
-                }
+            if import
+                .fixed
+                .is_some_and(|n| n == 0 || n >= f.params.len() as u128)
+            {
+                return Err((
+                    span,
+                    "variadic requires fixed and trailing arguments".into(),
+                ));
             }
+            let c_type = |t: &Annotation| -> Result<CType> {
+                if t.mode == Mode::Owned {
+                    if let Some(ty) = Ty::parse(&t.name.0).filter(|t| t.c_abi()) {
+                        return Ok(CType::Scalar(ty));
+                    }
+                    if let Some(r) = p.records.iter().find(|r| r.name.0 == t.name.0)
+                        && r.variants.is_empty()
+                        && r.destructor.is_none()
+                        && !r.fields.is_empty()
+                        && !r.name.0.starts_with('$')
+                        && r.fields
+                            .iter()
+                            .all(|field| field.public && field.annotation.mode == Mode::Owned)
+                        && let Some(fields) = r
+                            .fields
+                            .iter()
+                            .map(|field| Ty::parse(&field.annotation.name.0).filter(|t| t.c_abi()))
+                            .collect::<Option<Vec<_>>>()
+                    {
+                        return Ok(CType::Struct(fields));
+                    }
+                }
+                Err((t.name.1, "unsupported C ABI type".into()))
+            };
+            foreign = Some(CImport {
+                symbol: symbol.clone(),
+                fixed: import.fixed.map(|n| n as usize),
+                params: f
+                    .params
+                    .iter()
+                    .map(|(_, t)| c_type(t))
+                    .collect::<Result<_>>()?,
+                result: f.result.as_ref().map(c_type).transpose()?,
+            });
             vec![]
         } else if let Some(action) = heap::intrinsic(f, &cx)? {
             vec![action]
@@ -1468,7 +1547,7 @@ pub fn resolve_module(p: &syntax::Program, require_main: bool) -> Result<Vec<Fun
         };
         functions.push(Function {
             name: f.name.0.clone(),
-            foreign: f.foreign.clone(),
+            foreign,
             test: f.test.clone(),
             never: f.never,
             main: !suite && f.name.0 == "main",

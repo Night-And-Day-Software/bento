@@ -350,6 +350,24 @@ fn body(f: &Body, functions: &[Body], at: &mut usize) -> Result<()> {
                     ensure!(t.is_owner(), "invalid inactive owner");
                     out = Some(Value(t));
                 }
+                Inst::Callback(i) => {
+                    let target = functions.get(i).context("unknown callback")?;
+                    ensure!(
+                        !target.main
+                            && target.test.is_none()
+                            && target.foreign.is_none()
+                            && target.record.is_empty()
+                            && target.result_ty.is_none_or(Ty::c_abi)
+                            && target.modes.iter().all(|m| *m == Mode::Owned)
+                            && target
+                                .slots
+                                .iter()
+                                .take(target.params)
+                                .all(|p| p.mode == Mode::Owned && p.ty.c_abi()),
+                        "invalid C callback"
+                    );
+                    out = Some(Value(Ty::Usize));
+                }
                 Inst::CString(_) => out = Some(Value(Ty::parse("cstr").unwrap())),
                 Inst::RawLoad(t, a) | Inst::RawStore(t, a, _) | Inst::Offset(t, a, _) => {
                     let Ty::Ptr(p) = t else {

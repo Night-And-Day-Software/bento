@@ -147,6 +147,18 @@ declare main() {
 }
 ```
 
+### Local closures
+
+A local immutable binding can hold a typed expression closure. Write parameter and result types explicitly. The compiler creates a record with a shared receiver method. Calls evaluate arguments once. Captures take their values at definition time, copying scalars and moving owners into the record. A later assignment to the original scalar does not change the capture. The body can read or clone captured owners. Moving one out or mutating it through the shared receiver is an error. Each closure has a distinct inferred type. There is no erased function type or mutable capture syntax.
+
+```bento
+declare main() {
+    const offset = 2
+    const add = (x:int):int => x + offset
+    const answer = add(40)
+}
+```
+
 An alternative entry point is `declare main(args:List<string>):int`.
 
 ## 8. Mathematical contracts
@@ -454,6 +466,8 @@ const maximum = if a > b { a } else { b }
 
 `..` excludes the upper bound; `..=` includes it. `break` and `continue` control loops.
 
+A loop over a named mutable iterator calls `next()` until it returns `None`. Each `Some(value)` binds the loop variable for one iteration. A call expression in the iterator position runs once and supplies a temporary cursor. Breaking leaves a named iterator at the following item. Continuing requests the next item. See [slice iteration](#slices-and-iterators).
+
 ## 15. Operators
 
 - Arithmetic: `+ - * / %`
@@ -588,6 +602,7 @@ The bootstrap runner discovers tests in the specified entry file in source order
 | std.alloc | Allocation |
 | std.collections | Lists, maps, sets, queues |
 | std.string | UTF-8 manipulation |
+| std.slice | Borrowed list ranges and iterators |
 | std.fmt | Formatting |
 | std.time | Time and durations |
 | std.thread | Native threads |
@@ -689,6 +704,22 @@ Both containers move by default. Calling `.clone()` duplicates the contents recu
 
 Elements can include owned strings, records, enums and nested containers. Heap indirection permits recursive values such as a boxed link in an enum. The bootstrap rejects elements containing stored references or custom destructors. Its private runtime layout uses one 16-byte slot per flattened leaf and is subject to change. See the [example](../examples/heap.b) and [native tests](../examples/heap_tests.b).
 
+### Slices and iterators
+
+Import [std.slice](../libraries/std/slice.b) for zero-based, half-open ranges of a `List<T>`. Use `slice.view(ref items, start, end)` for shared access or `slice.view_mut(ref mut items, start, end)` for exclusive access. Both views borrow the backing list, store only bounds and a reference, and support `len()` and `get(index)`. A mutable view also supports `set(index, value)`. Bounds must satisfy `0 <= start <= end <= items.len()`. Invalid ranges and indices abort. The loan protects the whole list until the last use of its view or derived iterator.
+
+Use `slice.iter(ref items)` for the full list or `view.iter()` for a shared range. Each `next()` returns an `Option<T>` and stays exhausted after reaching the end. Reading a value through a view or iterator has the same copy or deep-clone behavior as `List.get`. See the [native tests](../examples/view_tests.b).
+
+```bento
+@bake(std.slice)
+declare main() {
+    const items:List<int> = [0, 20, 22]
+    const window = slice.view(ref items, 1, 3)
+    var total = 0
+    for item in window.iter() { total += item }
+}
+```
+
 ## 20. FFI
 
 The [native example](../examples/ffi.b) calls the system C library.
@@ -705,15 +736,26 @@ declare main() {
 }
 ```
 
-Group signatures in `extern "C"` or use a single declaration such as `declare extern "C" puts(text:ptr<const u8>):i32`. A public import retains its original C symbol across module boundaries. The platform C ABI applies to fixed signatures. Supported values are `i32`, `u32`, `i64` (`int`), `u64`, `isize`, `usize`, `f32`, `f64` and raw pointers, including `cstr` (`ptr<const u8>`). Use `i32` for a 32-bit C int. Omit the result for C void.
+Group signatures in `extern "C"` or use a single declaration such as `declare extern "C" puts(text:ptr<const u8>):i32`. A public import retains its original C symbol across module boundaries. The platform C ABI applies to fixed signatures. Supported scalar values are `i8`, `u8`, `i16`, `u16`, `i32`, `u32`, `i64` (`int`), `u64`, `isize`, `usize`, `f32`, `f64` and raw pointers, including `cstr` (`ptr<const u8>`). Use `i32` for a 32-bit C int. Omit the result for C void.
 
 A C literal such as `c"Hello"` points to immutable NUL-terminated UTF-8 data valid for the entire program. Braces are literal. A Bento `string` owns storage and cannot be passed as a C pointer. Foreign pointers carry no ownership or lifetime guarantees. Calls require a lexically enclosing `unsafe` block. The caller must verify the signature, pointer validity and foreign preconditions. Ordinary Bento type and ownership checks still apply.
 
-Use `bento run main.b -L ./native -l sample` to search for libsample. The same repeatable options work with build and test. Checking alone does not resolve linker symbols. Variadics, callbacks and aggregate ABI layout remain open.
+Use `bento run main.b -L ./native -l sample` to search for libsample. The same repeatable options work with build and test. Checking alone does not resolve linker symbols. A flat record can cross the C boundary by value if every field is public, owned and a supported C scalar, and the record has no destructor. The field order must match a normally aligned C struct. Nested records, packed structs, unions and bitfields are unsupported.
+
+For a variadic symbol, declare the complete argument list for the call shape and append `variadic(N)`, where N counts fixed parameters. At least one fixed and one trailing parameter are required. The host C compiler supplies default argument promotions and struct layout through an automatically generated wrapper. This path currently requires a GNU-compatible C compiler and relocatable linking. A format string must match the promoted arguments.
+
+```bento
+declare extern "C" printf(format:cstr, value:i8):i32 variadic(1)
+declare main() {
+    unsafe { printf(c"%d\n", 42) }
+}
+```
+
+Inside `unsafe`, `c_callback(adjust)` returns the address of a C ABI wrapper as a `usize`. The target must be a named Bento free function with owned C scalar parameters and a scalar or void result. The address lasts for the program. The C side must use the matching function signature. The integer carries no signature information. Closures and methods cannot serve as targets. The [archive test](../tests/cli.rs) exercises both argument and result conversion.
 
 ### Raw pointers
 
-Use `ptr<const T>` for reads and `ptr<mut T>` for reads and writes. The bootstrap accepts concrete integer and floating-point elements. It excludes owners, references, aggregates and nested pointers. A raw pointer is a copyable address. Copying it neither clones nor frees its allocation. A `const` binding can hold a mutable pointer.
+Use `ptr<const T>` for reads and `ptr<mut T>` for reads and writes. The bootstrap accepts concrete integer and floating-point elements and one further level of pointer indirection. Each level has independent write permissions. For example, `ptr<mut cstr>` is a writable slot holding a read-only byte pointer. The [C output parameter example](../examples/ffi_out.b) reads the first unparsed byte after calling `strtol`. Owners, references and aggregates cannot be pointees. A raw pointer is a copyable address. Copying it neither clones nor frees its allocation. A `const` binding can hold a mutable pointer.
 
 The [pointer example](../examples/pointers.b) allocates two adjacent 32-bit integers and prints `42`.
 

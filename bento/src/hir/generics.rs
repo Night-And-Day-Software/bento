@@ -535,6 +535,19 @@ impl Expansion<'_> {
         types: &Types,
         hint: Option<&str>,
     ) -> Result<Option<String>> {
+        if self.place(&n.0, locals).is_some_and(|ty| {
+            parts(&ty)
+                .0
+                .rsplit('#')
+                .next()
+                .unwrap()
+                .starts_with("$closure")
+        }) {
+            n.0.push_str(".call");
+        }
+        if n.0 == "c_callback" {
+            return Ok(Some("usize".into()));
+        }
         if matches!(n.0.as_str(), "#load" | "#store" | "ptr_offset") {
             let Some((ptr, rest)) = args.split_first_mut() else {
                 return Err((n.1, "expected a pointer".into()));
@@ -1090,6 +1103,7 @@ impl Expansion<'_> {
                 *statement = Call((format!("{base}.set"), n.1), vec![index, value.clone()]);
             }
             match statement {
+                Closure(..) => unreachable!("closures expanded during parsing"),
                 Bind(_, name, annotation, init) => {
                     if let Some(t) = annotation {
                         t.name.0 = substitute(&t.name.0, types);

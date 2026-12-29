@@ -1,3 +1,4 @@
+mod bridge;
 mod format;
 mod heap;
 mod numeric;
@@ -57,7 +58,7 @@ pub fn object_with_options(program: &mir::Program, optimize: bool) -> Result<Vec
     .and_then(mir::check)
     .map_err(|(span, msg)| anyhow!("embedded runtime at {span:?}: {msg}"))?;
     emit(&mut module, &runtime, true)?;
-    Ok(module.finish().emit()?)
+    bridge::combine(module.finish().emit()?, program.bodies())
 }
 
 fn emit(module: &mut ObjectModule, program: &mir::Program, runtime: bool) -> Result<()> {
@@ -80,11 +81,11 @@ fn emit(module: &mut ObjectModule, program: &mir::Program, runtime: bool) -> Res
     for (i, f) in functions.iter().enumerate() {
         let mut sig = module.make_signature();
         let param = |t, mode| {
-            AbiParam::new(if f.foreign.is_some() && matches!(t, Ty::I32 | Ty::U32) {
-                types::I32
+            if f.foreign.as_ref().is_some_and(|c| !c.needs_bridge()) {
+                c_param(t)
             } else {
-                abi(t, mode)
-            })
+                AbiParam::new(abi(t, mode))
+            }
         };
         sig.params
             .extend(f.slots[..f.params].iter().map(|s| param(s.ty, s.mode)));
@@ -99,8 +100,13 @@ fn emit(module: &mut ObjectModule, program: &mir::Program, runtime: bool) -> Res
             if let Some(t) = f.result_ty {
                 sig.returns.push(param(t, f.modes[0]));
             }
-            if let Some(symbol) = &f.foreign {
-                module.declare_function(symbol, Linkage::Import, &sig)?
+            if let Some(import) = &f.foreign {
+                let symbol = if import.needs_bridge() {
+                    format!("bento_bridge_{i}")
+                } else {
+                    import.symbol.clone()
+                };
+                module.declare_function(&symbol, Linkage::Import, &sig)?
             } else if runtime {
                 module.declare_function(&format!("bento_{}", f.name), Linkage::Local, &sig)?
             } else {
@@ -108,6 +114,14 @@ fn emit(module: &mut ObjectModule, program: &mir::Program, runtime: bool) -> Res
             }
         };
         declarations.push((id, sig));
+    }
+    let mut callbacks = std::collections::HashMap::new();
+    for inst in functions.iter().flat_map(|f| &f.code) {
+        if let Inst::Callback(i) = *inst
+            && !callbacks.contains_key(&i)
+        {
+            callbacks.insert(i, callback(module, &functions[i], declarations[i].0, i)?);
+        }
     }
     for (f, (id, sig)) in functions.iter().zip(&declarations) {
         if f.foreign.is_some() {
@@ -306,6 +320,10 @@ fn emit(module: &mut ObjectModule, program: &mir::Program, runtime: bool) -> Res
                 Inst::Binary(op, t, a, c) => {
                     Some(numeric::binary(module, &mut b, op, t, get(a), get(c))?)
                 }
+                Inst::Callback(i) => {
+                    let target = module.declare_func_in_func(callbacks[&i], b.func);
+                    Some(b.ins().func_addr(types::I64, target))
+                }
                 Inst::RawLoad(Ty::Ptr(p), a) => {
                     let ty = p.element;
                     let mem = cranelift_codegen::ir::Type::int(ty.bits() as u16).unwrap();
@@ -478,17 +496,21 @@ fn emit(module: &mut ObjectModule, program: &mir::Program, runtime: bool) -> Res
                 Inst::Call(i, ref args) => {
                     let callee = module.declare_func_in_func(declarations[i].0, b.func);
                     let mut args: Vec<_> = args.iter().copied().map(get).collect();
-                    if functions[i].foreign.is_some() {
+                    if functions[i]
+                        .foreign
+                        .as_ref()
+                        .is_some_and(|c| !c.needs_bridge())
+                    {
                         for (arg, param) in args.iter_mut().zip(&declarations[i].1.params) {
-                            if param.value_type == types::I32 {
-                                *arg = b.ins().ireduce(types::I32, *arg);
+                            if param.value_type.is_int() && param.value_type.bits() < 64 {
+                                *arg = b.ins().ireduce(param.value_type, *arg);
                             }
                         }
                         let call = b.ins().call(callee, &args);
                         b.inst_results(call).first().copied().map(|v| {
                             match functions[i].result_ty {
-                                Some(Ty::I32) => b.ins().sextend(types::I64, v),
-                                Some(Ty::U32) => b.ins().uextend(types::I64, v),
+                                Some(Ty::I8 | Ty::I16 | Ty::I32) => b.ins().sextend(types::I64, v),
+                                Some(Ty::U8 | Ty::U16 | Ty::U32) => b.ins().uextend(types::I64, v),
                                 _ => v,
                             }
                         })
@@ -603,6 +625,65 @@ fn test_entry(module: &mut ObjectModule, tests: &[cranelift_module::FuncId]) -> 
         .map_err(|e| anyhow!("test entry verification failed: {e}"))?;
     module.define_function(main, &mut ctx)?;
     Ok(())
+}
+
+fn c_param(t: Ty) -> AbiParam {
+    if t.integer() && t.bits() < 64 {
+        let param = AbiParam::new(cranelift_codegen::ir::Type::int(t.bits() as u16).unwrap());
+        if t.signed() {
+            param.sext()
+        } else {
+            param.uext()
+        }
+    } else {
+        AbiParam::new(native(t))
+    }
+}
+
+// A C caller passes narrow integers at their declared width. Bento uses
+// extended values internally, so only the wrapper address may escape.
+fn callback(
+    module: &mut ObjectModule,
+    f: &mir::Body,
+    target: cranelift_module::FuncId,
+    index: usize,
+) -> Result<cranelift_module::FuncId> {
+    let mut ctx = module.make_context();
+    let sig = &mut ctx.func.signature;
+    let params = &f.slots[..f.params];
+    sig.params.extend(params.iter().map(|p| c_param(p.ty)));
+    sig.returns.extend(f.result_ty.map(c_param));
+    let id = module.declare_function(&format!("bento_callback_{index}"), Linkage::Local, sig)?;
+    let mut builder = FunctionBuilderContext::new();
+    let mut b = FunctionBuilder::new(&mut ctx.func, &mut builder);
+    let entry = b.create_block();
+    b.append_block_params_for_function_params(entry);
+    b.switch_to_block(entry);
+    let mut args = b.block_params(entry).to_vec();
+    for (arg, p) in args.iter_mut().zip(params) {
+        if p.ty.integer() && p.ty.bits() < 64 {
+            *arg = if p.ty.signed() {
+                b.ins().sextend(types::I64, *arg)
+            } else {
+                b.ins().uextend(types::I64, *arg)
+            };
+        }
+    }
+    let callee = module.declare_func_in_func(target, b.func);
+    let call = b.ins().call(callee, &args);
+    let result = f.result_ty.map(|t| {
+        let v = b.inst_results(call)[0];
+        if t.integer() && t.bits() < 64 {
+            b.ins().ireduce(c_param(t).value_type, v)
+        } else {
+            v
+        }
+    });
+    b.ins().return_(result.as_slice());
+    b.seal_all_blocks();
+    b.finalize();
+    module.define_function(id, &mut ctx)?;
+    Ok(id)
 }
 
 #[cfg(test)]

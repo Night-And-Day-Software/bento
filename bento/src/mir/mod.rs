@@ -6,6 +6,7 @@ use crate::hir::{Action, Destructor, Function, Slot, Value};
 use std::collections::HashSet;
 pub type Reg = usize;
 pub enum Inst {
+    Callback(usize),
     RawLoad(Ty, Reg),
     RawStore(Ty, Reg, Reg),
     Offset(Ty, Reg, Reg),
@@ -54,7 +55,7 @@ pub enum Inst {
 }
 pub struct Body {
     pub name: String,
-    pub foreign: Option<String>,
+    pub foreign: Option<crate::hir::CImport>,
     pub test: Option<String>,
     pub main: bool,
     pub params: usize,
@@ -178,6 +179,7 @@ impl Builder<'_> {
                 result
             }
             Value::Literal(t, n) => self.emit(Inst::Literal(*t, *n)),
+            Value::Callback(i) => self.emit(Inst::Callback(*i)),
             Value::CString(s) => self.emit(Inst::CString(s.clone())),
             Value::String(s) => self.emit(Inst::String(s.clone())),
             Value::Unary(op, t, v) => {

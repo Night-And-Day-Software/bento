@@ -127,11 +127,24 @@ pub struct Pointer {
     pub mutable: bool,
     name: &'static str,
 }
+macro_rules! pointer {
+    ($element:expr, $mutable:expr, $name:expr) => {
+        Ty::Ptr(&Pointer {
+            element: $element,
+            mutable: $mutable,
+            name: $name,
+        })
+    };
+}
 macro_rules! pointers {
     ($($ty:ident => $name:literal),*) => {
         &[$(
-            Ty::Ptr(&Pointer{element:Ty::$ty,mutable:false,name:concat!("*const ",$name)}),
-            Ty::Ptr(&Pointer{element:Ty::$ty,mutable:true,name:concat!("*mut ",$name)}),
+            pointer!(Ty::$ty, false, concat!("*const ",$name)),
+            pointer!(Ty::$ty, true, concat!("*mut ",$name)),
+            pointer!(pointer!(Ty::$ty, false, concat!("*const ",$name)), false, concat!("*const *const ",$name)),
+            pointer!(pointer!(Ty::$ty, true, concat!("*mut ",$name)), false, concat!("*const *mut ",$name)),
+            pointer!(pointer!(Ty::$ty, false, concat!("*const ",$name)), true, concat!("*mut *const ",$name)),
+            pointer!(pointer!(Ty::$ty, true, concat!("*mut ",$name)), true, concat!("*mut *mut ",$name)),
         )*]
     };
 }
@@ -142,6 +155,9 @@ impl Ty {
         Usize => "usize", Isize => "isize", F32 => "f32", F64 => "f64",
         U128 => "u128", I128 => "i128"
     );
+    pub fn c_abi(self) -> bool {
+        self.pointer() || self.float() || self.integer() && self.bits() <= 64
+    }
     pub fn pointer(self) -> bool {
         matches!(self, Self::Ptr(_))
     }
@@ -244,8 +260,13 @@ pub enum Mode {
     Exclusive,
 }
 #[derive(Clone)]
+pub struct Foreign {
+    pub symbol: String,
+    pub fixed: Option<u128>,
+}
+#[derive(Clone)]
 pub struct Function {
-    pub foreign: Option<String>,
+    pub foreign: Option<Foreign>,
     /// Parameter-dependent compile.prevent conditions retained for call checking.
     pub hybrid_conditions: Vec<(Expr, Span)>,
     pub test: Option<String>,
@@ -262,6 +283,7 @@ pub struct Function {
 }
 #[derive(Clone)]
 pub enum Statement {
+    Closure(Name, Vec<(Name, Annotation)>, Annotation, Expr),
     Match(Span, Expr, Vec<Arm>),
     Proof(Span, Vec<(Expr, Span)>, Vec<Statement>),
     Bind(bool, Name, Option<Annotation>, Option<Expr>),

@@ -685,7 +685,15 @@ fn link_external_archive_from_imported_module() {
     let root = dir.path();
     fs::write(
         root.join("sample.c"),
-        "#include <stdint.h>\nuint32_t bump(uint32_t x) {return x + 1;}\n",
+        r#"#include <stdint.h>
+typedef struct { int8_t x; double y; uint16_t z; } Sample;
+Sample update(Sample a) { a.x--; a.y *= 2; a.z++; return a; }
+uint32_t bump(uint32_t x) {return x + 1;}
+int8_t narrow(int8_t x, uint16_t y) {return x + (y == 65535);}
+uint16_t invoke_callback(uintptr_t cb) {
+    return ((uint16_t (*)(int8_t, uint16_t))cb)(-3, 65535);
+}
+"#,
     )
     .unwrap();
     for (tool, args) in [
@@ -704,16 +712,29 @@ fn link_external_archive_from_imported_module() {
     fs::write(
         root.join("native.b"),
         r#"extern "C" {
+        pub declare update(a:Sample):Sample
         pub declare bump(x: u32) -> u32
-    }"#,
+        pub declare narrow(x:i8, y:u16):i8
+        pub declare invoke_callback(cb:usize):u16
+    }
+    pub declare type Sample { x:i8; y:f64; z:u16 }"#,
     )
     .unwrap();
     fs::write(
         root.join("main.b"),
         r#"@bake(std.io)
 @bake(native)
+declare adjust(x:i8, y:u16):u16 { return ((x as int) + (y as int)) as u16 }
 declare main() {
-    unsafe { io.println(native.bump(4294967294)) }
+    unsafe {
+        const sample = native.update(native.Sample { x:-7; y:1.25; z:65534 })
+        io.println(sample.x)
+        io.println(sample.y)
+        io.println(sample.z)
+        io.println(native.bump(4294967294))
+        io.println(native.narrow(-8, 65535))
+        io.println(native.invoke_callback(c_callback(adjust)))
+    }
 }"#,
     )
     .unwrap();
@@ -727,7 +748,7 @@ declare main() {
         "{}",
         String::from_utf8_lossy(&output.stderr)
     );
-    assert_eq!(output.stdout, b"4294967295\n");
+    assert_eq!(output.stdout, b"-8\n2.5\n65535\n4294967295\n-7\n65532\n");
 }
 
 #[test]
@@ -847,4 +868,101 @@ declare main() {
 }"#,
         "2 4 -0.00\n1.00e+01 1.00E-05 0.0001\n4.940656458412465e-324 1.797693134862316e+308\n0.1000000000000000055511151231257827021181583404541015625000000000\ninf\n-inf\n",
     );
+}
+
+#[test]
+fn nested_pointer_out_parameter() {
+    runs(include_str!("../examples/ffi_out.b"), "42\n33\n");
+}
+
+#[test]
+fn views_iterators_and_closures() {
+    let out = invoke("test", include_str!("../examples/view_tests.b"));
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    assert!(String::from_utf8_lossy(&out.stdout).contains("4 passed"));
+    for (body, expected) in [
+        (
+            "const v = slice.view(ref xs, 0, 2); xs.push(3); v.len()",
+            "borrowed",
+        ),
+        (
+            "var v = slice.view_mut(ref mut xs, 0, 2); xs.get(0); v.set(0, 3)",
+            "borrowed",
+        ),
+        (
+            "var it = slice.iter(ref xs); xs.clear(); it.next()",
+            "borrowed",
+        ),
+        (
+            "const s = string.new(\"x\"); const f = ():string => s.clone(); const t = s",
+            "moved",
+        ),
+        ("const f = (x:int):int => x; f(true)", "expected int"),
+        ("const p = c_callback(bad)", "unsafe block"),
+        ("unsafe { const p = c_callback(bad) }", "callback signature"),
+        (
+            "unsafe { const p = 0 as usize as ptr<const cstr>; *p = c\"x\" }",
+            "const pointer",
+        ),
+    ] {
+        let src = format!(
+            "@bake(std.slice)\ndeclare bad(s:string) {{}}\ndeclare main() {{ var xs:List<int> = [1,2]; {body} }}"
+        );
+        let out = invoke("check", &src);
+        let error = String::from_utf8_lossy(&out.stderr);
+        assert!(
+            !out.status.success() && error.contains(expected),
+            "{src} {error}"
+        );
+    }
+    for body in [
+        "slice.view(ref xs, -1, 1)",
+        "slice.view(ref xs, 2, 1)",
+        "slice.view(ref xs, 0, 3)",
+        "const v = slice.view(ref xs, 1, 2); v.get(1)",
+    ] {
+        let src =
+            format!("@bake(std.slice)\ndeclare main() {{ const xs:List<int> = [1,2]; {body} }}");
+        let out = invoke("run", &src);
+        assert!(
+            !out.status.success() && String::from_utf8_lossy(&out.stderr).contains("bounds"),
+            "{src} {out:?}"
+        );
+    }
+}
+
+#[test]
+fn variadic_promotions_and_foreign_diagnostics() {
+    runs(
+        r#"declare extern "C" printf(format:cstr, i:i8, f:f32):i32 variadic(1)
+declare main() { unsafe { printf(c"%d %.1f\n", -42, 1.5) } }"#,
+        "-42 1.5\n",
+    );
+    for (declaration, expected) in [
+        (
+            r#"declare extern "C" bad(x:int) variadic(1)"#,
+            "variadic requires",
+        ),
+        (
+            r#"declare type Data { x:string }
+declare extern "C" bad(x:Data)"#,
+            "unsupported C ABI type",
+        ),
+        (r#"declare extern "C" bad(x:ptr<mut string>)"#, "unexpected"),
+    ] {
+        let out = invoke("check", &format!("{declaration}\ndeclare main() {{}}"));
+        let error = String::from_utf8_lossy(&out.stderr);
+        assert!(!out.status.success() && error.contains(expected), "{error}");
+    }
+}
+
+#[test]
+fn test_closures_stay_out_of_production() {
+    let src = "declare main() {}\ndeclare test { const f = ():int => missing() }";
+    assert!(invoke("run", src).status.success());
+    assert!(!invoke("test", src).status.success());
 }
