@@ -21,6 +21,7 @@ pub struct File {
 pub struct Sources {
     files: Vec<File>,
     pub has_exports: bool,
+    pub has_tests: bool,
     pub imported: Vec<Name>,
 }
 impl Sources {
@@ -65,10 +66,17 @@ impl Sources {
         self.files.iter().map(|f| f.path.as_path())
     }
     pub fn load(&mut self, path: &Path, text: String) -> Result<Program> {
+        self.load_entry(path, text, false)
+    }
+    pub fn load_with_tests(&mut self, path: &Path, text: String) -> Result<Program> {
+        self.load_entry(path, text, true)
+    }
+    fn load_entry(&mut self, path: &Path, text: String, include_tests: bool) -> Result<Program> {
         self.files.clear();
         self.imported.clear();
         self.has_exports = false;
         let mut loader = Loader {
+            include_tests,
             sources: self,
             active: vec![],
             loaded: HashMap::new(),
@@ -86,6 +94,7 @@ impl Sources {
 }
 
 struct Loader<'a> {
+    include_tests: bool,
     sources: &'a mut Sources,
     active: Vec<PathBuf>,
     loaded: HashMap<PathBuf, Exports>,
@@ -138,14 +147,18 @@ impl Loader<'_> {
             origin,
         });
         let Module {
+            tests,
             imports,
             exports,
             mut program,
         } = bento_parser::parse_at(&files[id].text, offset)?;
         if id == 0 {
             self.sources.has_exports = !exports.is_empty();
+            self.sources.has_tests = !tests.is_empty();
         }
+        let include_tests = id == 0 && self.include_tests && !tests.is_empty();
         if id == 0
+            && !include_tests
             && (imports.is_empty()
                 || matches!(&imports[..],[i] if !i.literal && i.path=="std.io" && i.alias.is_none() && i.members.is_empty()))
         {
@@ -165,6 +178,37 @@ impl Loader<'_> {
             self.sources.imported = scope.imported(&self.program);
         }
         let exports = scope.resolve(&mut program)?;
+        if include_tests {
+            // Resolve test bodies in the entry scope, after ordinary declarations.
+            let assertions = self.visit(
+                "<std.test>".into(),
+                Some(include_str!("std/test.b").into()),
+                tests[0].span,
+            )?;
+            scope.test_assertions(assertions)?;
+            let source = &self.sources.files[0].text;
+            let mut line = 1;
+            let mut previous = 0;
+            for test in tests {
+                line += source[previous..test.span.start].matches('\n').count();
+                previous = test.span.start;
+                let mut f = syntax::Function {
+                    test: Some(test.label.unwrap_or_else(|| format!("line {line}"))),
+                    name: (format!("$test{}", test.span.start), test.span),
+                    public: false,
+                    owner: None,
+                    never: false,
+                    generics: vec![],
+                    lifetimes: vec![],
+                    bounds: vec![],
+                    params: vec![],
+                    result: None,
+                    body: test.body,
+                };
+                scope.function(&mut f)?;
+                program.functions.push(f);
+            }
+        }
         self.active.pop();
         self.loaded.insert(path, exports.clone());
         let base = self.program.functions.len();

@@ -57,7 +57,7 @@ fn range(text: &str, s: Span) -> Value {
     json!({"start":position(text,s.start),"end":position(text,s.end)})
 }
 
-const WORDS: &str = "declare pub type class enum trait match case const var return if else for in while loop break continue move ref mut self Self true false proof incorrect result as panic void never number i64 Option Result Some None none Ok Err";
+const WORDS: &str = "declare test pub type class enum trait match case const var return if else for in while loop break continue move ref mut self Self true false proof incorrect result as panic void never number i64 Option Result Some None none Ok Err";
 fn help(name: &str) -> Option<&'static str> {
     Some(match name {
         "Option" => "Option<T> contains Some(value) or None.",
@@ -120,8 +120,10 @@ impl Document {
         let path = local_path(uri).unwrap_or_else(|| std::path::PathBuf::from("untitled.b"));
         let mut sources = bento_hir::modules::Sources::default();
         let result = sources
-            .load(&path, self.text.clone())
-            .and_then(|ast| bento_hir::resolve_module(&ast, !sources.has_exports))
+            .load_with_tests(&path, self.text.clone())
+            .and_then(|ast| {
+                bento_hir::resolve_module(&ast, !sources.has_exports && !sources.has_tests)
+            })
             .and_then(bento_mir::check);
         self.imports = sources
             .imported

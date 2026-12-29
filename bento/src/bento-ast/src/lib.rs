@@ -204,6 +204,7 @@ pub enum Mode {
 }
 #[derive(Clone)]
 pub struct Function {
+    pub test: Option<String>,
     pub generics: Vec<TypeParam>,
     pub never: bool,
     pub public: bool,

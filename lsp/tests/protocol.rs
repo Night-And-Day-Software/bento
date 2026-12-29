@@ -221,3 +221,21 @@ fn import_navigation_uses_the_declaring_file() {
     assert_eq!(replies[3]["result"]["uri"], format!("{base}/util.b"));
     assert_eq!(replies[3]["result"]["range"]["start"]["line"], 1);
 }
+
+#[test]
+fn test_blocks_are_checked_without_main_or_execution() {
+    let replies = session(vec![
+        request(1, "initialize", 0, 0),
+        open("declare test { assert(false) }"),
+        json!({"jsonrpc":"2.0","method":"textDocument/didChange","params":{"textDocument":{"uri":URI,"version":2},"contentChanges":[{"text":"declare test { assert(missing) }"}]}}),
+        request(2, "shutdown", 0, 0),
+        exit(),
+    ]);
+    assert_eq!(replies[1]["params"]["diagnostics"], json!([]));
+    assert!(
+        replies[2]["params"]["diagnostics"][0]["message"]
+            .as_str()
+            .unwrap()
+            .contains("unknown binding")
+    );
+}

@@ -82,6 +82,18 @@ nix run ./nix -- run bento/examples/contracts.b
 
 The example prints `4.5`, `0` and `30` on separate lines.
 
+## Running tests
+
+Run `nix run ./nix -- test bento/examples/tests.b` to try the [test example](bento/examples/tests.b).
+
+```bento
+declare test "addition works" {
+    assert_eq(2 + 3, 5)
+}
+```
+
+Use `declare test { ... }` for an anonymous test. Each test runs in its own process. A failing test leaves later tests free to run and makes the command exit unsuccessfully. The runner discovers tests in the specified file, which can omit `main`. See [§18](bento/docs/SPEC.md#18-testing) for assertion names and production builds.
+
 ## Editor support
 
 The [Bento language server](lsp/README.md) runs over stdio. It provides compiler diagnostics, completion, hover, go-to-definition and document symbols for `.b` files.

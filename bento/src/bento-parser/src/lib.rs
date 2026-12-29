@@ -19,7 +19,14 @@ pub struct Import {
     pub span: Span,
 }
 
+pub struct Test {
+    pub label: Option<String>,
+    pub span: Span,
+    pub body: Vec<Statement>,
+}
+
 pub struct Module {
+    pub tests: Vec<Test>,
     pub imports: Vec<Import>,
     pub exports: Vec<Name>,
     pub program: Program,
@@ -490,6 +497,7 @@ where
                 result
             };
             Function {
+                test: None,
                 generics,
                 never,
                 public: false,
@@ -506,6 +514,16 @@ where
             }
         })
         .boxed();
+    // Keep test contextual so std.test and ordinary test() functions still parse.
+    let test = just(Declare)
+        .ignore_then(just(Id("test".into())))
+        .ignore_then(select! {Text(label) => label}.or_not())
+        .then(body.clone())
+        .map_with(|(label, body), e| Test {
+            label,
+            body,
+            span: e.span(),
+        });
     let function = signature
         .clone()
         .then(body)
@@ -707,7 +725,9 @@ where
         .then_ignore(sep.clone().at_least(1).ignored().or(end().ignored()));
     sep.ignore_then(import.repeated().collect::<Vec<_>>())
         .then(
-            item.separated_by(just(Sep).repeated().at_least(1))
+            test.map(Err)
+                .or(item.map(Ok))
+                .separated_by(just(Sep).repeated().at_least(1))
                 .allow_trailing()
                 .collect::<Vec<_>>(),
         )
@@ -721,7 +741,15 @@ where
                 functions: vec![],
                 records: vec![],
             };
-            for (vis, item) in items {
+            let mut tests = vec![];
+            for declaration in items {
+                let (vis, item) = match declaration {
+                    Ok(item) => item,
+                    Err(test) => {
+                        tests.push(test);
+                        continue;
+                    }
+                };
                 if vis.is_some() {
                     exports.push(match &item {
                         Err(t) => t.name.clone(),
@@ -765,6 +793,7 @@ where
                 }
             }
             Module {
+                tests,
                 program: p,
                 imports,
                 exports,

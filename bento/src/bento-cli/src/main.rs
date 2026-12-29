@@ -1,5 +1,6 @@
 use anyhow::{Context, Result, ensure};
 use ariadne::{Config, IndexType, Label, Report, ReportKind, Source};
+use bento_driver::Mode;
 use clap::{Parser, Subcommand};
 use std::{fs, path::PathBuf, process::Command};
 
@@ -13,6 +14,8 @@ struct Cli {
 enum Action {
     /// Analyze a Bento source file without generating code.
     Check { source: PathBuf },
+    /// Run test blocks declared in a Bento source file.
+    Test { source: PathBuf },
     /// Compile and link a native executable.
     Build {
         source: PathBuf,
@@ -26,7 +29,10 @@ enum Action {
 fn main() -> Result<()> {
     let action = Cli::parse().command;
     let path = match &action {
-        Action::Check { source } | Action::Build { source, .. } | Action::Run { source } => source,
+        Action::Test { source }
+        | Action::Check { source }
+        | Action::Build { source, .. }
+        | Action::Run { source } => source,
     };
     let source =
         fs::read_to_string(path).with_context(|| format!("cannot read {}", path.display()))?;
@@ -35,7 +41,11 @@ fn main() -> Result<()> {
         path,
         source,
         &mut sources,
-        matches!(action, Action::Check { .. }),
+        match action {
+            Action::Check { .. } => Mode::Check,
+            Action::Test { .. } => Mode::Test,
+            _ => Mode::Build,
+        },
     )
     .map_err(|(span, message)| {
         let (source, span) = sources.locate(span);
@@ -64,6 +74,38 @@ fn main() -> Result<()> {
                 );
             }
             bento_driver::build(&functions, &output)
+        }
+        Action::Test { .. } => {
+            let tests: Vec<_> = functions
+                .bodies()
+                .iter()
+                .filter_map(|f| f.test.as_deref())
+                .collect();
+            println!("running {} tests", tests.len());
+            let dir = tempfile::tempdir()?;
+            let output = dir
+                .path()
+                .join("tests")
+                .with_extension(std::env::consts::EXE_EXTENSION);
+            if !tests.is_empty() {
+                bento_driver::build(&functions, &output)?;
+            }
+            let mut failed = 0;
+            for (i, name) in tests.iter().enumerate() {
+                let status = Command::new(&output)
+                    .arg(i.to_string())
+                    .status()
+                    .with_context(|| format!("cannot launch test {name}"))?;
+                if status.success() {
+                    println!("test {name} ... ok");
+                } else {
+                    failed += 1;
+                    println!("test {name} ... FAILED ({status})");
+                }
+            }
+            println!("{} passed, {failed} failed", tests.len() - failed);
+            ensure!(failed == 0, "test suite failed");
+            Ok(())
         }
         Action::Run { .. } => {
             let dir = tempfile::tempdir()?;

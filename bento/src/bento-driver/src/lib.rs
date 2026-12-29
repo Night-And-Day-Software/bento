@@ -10,15 +10,26 @@ pub fn build(program: &bento_mir::Program, output: &Path) -> anyhow::Result<()> 
 
 pub use bento_hir::modules::Sources;
 
+#[derive(Clone, Copy, PartialEq)]
+pub enum Mode {
+    Check,
+    Build,
+    Test,
+}
+
 pub fn check_file(
     path: &Path,
     source: String,
     sources: &mut Sources,
-    check_only: bool,
+    mode: Mode,
 ) -> Result<bento_mir::Program, bento_ast::Error> {
-    let program = sources.load(path, source)?;
-    bento_mir::check(bento_hir::resolve_module(
+    let program = match mode {
+        Mode::Build => sources.load(path, source)?,
+        Mode::Check | Mode::Test => sources.load_with_tests(path, source)?,
+    };
+    let functions = bento_hir::resolve_module(
         &program,
-        !check_only || !sources.has_exports,
-    )?)
+        mode == Mode::Build || (mode == Mode::Check && !sources.has_exports && !sources.has_tests),
+    )?;
+    bento_mir::check(functions)
 }

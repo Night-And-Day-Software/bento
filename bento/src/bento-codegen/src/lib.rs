@@ -397,7 +397,74 @@ pub fn object(program: &mir::Program) -> Result<Vec<u8>> {
             .map_err(|e| anyhow!("Cranelift verification failed: {e}"))?;
         module.define_function(*id, &mut ctx)?;
     }
+    let tests: Vec<_> = functions
+        .iter()
+        .zip(&declarations)
+        .filter_map(|(f, (id, _))| f.test.as_ref().map(|_| *id))
+        .collect();
+    if !tests.is_empty() {
+        test_entry(&mut module, &tests)?;
+    }
     Ok(module.finish().emit()?)
+}
+
+// The CLI launches this private binary once per test with its numeric index.
+// Keep the harness outside Bento so it can coexist with a user-defined main.
+fn test_entry(module: &mut ObjectModule, tests: &[cranelift_module::FuncId]) -> Result<()> {
+    use cranelift_codegen::ir::condcodes::IntCC;
+    use cranelift_frontend::Switch;
+
+    let ptr = module.target_config().pointer_type();
+    let mut parse = module.make_signature();
+    parse.params.push(AbiParam::new(ptr));
+    parse.returns.push(AbiParam::new(types::I32));
+    let atoi = module.declare_function("atoi", Linkage::Import, &parse)?;
+    let mut ctx = module.make_context();
+    let sig = &mut ctx.func.signature;
+    sig.params
+        .extend([AbiParam::new(types::I32), AbiParam::new(ptr)]);
+    sig.returns.push(AbiParam::new(types::I32));
+    let main = module.declare_function("main", Linkage::Export, sig)?;
+    let mut builder = FunctionBuilderContext::new();
+    let mut b = FunctionBuilder::new(&mut ctx.func, &mut builder);
+    let entry = b.create_block();
+    let dispatch = b.create_block();
+    let invalid = b.create_block();
+    b.append_block_params_for_function_params(entry);
+    b.switch_to_block(entry);
+    let argc = b.block_params(entry)[0];
+    let argv = b.block_params(entry)[1];
+    let valid = b.ins().icmp_imm(IntCC::Equal, argc, 2);
+    b.ins().brif(valid, dispatch, &[], invalid, &[]);
+    b.switch_to_block(dispatch);
+    let arg = b.ins().load(ptr, MemFlags::new(), argv, ptr.bytes() as i32);
+    let atoi = module.declare_func_in_func(atoi, b.func);
+    let call = b.ins().call(atoi, &[arg]);
+    let index = b.inst_results(call)[0];
+    let mut switch = Switch::new();
+    let mut blocks = vec![];
+    for i in 0..tests.len() {
+        let block = b.create_block();
+        switch.set_entry(i as u128, block);
+        blocks.push(block);
+    }
+    switch.emit(&mut b, index, invalid);
+    for (block, &test) in blocks.into_iter().zip(tests) {
+        b.switch_to_block(block);
+        let f = module.declare_func_in_func(test, b.func);
+        b.ins().call(f, &[]);
+        let ok = b.ins().iconst(types::I32, 0);
+        b.ins().return_(&[ok]);
+    }
+    b.switch_to_block(invalid);
+    let error = b.ins().iconst(types::I32, 2);
+    b.ins().return_(&[error]);
+    b.seal_all_blocks();
+    b.finalize();
+    ctx.verify(module.isa())
+        .map_err(|e| anyhow!("test entry verification failed: {e}"))?;
+    module.define_function(main, &mut ctx)?;
+    Ok(())
 }
 
 #[cfg(test)]

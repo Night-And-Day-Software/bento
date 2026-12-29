@@ -235,7 +235,17 @@ impl Namespace {
         }
         Ok(())
     }
-    fn function(&mut self, f: &mut Function) -> Result<()> {
+    pub(super) fn test_assertions(&mut self, assertions: Exports) -> Result<()> {
+        for name in ["assert", "assert_eq", "assert_ne"] {
+            if !self.modules.contains_key(name) {
+                self.symbols
+                    .entry(name.into())
+                    .or_insert(assertions.get(name, (0..0).into())?);
+            }
+        }
+        Ok(())
+    }
+    pub(super) fn function(&mut self, f: &mut Function) -> Result<()> {
         self.locals = f.params.iter().map(|(n, _)| n.0.clone()).collect();
         self.bounds(&mut f.generics)?;
         for t in f.params.iter_mut().map(|(_, t)| t).chain(&mut f.result) {
@@ -243,7 +253,7 @@ impl Namespace {
         }
         self.block(&mut f.body)
     }
-    pub fn resolve(mut self, p: &mut Program) -> Result<Exports> {
+    pub fn resolve(&mut self, p: &mut Program) -> Result<Exports> {
         for r in &mut p.records {
             if r.name.1.start == r.name.1.end {
                 continue;
@@ -272,7 +282,7 @@ impl Namespace {
         }
         // Every print has already been authorized against its own file.
         p.io = true;
-        Ok(self.exports)
+        Ok(std::mem::take(&mut self.exports))
     }
     fn expr(&self, e: &mut Expr) -> Result<()> {
         match e {

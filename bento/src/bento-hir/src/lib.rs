@@ -9,6 +9,7 @@ use bento_ast::{self as syntax, Annotation, Error, Expr, Mode, Name, Op, Span, S
 use std::collections::{HashMap, HashSet};
 
 pub struct Function {
+    pub test: Option<String>,
     pub never: bool,
     pub main: bool,
     pub params: usize,
@@ -1141,6 +1142,8 @@ pub fn resolve_module(p: &syntax::Program, require_main: bool) -> Result<Vec<Fun
     if require_main && !cx.functions.contains_key("main") {
         return Err(((0..0).into(), "missing main function".into()));
     }
+    // A suite supplies its own native entry point. Keep main callable as a helper.
+    let suite = p.functions.iter().any(|f| f.test.is_some());
     let mut functions = vec![];
     for f in &p.functions {
         let span = f.name.1;
@@ -1282,8 +1285,9 @@ pub fn resolve_module(p: &syntax::Program, require_main: bool) -> Result<Vec<Fun
         let params = scope.slots.len();
         let body = scope.function_body(f)?;
         functions.push(Function {
+            test: f.test.clone(),
             never: f.never,
-            main: f.name.0 == "main",
+            main: !suite && f.name.0 == "main",
             params,
             result,
             sources,

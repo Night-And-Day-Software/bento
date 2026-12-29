@@ -26,4 +26,4 @@ Read [the Bento v0.1 specification](bento/docs/SPEC.md) before making changes. I
 - Follow the syntax in §§3–7. Newlines separate statements. Use semicolons between statements on the same line. Use `const` for immutable bindings and `var` for mutable ones.
 - For documentation changes, check links, section references, and examples against the specification. Run `git diff --check` and review new files separately.
 - Run `cargo fmt --all -- --check` and `cargo test --workspace` from the workspace root (`bento/`). Add focused tests for accepted programs and diagnostics for rejected programs.
-- Use `bento test` for Bento's own `declare test` blocks once the command is implemented. Report which checks ran and any that were unavailable.
+- Use `bento test <source.b>` for Bento's own `declare test` blocks. Run each test file separately. Report which checks ran and any that were unavailable.

@@ -492,19 +492,28 @@ An executable requires `declare main()` in the entry file. A library with public
 
 ## 18. Testing
 
+Run the [test example](../examples/tests.b) with `bento test bento/examples/tests.b` from the repository root.
+
 ```bento
+declare add(a:int, b:int):int {
+    return a + b
+}
+
 declare test {
     assert(add(2, 3) == 5)
 }
+
 declare test "addition works" {
-    assert(add(10, 20) == 30)
-}
-declare test "division by zero" {
-    assert(divide(10, 0) == 0)
+    assert_eq(add(10, 20), 30)
+    assert_ne(add(1, 2), 0)
 }
 ```
 
-Tests are excluded from production binaries and executed with `bento test`.
+A top-level `declare test` takes an optional string label and a block. Tests have no parameters or return value. They can use private declarations and imports from their file. The names `assert`, `assert_eq` and `assert_ne` default to the corresponding §19 functions inside test blocks. Explicit declarations and imports take precedence. The word `test` is contextual, so `declare test()` still defines an ordinary function.
+
+The bootstrap runner discovers tests in the specified entry file in source order. Run each additional file separately. A suite needs no `main`. The runner compiles the suite once and launches a separate process for each test. It never calls the program's `main` automatically. A normal return passes. A panic, trap or unsuccessful exit fails that test and the runner continues. It reports each label or anonymous test's line number, then totals. Compilation errors and failed tests give a nonzero exit status. A file with no tests reports zero tests and succeeds if analysis succeeds.
+
+`bento check` checks the entry file's test bodies, including ownership rules. `bento build` and `bento run` parse test syntax and exclude the bodies from semantic analysis and native binaries.
 
 ## 19. Standard library
 
@@ -553,7 +562,7 @@ The [runnable example](../examples/stdlib.b) uses these bundled modules. The lar
 | [std.result](../src/bento-hir/src/modules/std/result.b) | `is_ok`, `is_err`, `unwrap_or` |
 | [std.test](../src/bento-hir/src/modules/std/test.b) | `assert`, `assert_eq`, `assert_ne` |
 
-Use `string.len(ref text)` for the UTF-8 byte count. `string.concat(ref a, ref b)` and `string.copy(ref a)` allocate independent strings. Option and Result predicates borrow their input. Both `unwrap_or` functions consume the enum and evaluate the fallback before the call. `math.sqrt` accepts a `number` and panics for negative inputs. Reversed clamp bounds and failed assertions also panic. Assertions are ordinary calls. The §18 test runner remains planned.
+Use `string.len(ref text)` for the UTF-8 byte count. `string.concat(ref a, ref b)` and `string.copy(ref a)` allocate independent strings. Option and Result predicates borrow their input. Both `unwrap_or` functions consume the enum and evaluate the fallback before the call. `math.sqrt` accepts a `number` and panics for negative inputs. Reversed clamp bounds and failed assertions also panic. Assertions are ordinary calls. See [§18](#18-testing) for their use in test blocks.
 
 ## 20. FFI
 

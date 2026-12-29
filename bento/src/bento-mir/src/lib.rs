@@ -45,6 +45,7 @@ pub enum Inst {
     Unreachable,
 }
 pub struct Body {
+    pub test: Option<String>,
     pub main: bool,
     pub params: usize,
     pub slots: Vec<Slot>,
@@ -427,6 +428,7 @@ fn lower(f: Function) -> Result<Body, Error> {
         result: b.result,
         span: f.span,
         slots: f.slots,
+        test: f.test,
         result_ty: f.result,
         record: f.record,
         modes: f.modes,
