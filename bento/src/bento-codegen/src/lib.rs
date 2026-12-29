@@ -1,21 +1,21 @@
+mod numeric;
 use anyhow::{Result, anyhow};
-use bento_ast::{Comparison, Mode, Ty};
+use bento_ast::{Mode, Ty};
 use bento_mir::{self as mir, Inst};
 use cranelift_codegen::{
-    ir::{
-        AbiParam, InstBuilder, MemFlags, StackSlotData, StackSlotKind, TrapCode, condcodes::IntCC,
-        types,
-    },
+    ir::{AbiParam, InstBuilder, MemFlags, StackSlotData, StackSlotKind, types},
     settings::{self, Configurable},
 };
 use cranelift_frontend::{FunctionBuilder, FunctionBuilderContext};
 use cranelift_module::{DataDescription, Linkage, Module, default_libcall_names};
 use cranelift_object::{ObjectBuilder, ObjectModule};
+use numeric::{abi, helper, native};
 
 pub fn object(program: &mir::Program) -> Result<Vec<u8>> {
     let functions = program.bodies();
     let mut flags = settings::builder();
     flags.set("is_pic", "true")?;
+    flags.set("enable_llvm_abi_extensions", "true")?;
     let isa = cranelift_native::builder()
         .map_err(|e| anyhow!(e))?
         .finish(settings::Flags::new(flags))?;
@@ -35,7 +35,11 @@ pub fn object(program: &mir::Program) -> Result<Vec<u8>> {
     let mut declarations = vec![];
     for (i, f) in functions.iter().enumerate() {
         let mut sig = module.make_signature();
-        sig.params.resize(f.params, int);
+        sig.params.extend(
+            f.slots[..f.params]
+                .iter()
+                .map(|s| AbiParam::new(abi(s.ty, s.mode))),
+        );
         // Aggregate results use a caller-owned stack buffer passed last.
         if !f.record.is_empty() {
             sig.params.push(int);
@@ -44,8 +48,8 @@ pub fn object(program: &mir::Program) -> Result<Vec<u8>> {
             sig.returns.push(AbiParam::new(types::I32));
             module.declare_function("main", Linkage::Export, &sig)?
         } else {
-            if f.result_ty.is_some() {
-                sig.returns.push(int);
+            if let Some(t) = f.result_ty {
+                sig.returns.push(AbiParam::new(abi(t, f.modes[0])));
             }
             module.declare_function(&format!("bento_fn_{i}"), Linkage::Local, &sig)?
         };
@@ -69,7 +73,7 @@ pub fn object(program: &mir::Program) -> Result<Vec<u8>> {
             let address = if slot.mode == Mode::Owned || i >= f.params {
                 let stack = b.create_sized_stack_slot(StackSlotData::new(
                     StackSlotKind::ExplicitSlot,
-                    8,
+                    abi(slot.ty, slot.mode).bytes(),
                     3,
                 ));
                 let addr = b.ins().stack_addr(types::I64, stack, 0);
@@ -105,6 +109,7 @@ pub fn object(program: &mir::Program) -> Result<Vec<u8>> {
         }
         let one = b.ins().iconst(types::I64, 1);
         let mut regs: Vec<Option<cranelift_codegen::ir::Value>> = vec![];
+        let mut guards = Vec::new();
         for inst in &f.code {
             let get = |i: usize| regs[i].expect("MIR used a void instruction as a value");
             let target = match *inst {
@@ -178,20 +183,34 @@ pub fn object(program: &mir::Program) -> Result<Vec<u8>> {
                 Inst::ReturnRecord(ref fields) => {
                     let dst = b.block_params(entry)[f.params];
                     for (i, &r) in fields.iter().enumerate() {
-                        b.ins().store(MemFlags::new(), get(r), dst, (i * 8) as i32);
+                        b.ins().store(MemFlags::new(), get(r), dst, (i * 16) as i32);
                     }
                     b.ins().return_(&[]);
                     None
                 }
                 Inst::Field(base, index) => {
+                    let Inst::Call(id, _) = f.code[base] else {
+                        unreachable!()
+                    };
+                    let callee = &functions[id];
+                    let ty = abi(callee.record[index], callee.modes[index]);
                     Some(
                         b.ins()
-                            .load(types::I64, MemFlags::new(), get(base), (index * 8) as i32),
+                            .load(ty, MemFlags::new(), get(base), (index * 16) as i32),
                     )
                 }
-                Inst::ReadRef(r) => {
+                Inst::ReadRef(r, t) => {
                     let ptr = get(r);
-                    Some(b.ins().load(types::I64, MemFlags::new(), ptr, 0))
+                    Some(b.ins().load(native(t), MemFlags::new(), ptr, 0))
+                }
+                Inst::Panic(r) => {
+                    helper(&mut module, &mut b, "bento_panic", &[get(r)], None)?;
+                    None
+                }
+                Inst::Unreachable => {
+                    b.ins()
+                        .trap(cranelift_codegen::ir::TrapCode::unwrap_user(1));
+                    None
                 }
                 Inst::Exit(r) => {
                     let result = if f.main {
@@ -202,17 +221,32 @@ pub fn object(program: &mir::Program) -> Result<Vec<u8>> {
                     b.ins().return_(result.as_slice());
                     None
                 }
-                Inst::Compare(op, a, c) => {
-                    let cc = match op {
-                        Comparison::Eq => IntCC::Equal,
-                        Comparison::Ne => IntCC::NotEqual,
-                        Comparison::Lt => IntCC::SignedLessThan,
-                        Comparison::Le => IntCC::SignedLessThanOrEqual,
-                        Comparison::Gt => IntCC::SignedGreaterThan,
-                        Comparison::Ge => IntCC::SignedGreaterThanOrEqual,
-                    };
-                    let flag = b.ins().icmp(cc, get(a), get(c));
-                    Some(b.ins().uextend(types::I64, flag))
+                Inst::Guard(r, on_true) => {
+                    let rhs = b.create_block();
+                    let join = b.create_block();
+                    b.append_block_param(join, types::I64);
+                    let v = get(r);
+                    if on_true {
+                        b.ins().brif(v, join, &[v.into()], rhs, &[]);
+                    } else {
+                        b.ins().brif(v, rhs, &[], join, &[v.into()]);
+                    }
+                    guards.push(join);
+                    b.switch_to_block(rhs);
+                    None
+                }
+                Inst::Join(r) => {
+                    let join = guards.pop().unwrap();
+                    b.ins().jump(join, &[get(r).into()]);
+                    b.switch_to_block(join);
+                    Some(b.block_params(join)[0])
+                }
+                Inst::Unary(op, t, r) => Some(numeric::unary(&mut b, op, t, get(r))),
+                Inst::Binary(op, t, a, c) => {
+                    Some(numeric::binary(&mut module, &mut b, op, t, get(a), get(c))?)
+                }
+                Inst::Cast(from, to, r) => {
+                    Some(numeric::cast(&mut module, &mut b, from, to, get(r))?)
                 }
                 Inst::Pin(i, r) => {
                     b.ins().store(MemFlags::new(), get(r), slots[i], 0);
@@ -220,7 +254,9 @@ pub fn object(program: &mir::Program) -> Result<Vec<u8>> {
                 }
                 Inst::Discard(_) => None,
                 Inst::Load(i) | Inst::Take(i) => {
-                    let value = b.ins().load(types::I64, MemFlags::new(), target, 0);
+                    let value = b
+                        .ins()
+                        .load(native(f.slots[i].ty), MemFlags::new(), target, 0);
                     if matches!(inst, Inst::Take(_)) && f.slots[i].ty == Ty::String {
                         b.ins().store(MemFlags::new(), zero, target, 0);
                     }
@@ -251,6 +287,21 @@ pub fn object(program: &mir::Program) -> Result<Vec<u8>> {
                     b.ins().store(MemFlags::new(), get(r), target, 0);
                     None
                 }
+                Inst::StringEqual(args) => {
+                    let args = args.map(|(r, borrowed)| {
+                        if borrowed {
+                            b.ins().load(types::I64, MemFlags::new(), get(r), 0)
+                        } else {
+                            get(r)
+                        }
+                    });
+                    let cmp =
+                        helper(&mut module, &mut b, "strcmp", &args, Some(types::I32))?.unwrap();
+                    let equal =
+                        b.ins()
+                            .icmp_imm(cranelift_codegen::ir::condcodes::IntCC::Equal, cmp, 0);
+                    Some(b.ins().uextend(types::I64, equal))
+                }
                 Inst::String(ref text) => {
                     let mut data = DataDescription::new();
                     let mut bytes = text.as_bytes().to_vec();
@@ -263,6 +314,20 @@ pub fn object(program: &mir::Program) -> Result<Vec<u8>> {
                     let clone = module.declare_func_in_func(clone_string, b.func);
                     let call = b.ins().call(clone, &[ptr]);
                     Some(b.inst_results(call)[0])
+                }
+                Inst::Print(t, r)
+                    if t.numeric() && !t.signed() || t.bits() == 128 || t == Ty::Char =>
+                {
+                    let symbol = match t {
+                        Ty::Char => "bento_print_char",
+                        Ty::F32 => "bento_print_f32",
+                        Ty::F64 => "bento_print_f64",
+                        Ty::I128 => "bento_print_i128",
+                        Ty::U128 => "bento_print_u128",
+                        _ => "bento_print_unsigned",
+                    };
+                    helper(&mut module, &mut b, symbol, &[get(r)], None)?;
+                    None
                 }
                 Inst::Clone(r) | Inst::Drop(r) | Inst::Print(_, r) => {
                     let id = match inst {
@@ -277,12 +342,7 @@ pub fn object(program: &mir::Program) -> Result<Vec<u8>> {
                     b.inst_results(call).first().copied()
                 }
                 Inst::Boolean(v) => Some(b.ins().iconst(types::I64, i64::from(v))),
-                Inst::Int(n) => Some(b.ins().iconst(types::I64, n)),
-                Inst::CheckedAdd(a, c) => {
-                    let (sum, overflow) = b.ins().sadd_overflow(get(a), get(c));
-                    b.ins().trapnz(overflow, TrapCode::INTEGER_OVERFLOW);
-                    Some(sum)
-                }
+                Inst::Literal(t, n) => Some(numeric::literal(&mut b, t, n)),
                 Inst::Call(i, ref args) => {
                     let callee = module.declare_func_in_func(declarations[i].0, b.func);
                     let mut args: Vec<_> = args.iter().copied().map(get).collect();
@@ -290,7 +350,7 @@ pub fn object(program: &mir::Program) -> Result<Vec<u8>> {
                         let call = b.ins().call(callee, &args);
                         b.inst_results(call).first().copied()
                     } else {
-                        let size = u32::try_from(functions[i].record.len() * 8)?;
+                        let size = u32::try_from(functions[i].record.len() * 16)?;
                         let buffer = b.create_sized_stack_slot(StackSlotData::new(
                             StackSlotKind::ExplicitSlot,
                             size,
@@ -307,7 +367,13 @@ pub fn object(program: &mir::Program) -> Result<Vec<u8>> {
         }
         if !matches!(
             f.code.last(),
-            Some(Inst::Exit(_) | Inst::ReturnRecord(_) | Inst::Jump(_) | Inst::Branch(..))
+            Some(
+                Inst::Unreachable
+                    | Inst::Exit(_)
+                    | Inst::ReturnRecord(_)
+                    | Inst::Jump(_)
+                    | Inst::Branch(..)
+            )
         ) {
             let result = if f.main {
                 Some(b.ins().iconst(types::I32, 0))

@@ -6,6 +6,12 @@ pub enum Token {
     #[token("--[", block_comment)]
     Comment,
 
+    #[token("proof")]
+    Proof,
+    #[token("incorrect")]
+    Incorrect,
+    #[token("result")]
+    ResultValue,
     #[token("true")]
     True,
     #[token("false")]
@@ -72,8 +78,8 @@ pub enum Token {
     Int,
     #[regex("[a-zA-Z_][a-zA-Z0-9_]*", |l| l.slice().to_owned())]
     Id(String),
-    #[regex("[0-9]+", |l| l.slice().parse::<i64>().ok())]
-    Number(i64),
+    #[regex("[0-9]+", |l| l.slice().parse::<u128>().ok())]
+    Number(u128),
     #[token("(")]
     Open,
     #[token(")")]
@@ -88,6 +94,49 @@ pub enum Token {
     Comma,
     #[token(".")]
     Dot,
+    #[token("-")]
+    Minus,
+    #[token("*")]
+    Star,
+    #[token("/")]
+    Slash,
+    #[token("%")]
+    Percent,
+    #[token("&&")]
+    And,
+    #[token("||")]
+    Or,
+    #[token("!")]
+    Bang,
+    #[token("&")]
+    Amp,
+    #[token("|")]
+    Pipe,
+    #[token("^")]
+    Caret,
+    #[token("~")]
+    Tilde,
+    #[token("<<")]
+    Shl,
+    #[token(">>")]
+    Shr,
+    #[token("-=")]
+    SubAssign,
+    #[token("*=")]
+    MulAssign,
+    #[token("/=")]
+    DivAssign,
+    #[token("%=")]
+    RemAssign,
+    #[token("as")]
+    As,
+    #[regex(r"[0-9]+(\.[0-9]+([eE][+-]?[0-9]+)?|[eE][+-]?[0-9]+)", |l| l.slice().to_owned())]
+    Decimal(String),
+    #[regex(r"'[^'\n\r\\]'", |l| l.slice().chars().nth(1))]
+    #[regex(r"'\\[nrt0'\\]'", |l| match l.slice().as_bytes()[2] {
+        b'n'=>'\n', b'r'=>'\r', b't'=>'\t', b'0'=>'\0', c=>c as char
+    })]
+    Char(char),
     #[token("+")]
     Plus,
     #[token("+=")]

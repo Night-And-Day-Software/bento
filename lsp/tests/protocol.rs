@@ -1,0 +1,127 @@
+use serde_json::{Value, json};
+use std::{
+    io::{BufRead, BufReader, Read, Write},
+    process::{Command, Stdio},
+};
+
+fn session(messages: Vec<Value>) -> Vec<Value> {
+    let mut child = Command::new(env!("CARGO_BIN_EXE_bento-lsp"))
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .spawn()
+        .unwrap();
+    let mut input = child.stdin.take().unwrap();
+    for msg in messages {
+        let text = msg.to_string();
+        write!(input,"Content-Length: {}\r\nContent-Type: application/vscode-jsonrpc; charset=utf-8\r\n\r\n{}",text.len(),text).unwrap();
+    }
+    drop(input);
+    let output = child.wait_with_output().unwrap();
+    assert!(output.status.success());
+    let mut stream = BufReader::new(output.stdout.as_slice());
+    let mut replies = vec![];
+    loop {
+        let mut header = String::new();
+        if stream.read_line(&mut header).unwrap() == 0 {
+            break;
+        }
+        let size = header
+            .trim()
+            .strip_prefix("Content-Length: ")
+            .unwrap()
+            .parse()
+            .unwrap();
+        let mut crlf = [0; 2];
+        stream.read_exact(&mut crlf).unwrap();
+        assert_eq!(&crlf, b"\r\n");
+        let mut body = vec![0; size];
+        stream.read_exact(&mut body).unwrap();
+        replies.push(serde_json::from_slice(&body).unwrap());
+    }
+    replies
+}
+
+const URI: &str = "file:///demo.b";
+fn request(id: i32, method: &str, line: usize, character: usize) -> Value {
+    json!({"jsonrpc":"2.0","id":id,"method":method,"params":{"textDocument":{"uri":URI},"position":{"line":line,"character":character}}})
+}
+fn open(text: &str) -> Value {
+    json!({"jsonrpc":"2.0","method":"textDocument/didOpen","params":{"textDocument":{"uri":URI,"languageId":"bento","version":1,"text":text}}})
+}
+fn exit() -> Value {
+    json!({"jsonrpc":"2.0","method":"exit"})
+}
+
+#[test]
+fn diagnostics_track_utf16_edits_and_close() {
+    let prefix = "declare main(){ const s=\"🚀\"; const v=";
+    let column = prefix.encode_utf16().count();
+    let replies = session(vec![
+        request(1, "initialize", 0, 0),
+        open(&format!("{prefix}missing}}")),
+        json!({"jsonrpc":"2.0","method":"textDocument/didChange","params":{"textDocument":{"uri":URI,"version":2},"contentChanges":[{"range":{"start":{"line":0,"character":column},"end":{"line":0,"character":column+7}},"text":"1"}]}}),
+        json!({"jsonrpc":"2.0","method":"textDocument/didChange","params":{"textDocument":{"uri":URI,"version":3},"contentChanges":[{"text":"declare main(){ proof {1} incorrect {return} }"}]}}),
+        json!({"jsonrpc":"2.0","method":"textDocument/didClose","params":{"textDocument":{"uri":URI}}}),
+        request(2, "shutdown", 0, 0),
+        exit(),
+    ]);
+    assert_eq!(replies.len(), 6);
+    assert_eq!(
+        replies[0]["result"]["capabilities"]["textDocumentSync"]["change"],
+        2
+    );
+    let first = &replies[1]["params"]["diagnostics"][0];
+    assert_eq!(first["range"]["start"]["character"], column);
+    assert!(
+        first["message"]
+            .as_str()
+            .unwrap()
+            .contains("unknown binding")
+    );
+    assert_eq!(replies[2]["params"]["diagnostics"], json!([]));
+    assert!(
+        replies[3]["params"]["diagnostics"][0]["message"]
+            .as_str()
+            .unwrap()
+            .contains("expected boolean")
+    );
+    assert_eq!(replies[4]["params"]["diagnostics"], json!([]));
+    assert_eq!(replies[5]["result"], Value::Null);
+}
+
+#[test]
+fn navigation_completion_and_contract_help() {
+    let source = "declare class C {\n x:int=0\n declare pub get(self:ref Self):int {\n proof {result>=0} incorrect {return 0}\n return self.x\n }\n}\ndeclare main(){\n const c=C {}\n const n=c.get()\n}";
+    let replies = session(vec![
+        request(1, "initialize", 0, 0),
+        open(source),
+        request(2, "textDocument/hover", 3, 10),
+        request(3, "textDocument/definition", 9, 12),
+        request(4, "textDocument/completion", 9, 11),
+        request(5, "textDocument/documentSymbol", 0, 0),
+        request(6, "textDocument/definition", 4, 13),
+        request(7, "unsupported", 0, 0),
+        request(8, "shutdown", 0, 0),
+        exit(),
+    ]);
+    assert_eq!(replies[1]["params"]["diagnostics"], json!([]));
+    assert!(
+        replies[2]["result"]["contents"]["value"]
+            .as_str()
+            .unwrap()
+            .contains("return value")
+    );
+    assert_eq!(replies[3]["result"]["range"]["start"]["line"], 2);
+    let items = replies[4]["result"].as_array().unwrap();
+    assert!(items.iter().any(|s| s["label"] == "get"));
+    assert!(!items.iter().any(|s| s["label"] == "x"));
+    assert!(
+        replies[5]["result"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|s| s["name"] == "main")
+    );
+    assert_eq!(replies[6]["result"]["range"]["start"]["line"], 1);
+    assert_eq!(replies[7]["error"]["code"], -32601);
+}

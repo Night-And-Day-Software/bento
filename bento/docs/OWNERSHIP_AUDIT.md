@@ -1,6 +1,6 @@
 # Ownership audit
 
-The [v0.1 specification](SPEC.md) describes more than the current compiler implements. This audit covers §§4–6, 9–11, 14, 21 and 27 on x86-64 Linux. **Bento does not have a general memory-safety guarantee.** The checked subset now includes structured control flow, integers, booleans, owned strings, nested records and references with inferred or named lifetimes.
+The [v0.1 specification](SPEC.md) describes more than the current compiler implements. This audit covers §§4–6, 9–11, 14, 21 and 27 on x86-64 Linux. **Bento does not have a general memory-safety guarantee.** The checked subset now includes structured control flow, integers, floats, characters, booleans, owned strings, nested records and references with inferred or named lifetimes.
 
 ## Findings and fixes
 
@@ -14,7 +14,7 @@ All nine original positive/negative probe pairs now run as [semantic integration
 
 | Feature | Status | Evidence and boundary |
 |---|---|---|
-| Ownership transfers, copying and reinitialization | Implemented for supported values | Integers and booleans copy. Strings move. Explicit moves consume even copyable values. The independent model covers two string bindings |
+| Ownership transfers, copying and reinitialization | Implemented for supported values | Numbers, characters and booleans copy. Strings move. Explicit moves consume even copyable values. The independent model covers two string bindings |
 | Definite initialization | Implemented | Typed locals can be initialized later. A read requires initialization on every reachable incoming edge. A second possible assignment to a constant fails |
 | Control-flow joins and loops | Implemented for structured statements | Branches, zero iterations, back edges, inclusive and exclusive ranges, nested blocks, break, continue and early returns are checked. Conditions are not constant-folded during analysis |
 | Partial moves | Implemented for records | Nested fields have distinct places. Disjoint fields can be borrowed or moved independently. A whole-record use requires all fields. Literals evaluate in source order before layout. Owned records can cross calls and returns |
@@ -27,7 +27,7 @@ All nine original positive/negative probe pairs now run as [semantic integration
 
 ## Lowering and native evidence
 
-HIR resolves each leaf field to an independent slot. MIR evaluates right-hand sides before overwriting destinations. Each control-flow edge transports slot state. The forward worklist intersects definite initialization and unions possible ownership and prior writes until the loop states stabilize. Temporary registers must be consumed before crossing an edge. A separate backward analysis follows reference uses across successors. The verifier checks loan conflicts, return origins and owner transfers before native code generation.
+HIR resolves each leaf field to an independent slot. MIR evaluates right-hand sides before overwriting destinations. Each control-flow edge transports slot state. The forward worklist intersects definite initialization and unions possible ownership and prior writes until the loop states stabilize. Temporary registers must be consumed before crossing a basic block edge. A short-circuit expression preserves its enclosing registers and merges possible moves at its join. A separate backward analysis follows reference uses across successors. The verifier checks loan conflicts, return origins and owner transfers before native code generation.
 
 The backend uses the null state of each owned string slot as a drop flag. Taking a string clears the old slot. Cleanup skips empty slots, including along branches where a sibling path still owns the string. Aggregate returns use caller-provided stack storage. References carry slot addresses. Cranelift checks the generated IR, while Bento enforces ownership.
 
@@ -47,7 +47,7 @@ nix develop ../nix -c cargo test --workspace -- --nocapture --test-threads=1
 nix shell nixpkgs#python3 nixpkgs#valgrind -c python3 tests/ownership_sequences.py result/bin/bento --valgrind
 ```
 
-- The workspace contains 41 tests, including 24 ownership integration tests, nine general CLI tests, four MIR mutation tests and four native cleanup traces. All passed with no ignored cases.
+- The workspace contains 55 tests, including 27 ownership integration tests, 20 general CLI tests, four MIR mutation tests and four native cleanup traces. All passed with no ignored cases.
 - The independent model enumerates all 729 length-three sequences from nine operations on two strings. It checks accepted programs against predicted native output and requires the expected moved-binding diagnostic for rejected programs.
 - On x86-64 Linux, 522 accepted traces matched and 207 invalid traces failed at the first invalid access. Valgrind recorded 1,868 allocations and 1,868 frees for the combined model. Eight separate runs of the ownership examples and native fixtures recorded another 58 allocations and 58 frees. All nine runs reported zero errors and zero bytes live at exit.
 - The [control-flow example](../examples/ownership_flow.b) and [record fixture](../src/bento-cli/tests/fixtures/records.b) exercise paths outside the bounded model.

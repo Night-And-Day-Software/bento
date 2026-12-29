@@ -229,3 +229,336 @@ declare main() {
         "0\n9223372036854775807\ntrue\nfalse\n\nBento 🍱 100%\n".as_bytes()
     );
 }
+
+fn runs(source: &str, expected: &str) {
+    let result = invoke("run", source);
+    assert!(
+        result.status.success(),
+        "{source}: {}",
+        String::from_utf8_lossy(&result.stderr)
+    );
+    assert_eq!(result.stdout, expected.as_bytes());
+}
+
+#[test]
+fn typed_arithmetic_and_precedence() {
+    runs(
+        r#"@bake(std.io)
+declare scale(a:f32,b:f32):f32 { return a*b }
+declare main(){
+    var n:i16 = -15
+    n -= 5
+    n *= 3
+    n /= 4
+    n %= 4
+    io.println(n)
+    const a:i8 = -128
+    io.println(a >> 2)
+    const b:u8 = 255
+    io.println(~b)
+    io.println(b << 1)
+    io.println(1 | 2 ^ 3 & 4)
+    io.println(1 + 2 * 3 << 1)
+    const end:u8 = 255
+    for i in 254..=end {io.println(i)}
+    const x:i64 = -4
+    const y:number = x as f64 + 1.5
+    io.println(y)
+    io.println(scale(2.5,4))
+    io.println(4.25 % 2.0)
+    io.println(2.9 as int)
+    io.println('界')
+    io.println('A' as u32 + 1 as u32)
+    io.println(128640 as char)
+    io.println('a' < 'z' && !false)
+}"#,
+        "-3\n-32\n0\n254\n3\n14\n254\n255\n-2.5\n10\n0.25\n2\n界\n66\n🚀\ntrue\n",
+    );
+}
+
+#[test]
+fn integer_widths_and_calls() {
+    let mut source = String::from("@bake(std.io)\n");
+    let mut body = String::from("declare main(){\n");
+    let mut expected = String::new();
+    for t in [
+        "i8", "i16", "i32", "i64", "i128", "isize", "u8", "u16", "u32", "u64", "u128", "usize",
+    ] {
+        source.push_str(&format!(
+            "declare inc{t}(v:ref mut {t}):{t} {{ v+=1; return v * 2 }}\n"
+        ));
+        body.push_str(&format!(
+            "var x{t}:{t}=4; io.println(inc{t}(ref mut x{t})); io.println(x{t} > 3)\n"
+        ));
+        expected.push_str("10\ntrue\n");
+    }
+    runs(&(source + &body + "}"), &expected);
+    runs(
+        r#"@bake(std.io)
+declare main(){
+    const a:u128=340282366920938463463374607431768211455
+    const b:i128=-170141183460469231731687303715884105728
+    io.println(a)
+    io.println(b)
+    io.println((a >> 64) as u64)
+    io.println(a % 2)
+    io.println(b / 2)
+    io.println((42.0 as i128) as f32)
+}"#,
+        "340282366920938463463374607431768211455\n-170141183460469231731687303715884105728\n18446744073709551615\n1\n-85070591730234615865843651857942052864\n42\n",
+    );
+}
+
+#[test]
+fn short_circuit_preserves_evaluation_order() {
+    runs(
+        r#"@bake(std.io)
+declare touch(n:ref mut int):boolean { n+=1; return true }
+declare show(a:string,b:boolean) {io.println(a); io.println(b)}
+declare main(){
+    var n=0
+    show("first", false && touch(ref mut n) || true)
+    io.println(true || 1/0 == 0)
+    io.println(true && (false || touch(ref mut n)))
+    io.println(n)
+}"#,
+        "first\ntrue\ntrue\ntrue\n1\n",
+    );
+}
+
+#[test]
+fn invalid_scalars_and_operators() {
+    for (body, message) in [
+        ("const x:u8 = 256", "out-of-range"),
+        ("const x:i8 = -129", "out-of-range"),
+        ("const x:u16 = -1", "out-of-range"),
+        ("const x:i32=1; const y:u32=2; const z=x+y", "expected i32"),
+        ("const x=1.5 & 1.0", "invalid"),
+        ("const x=3 && 2", "invalid"),
+        ("const x=true as int", "invalid conversion"),
+        ("const x='a'+ 'b'", "invalid"),
+        ("const x:char = 65", "expected char"),
+        ("const a=true; const b=false && move a; const c=a", "moved"),
+    ] {
+        let result = invoke("check", &format!("declare main(){{{body}}}"));
+        let err = String::from_utf8_lossy(&result.stderr);
+        assert!(
+            !result.status.success() && err.contains(message),
+            "{body}: {err}"
+        );
+    }
+}
+
+#[test]
+fn checked_operations_trap_in_native_code() {
+    for body in [
+        "var a:i8=127; a+=1",
+        "var a:u16=0; a-=1",
+        "var a:i64=-9223372036854775808; a/= -1",
+        "var a:u128=340282366920938463463374607431768211455; a*=2",
+        "const x=256 as u8",
+        "const x:u64=18446744073709551615; const y=x as i8",
+        "const x=55296 as char",
+        "const x=1 << 64",
+        "const x=1%0",
+        "const x=1e100 as f32",
+    ] {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("trap.b");
+        let exe = dir.path().join("trap");
+        fs::write(&path, format!("declare main(){{{body}}}")).unwrap();
+        let result = bento()
+            .arg("build")
+            .arg(path)
+            .arg("-o")
+            .arg(&exe)
+            .output()
+            .unwrap();
+        assert!(
+            result.status.success(),
+            "{body}: {}",
+            String::from_utf8_lossy(&result.stderr)
+        );
+        assert!(
+            !Command::new(exe)
+                .current_dir(dir.path())
+                .status()
+                .unwrap()
+                .success(),
+            "{body}"
+        );
+    }
+}
+
+#[test]
+fn explicit_void_and_never() {
+    runs(
+        "declare spin():never { loop {} }\ndeclare f():void {return}\ndeclare main():void { f() }",
+        "",
+    );
+    for body in ["return", "var x=1"] {
+        let result = invoke(
+            "check",
+            &format!("declare f():never {{ {body} }}\ndeclare main() {{}}"),
+        );
+        assert!(
+            !result.status.success()
+                && String::from_utf8_lossy(&result.stderr).contains("never function")
+        );
+    }
+}
+
+#[test]
+fn explicit_wrapping_arithmetic() {
+    runs(
+        r#"@bake(std.io)
+declare main(){
+    const a:u8=255
+    io.println(a.wrapping_add(1))
+    const b:i16=-32768
+    io.println(b.wrapping_sub(1))
+    const c:u128=340282366920938463463374607431768211455
+    io.println(c.wrapping_mul(2))
+    io.println(1+2.5)
+}"#,
+        "0\n32767\n340282366920938463463374607431768211454\n3.5\n",
+    );
+}
+
+#[test]
+fn checked_contracts() {
+    runs(
+        include_str!("../../../examples/contracts.b"),
+        "4.5\n0\n30\n",
+    );
+    runs(
+        r#"@bake(std.io)
+declare count(n:ref mut int):int { n+=1; return n }
+declare bounded(a:int,n:ref mut int):int {
+    proof { a!=0; 10/a>0; result>=2; result<4 }
+    incorrect {return -1}
+    if a==1 {return count(ref mut n)}
+    loop {return count(ref mut n)}
+}
+declare main(){
+    var n=0
+    for a in 0..5 {io.println(bounded(a,ref mut n))}
+    io.println(n)
+}"#,
+        "-1\n-1\n2\n3\n-1\n4\n",
+    );
+}
+
+#[test]
+fn contracts_preserve_owners_and_borrowed_results() {
+    runs(
+        r#"@bake(std.io)
+declare class Box {
+    pub x:int
+    declare drop(self:ref mut Self){io.println(self.x)}
+    declare pub get(self:ref Self):int {
+        proof { result == self.x } incorrect {return 0}
+        return self.x
+    }
+}
+declare build(x:int):Box{
+    proof {result.x>0} incorrect {return Box{x:2}}
+    return Box{x:x}
+}
+declare borrow(x:ref int):ref int {
+    proof {result==x} incorrect {panic("bad reference")}
+    return x
+}
+declare text(x:string):string {
+    proof {result!="bad"} incorrect {return "fallback"}
+    return x
+}
+declare main(){
+    const b=build(-1)
+    io.println(b.get())
+    io.println(borrow(ref b.x))
+    io.println(text("bad"))
+}"#,
+        "-1\n2\n2\nfallback\n2\n",
+    );
+}
+
+#[test]
+fn contract_diagnostics() {
+    for (body, message) in [
+        (
+            "proof { x } incorrect {return 0}; return x",
+            "expected boolean",
+        ),
+        (
+            "proof { true } incorrect {if x>0 {return x}}; return x",
+            "must terminate",
+        ),
+        (
+            "proof { true } incorrect {panic(1)}; return x",
+            "expected string",
+        ),
+        (
+            "proof { result>0 || side() } incorrect {return 0}; return x",
+            "side-effect-free",
+        ),
+        (
+            "proof { move x>0 } incorrect {return 0}; return x",
+            "side-effect-free",
+        ),
+        (
+            "proof { y>0 } incorrect {return 0}; const y=1; return y",
+            "unknown binding",
+        ),
+        (
+            "const y=0; proof {true} incorrect {return y}; return x",
+            "start of a function",
+        ),
+        (
+            "proof { true } incorrect {return false}; return x",
+            "expected int",
+        ),
+        ("proof {true}; return x", "unexpected"),
+    ] {
+        let src = format!(
+            "declare side():boolean {{return true}}\ndeclare f(x:int):int {{{body}}}\ndeclare main(){{}}"
+        );
+        let result = invoke("check", &src);
+        let err = String::from_utf8_lossy(&result.stderr);
+        assert!(
+            !result.status.success() && err.contains(message),
+            "{src}: {err}"
+        );
+    }
+    let void = invoke(
+        "check",
+        "declare main(){proof {result>0} incorrect {return}}",
+    );
+    assert!(String::from_utf8_lossy(&void.stderr).contains("result requires"));
+}
+
+#[test]
+fn contract_panic_stops_the_native_program() {
+    let dir = tempfile::tempdir().unwrap();
+    let src = dir.path().join("fail.b");
+    fs::write(
+        &src,
+        r#"declare bad():int{
+        proof {result == 0} incorrect {panic("wrong result")}
+        return 1
+    }
+    declare main(){bad()}"#,
+    )
+    .unwrap();
+    let output = bento()
+        .current_dir(dir.path())
+        .arg("run")
+        .arg(src)
+        .output()
+        .unwrap();
+    assert!(!output.status.success());
+    assert!(
+        String::from_utf8_lossy(&output.stderr).contains("wrong result"),
+        "{output:?}"
+    );
+}

@@ -1,10 +1,10 @@
 @bake(std.io)
 declare class Item {
-    name:string
+    pub name:string
     declare drop(self:ref mut Self) { io.println(self.name) }
 }
 declare class Group {
-    item:Item
+    pub item:Item
     declare drop(self:ref mut Self) { io.println("group") }
 }
 declare make():Item {

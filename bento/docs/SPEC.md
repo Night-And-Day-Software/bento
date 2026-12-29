@@ -99,6 +99,12 @@ const x:int = 42
 const y = x as number
 ```
 
+### Bootstrap scalar rules
+
+Use single quotes for one Unicode scalar, as in `'界'`. Character escapes include `\n`, `\r`, `\t`, `\0`, `\\` and `\'`. Decimal floating-point literals may include a signed exponent. A binding, argument, field, return type or typed operand supplies literal context. An integer literal can initialize a floating-point value. Values of different numeric types require explicit conversion. The bootstrap targets 64-bit hosts and treats `isize` and `usize` as distinct types.
+
+`void` and `never` are result annotations. A `never` function must diverge on every path, for example with `loop {}` or a call to another `never` function. Neither annotation can be used for a stored value.
+
 ## 7. Functions
 
 Private by default; `pub` exports a declaration. Omitted return type means `void`.
@@ -156,7 +162,15 @@ declare pub sqrt(x:number):number {
 }
 ```
 
-Conditions without `result` are preconditions; conditions containing it are postconditions evaluated before returning. Conditions are combined with AND and must be side-effect-free. Failure executes `incorrect`, which must terminate the function. Statically proven conditions may be eliminated; unknown conditions remain runtime checks. Initially implement checked contracts, not a full theorem prover. An SMT solver may be introduced later. Exact postcondition fallback and overflow semantics require further specification.
+Conditions without `result` are preconditions; conditions containing it are postconditions evaluated before returning. Conditions are combined with AND and must be side-effect-free. Failure executes `incorrect`, which must terminate the function. Statically proven conditions may be eliminated; unknown conditions remain runtime checks. Initially implement checked contracts, not a full theorem prover. An SMT solver may be introduced later. The [runnable example](../examples/contracts.b) demonstrates both phases.
+
+### Bootstrap contract rules
+
+A function or method can start with one nonempty `proof` block followed by `incorrect`. Separate conditions with newlines or semicolons. Each must be boolean. Conditions can read parameters and fields and use literals, operators and casts. Calls, cloning, construction, explicit borrowing and moves are rejected. A postcondition observes parameter values at return time, including mutations through references. Ordinary ownership and lifetime checks apply.
+
+Within each phase, conditions run in source order and stop at the first false value. A normal return evaluates its expression once and stores the candidate in `result` for the postconditions. These checks cover early returns and returns inside loops. A void or never function can only have preconditions.
+
+The handler sees parameters. It cannot use `result` or body locals. Every path must return or diverge. A fallback return bypasses the contract and cleans up any discarded candidate. `panic(message)` writes the string to standard error and aborts without unwinding. Checked arithmetic traps, including overflow, follow §15 and bypass the handler.
 
 ## 9. Ownership and borrowing
 
@@ -262,7 +276,11 @@ Classes support private fields, constructors and custom destructors. Neither cla
 
 ### Bootstrap destruction rules
 
-The bootstrap compiler accepts [class literals and a final drop declaration](../src/bento-codegen/tests/fixtures/classes.b). A class with custom cleanup requires owned fields. Initialize it as a whole. It moves as a unit even when all fields are numeric. Field reads, cloning and in-place updates are permitted. Partial moves are rejected.
+The bootstrap compiler supports [constructors and methods](../examples/counter.b) on classes and value types. Class fields and methods are private to the declaring class by default. Use `pub` for external access, including explicit field initialization. Value-type fields retain their existing public visibility. Omitted fields use their declared scalar literals, evaluated in declaration order after explicit initializers. Use `Self {}` when all fields have defaults.
+
+Methods with a first parameter named `self` take a binding or field as receiver. A call borrows the receiver according to `ref Self` or `ref mut Self` before evaluating the other arguments. A by-value receiver follows ordinary copy and move rules. Call functions without a receiver through the type name. A constructor named `new` must return an owned instance and cannot take a receiver.
+
+The [destructor](../src/bento-codegen/tests/fixtures/classes.b) must be a private `declare drop(self:ref mut Self)` returning void. Only the compiler invokes it. A class with custom cleanup requires owned fields. Initialize it as a whole. It moves as a unit even when all fields are numeric. Field reads, cloning and in-place updates are permitted. Partial moves are rejected.
 
 On normal scope exit, process bindings in reverse declaration order. Invoke the enclosing destructor while its fields are intact, then clean up fields in reverse order. On replacement, evaluate the new value first and run the old instance's destructors before overwriting its storage. Discarded call results receive the same cleanup. Uninitialized and moved-out instances skip destruction. An abort or trap can bypass cleanup.
 
@@ -340,7 +358,20 @@ const maximum = if a > b { a } else { b }
 - Member access: `.`
 - Conversion: `as`
 
-Integer overflow is checked by default. Wrapping arithmetic is available explicitly.
+Integer overflow is checked by default. Use `x.wrapping_add(y)`, `x.wrapping_sub(y)` or `x.wrapping_mul(y)` on integer bindings and fields to wrap at the declared width. Integer division truncates toward zero. Division and remainder trap on a zero divisor or signed minimum divided by negative one. Floating-point remainder uses `fmod`.
+
+Bootstrap precedence from tightest to loosest is member access and calls, unary `- ! ~`, `as`, multiplicative, additive, shifts, `&`, `^`, `|`, comparisons, `&&`, then `||`. Binary operators associate to the left. Logical operators short-circuit. A possible move on the right still counts at the join. Equality compares string contents and leaves ordinary string bindings available. Shift counts must be in `0..width`. Left shifts discard high bits and signed right shifts extend the sign.
+
+`as` checks integer ranges and Unicode scalar validity at runtime. Floating-point conversions to integers truncate toward zero and trap on invalid results. Integer-to-float conversion can round. The error propagation operator `?` awaits typed errors in §16.
+
+```bento
+declare main() {
+    const byte:u8 = 255
+    const zero = byte.wrapping_add(1)
+    const half:number = byte as number / 2
+    const valid = zero == 0 && half == 127.5
+}
+```
 
 ## 16. Errors
 
@@ -599,4 +630,4 @@ First produce a working native executable. Then implement ownership, composites 
 
 ## Proposed decisions and open questions
 
-`number` is `f64`, `int` is `i64`, borrowing uses `ref`, declarations are private by default, generics are monomorphized, inheritance is excluded, and proofs initially use runtime contracts. These are proposed language design choices, not requirements of the selected libraries. A formal grammar, precise ABI, lifetime rules, proof failure semantics and package resolution algorithm remain to be specified.
+`number` is `f64`, `int` is `i64`, borrowing uses `ref`, declarations are private by default, generics are monomorphized, inheritance is excluded, and proofs initially use runtime contracts. These are proposed language design choices, not requirements of the selected libraries. A formal grammar, precise ABI, lifetime rules, a stable contract ABI and package resolution algorithm remain to be specified.

@@ -3,14 +3,51 @@ pub type Span = SimpleSpan<usize>;
 pub type Error = (Span, String);
 pub type Name = (String, Span);
 
-#[derive(Clone, Copy)]
-pub enum Comparison {
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Op {
+    WrapAdd,
+    WrapSub,
+    WrapMul,
+    Add,
+    Sub,
+    Mul,
+    Div,
+    Rem,
+    Shl,
+    Shr,
+    BitAnd,
+    BitOr,
+    Xor,
     Eq,
     Ne,
     Lt,
     Gt,
     Le,
     Ge,
+    And,
+    Or,
+    Neg,
+    Not,
+    Invert,
+}
+impl Op {
+    pub fn comparison(self) -> bool {
+        matches!(
+            self,
+            Self::Eq | Self::Ne | Self::Lt | Self::Gt | Self::Le | Self::Ge
+        )
+    }
+    pub fn accepts(self, t: Ty) -> bool {
+        use Op::*;
+        match self {
+            And | Or | Not => t == Ty::Boolean,
+            Eq | Ne => t != Ty::String,
+            Lt | Le | Gt | Ge => t.numeric() || t == Ty::Char,
+            Neg => t.signed() || t.float(),
+            Add | Sub | Mul | Div | Rem => t.numeric(),
+            _ => t.integer(),
+        }
+    }
 }
 #[derive(Clone)]
 pub struct Annotation {
@@ -19,11 +56,18 @@ pub struct Annotation {
     pub lifetime: Option<Name>,
     pub args: Vec<Name>,
 }
+pub struct Field {
+    pub name: Name,
+    pub annotation: Annotation,
+    pub public: bool,
+    pub default: Option<Expr>,
+}
 pub struct Record {
+    pub class: bool,
     pub lifetimes: Vec<Name>,
     pub destructor: Option<usize>,
     pub name: Name,
-    pub fields: Vec<(Name, Annotation)>,
+    pub fields: Vec<Field>,
 }
 pub struct Program {
     pub records: Vec<Record>,
@@ -32,9 +76,101 @@ pub struct Program {
 }
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Ty {
-    Boolean,
+    I8,
+    I16,
+    I32,
     Int,
+    I128,
+    U8,
+    U16,
+    U32,
+    U64,
+    U128,
+    Isize,
+    Usize,
+    F32,
+    F64,
+    Char,
+    Boolean,
     String,
+}
+impl Ty {
+    pub const ALL: [Self; 17] = [
+        Self::I8,
+        Self::I16,
+        Self::I32,
+        Self::Int,
+        Self::I128,
+        Self::U8,
+        Self::U16,
+        Self::U32,
+        Self::U64,
+        Self::U128,
+        Self::Isize,
+        Self::Usize,
+        Self::F32,
+        Self::F64,
+        Self::Char,
+        Self::Boolean,
+        Self::String,
+    ];
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::I8 => "i8",
+            Self::I16 => "i16",
+            Self::I32 => "i32",
+            Self::Int => "int",
+            Self::I128 => "i128",
+            Self::U8 => "u8",
+            Self::U16 => "u16",
+            Self::U32 => "u32",
+            Self::U64 => "u64",
+            Self::U128 => "u128",
+            Self::Isize => "isize",
+            Self::Usize => "usize",
+            Self::F32 => "f32",
+            Self::F64 => "f64",
+            Self::Char => "char",
+            Self::Boolean => "boolean",
+            Self::String => "string",
+        }
+    }
+    pub fn parse(s: &str) -> Option<Self> {
+        Self::ALL.into_iter().find(|t| t.name() == s)
+    }
+    pub fn float(self) -> bool {
+        matches!(self, Self::F32 | Self::F64)
+    }
+    pub fn signed(self) -> bool {
+        matches!(
+            self,
+            Self::I8 | Self::I16 | Self::I32 | Self::Int | Self::I128 | Self::Isize
+        )
+    }
+    pub fn integer(self) -> bool {
+        self.signed()
+            || matches!(
+                self,
+                Self::U8 | Self::U16 | Self::U32 | Self::U64 | Self::U128 | Self::Usize
+            )
+    }
+    pub fn numeric(self) -> bool {
+        self.integer() || self.float()
+    }
+    pub fn bits(self) -> u32 {
+        match self {
+            Self::I8 | Self::U8 => 8,
+            Self::I16 | Self::U16 => 16,
+            Self::I32 | Self::U32 | Self::F32 | Self::Char => 32,
+            Self::I128 | Self::U128 => 128,
+            _ => 64,
+        }
+    }
+    pub fn can_cast(self, to: Ty) -> bool {
+        self.numeric() && to.numeric()
+            || self == Self::Char && to.integer()
+            || self.integer() && to == Self::Char
+    }
 }
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Mode {
@@ -43,6 +179,9 @@ pub enum Mode {
     Exclusive,
 }
 pub struct Function {
+    pub never: bool,
+    pub public: bool,
+    pub owner: Option<String>,
     pub name: Name,
     pub lifetimes: Vec<Name>,
     pub bounds: Vec<(Name, Name)>,
@@ -51,13 +190,14 @@ pub struct Function {
     pub body: Vec<Statement>,
 }
 pub enum Statement {
+    Proof(Span, Vec<(Expr, Span)>, Vec<Statement>),
     Bind(bool, Name, Option<Annotation>, Option<Expr>),
     If(Expr, Vec<Statement>, Vec<Statement>),
     While(Option<Expr>, Vec<Statement>),
     For(Name, Expr, Expr, bool, Vec<Statement>),
     Jump(Span, bool),
     Block(Vec<Statement>),
-    Assign(Name, bool, Expr),
+    Assign(Name, Option<Op>, Expr),
     Print(Span, Expr),
     Return(Span, Option<Expr>),
     Call(Name, Vec<Expr>),
@@ -66,13 +206,16 @@ pub enum Statement {
 pub enum Expr {
     Boolean(bool),
     Record(Name, Vec<(Name, Expr)>),
-    Compare(Comparison, Box<Expr>, Box<Expr>),
+    Binary(Op, Box<Expr>, Box<Expr>),
     String(String),
     Clone(Name),
     Move(Name),
     Borrow(Name, Mode),
-    Number(i64),
+    Number(u128),
+    Decimal(String),
+    Char(char),
     Local(Name),
-    Add(Box<Expr>, Box<Expr>),
+    Unary(Op, Box<Expr>),
+    Cast(Box<Expr>, Name),
     Call(Name, Vec<Expr>),
 }

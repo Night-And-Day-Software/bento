@@ -1,12 +1,19 @@
 //! Expressions use block-local registers. Values surviving a control-flow edge
 //! reside in slots. Every lexical exit explicitly ends its locals in reverse order.
-use bento_ast::{Comparison, Error, Mode, Span, Ty};
+use bento_ast::{Error, Mode, Op, Span, Ty};
 use bento_hir::{Action, Destructor, Function, Slot, Value};
 use std::collections::HashSet;
 pub type Reg = usize;
 pub enum Inst {
     Boolean(bool),
-    Int(i64),
+    Literal(Ty, u128),
+    StringEqual([(Reg, bool); 2]),
+    Unary(Op, Ty, Reg),
+    Cast(Ty, Ty, Reg),
+    Binary(Op, Ty, Reg, Reg),
+    // Structured short-circuit regions preserve enclosing expression registers.
+    Guard(Reg, bool),
+    Join(Reg),
     String(String),
     Load(usize),
     Take(usize),
@@ -21,17 +28,18 @@ pub enum Inst {
     Discard(Reg),
     Clone(Reg),
     Drop(Reg),
-    CheckedAdd(Reg, Reg),
-    Compare(Comparison, Reg, Reg),
+
     Call(usize, Vec<Reg>),
     Print(Ty, Reg),
-    ReadRef(Reg),
+    ReadRef(Reg, Ty),
     Field(Reg, usize),
     ReturnRecord(Vec<Reg>),
     Label(usize),
     Jump(usize),
     Branch(Reg, usize, usize),
     Exit(Option<Reg>),
+    Panic(Reg),
+    Unreachable,
 }
 pub struct Body {
     pub main: bool,
@@ -118,15 +126,36 @@ impl Builder<'_> {
                 self.emit(Inst::Clone(r))
             }
             Value::Boolean(b) => self.emit(Inst::Boolean(*b)),
-            Value::Literal(n) => self.emit(Inst::Int(*n)),
+            Value::StringEqual(a, b) => {
+                let args = [a, b].map(|v| (self.expr(v), matches!(**v, Value::Borrow(..))));
+                let result = self.emit(Inst::StringEqual(args));
+                for (r, borrowed) in args {
+                    if !borrowed {
+                        self.emit(Inst::Drop(r));
+                    }
+                }
+                result
+            }
+            Value::Literal(t, n) => self.emit(Inst::Literal(*t, *n)),
             Value::String(s) => self.emit(Inst::String(s.clone())),
-            Value::Add(a, b) | Value::Compare(_, a, b) => {
-                let (a, b) = (self.expr(a), self.expr(b));
-                self.emit(if let Value::Compare(op, _, _) = v {
-                    Inst::Compare(*op, a, b)
+            Value::Unary(op, t, v) => {
+                let r = self.expr(v);
+                self.emit(Inst::Unary(*op, *t, r))
+            }
+            Value::Cast(from, to, v) => {
+                let r = self.expr(v);
+                self.emit(Inst::Cast(*from, *to, r))
+            }
+            Value::Binary(op, t, a, b) => {
+                let a = self.expr(a);
+                if matches!(op, Op::And | Op::Or) {
+                    self.emit(Inst::Guard(a, *op == Op::Or));
+                    let b = self.expr(b);
+                    self.emit(Inst::Join(b))
                 } else {
-                    Inst::CheckedAdd(a, b)
-                })
+                    let b = self.expr(b);
+                    self.emit(Inst::Binary(*op, *t, a, b))
+                }
             }
             Value::Record(_) | Value::RecordCall(..) => {
                 unreachable!("record used in scalar position")
@@ -155,6 +184,23 @@ impl Builder<'_> {
                 return Err((self.f.span, "unreachable statement".into()));
             }
             match action {
+                Action::Panic(message) => {
+                    let r = self.expr(message);
+                    self.emit(Inst::Panic(r));
+                    self.emit(Inst::Unreachable);
+                    terminated = true;
+                }
+                Action::Check(condition, handler, s) => {
+                    let pass = self.label();
+                    let fail = self.label();
+                    let test = self.expr(condition);
+                    self.at(Inst::Branch(test, pass, fail), *s);
+                    self.mark(fail);
+                    if !self.block(handler, None, false)? {
+                        return Err((*s, "incorrect block must terminate the function".into()));
+                    }
+                    self.mark(pass);
+                }
                 Action::Declare(ids, initialized) => {
                     self.active.extend(ids);
                     if *initialized {
@@ -209,7 +255,7 @@ impl Builder<'_> {
                 }
                 Action::PrintReference(t, v) => {
                     let r = self.expr(v);
-                    let value = self.emit(Inst::ReadRef(r));
+                    let value = self.emit(Inst::ReadRef(r, *t));
                     self.emit(Inst::Print(*t, value));
                 }
                 Action::ReturnRecord(values) => {
@@ -229,15 +275,25 @@ impl Builder<'_> {
                         self.emit(Inst::Drop(r));
                     }
                 }
+                Action::Diverge(i, args) => {
+                    self.call(*i, args);
+                    self.emit(Inst::Unreachable);
+                    terminated = true;
+                }
                 Action::Call(i, args, t, m) => {
                     let r = self.call(*i, args);
                     if *m != Mode::Owned {
                         self.emit(Inst::Discard(r));
                     } else if *t == Some(Ty::String) {
                         self.emit(Inst::Drop(r));
+                    } else if t.is_some() {
+                        self.emit(Inst::Discard(r));
                     }
                 }
                 Action::Return(v, s) => {
+                    if self.f.never {
+                        return Err((*s, "never function cannot return".into()));
+                    }
                     let r = v.as_ref().map(|v| self.expr(v));
                     self.cleanup(0);
                     if root {
@@ -294,17 +350,18 @@ impl Builder<'_> {
                             .any(|x| matches!(x,Inst::Jump(l) if *l==step))
                     {
                         self.mark(step);
+                        let ty = self.f.slots[*i].ty;
                         if *inclusive {
                             let a = self.emit(Inst::Load(*i));
                             let b = self.emit(Inst::Load(*limit));
-                            let last = self.emit(Inst::Compare(Comparison::Eq, a, b));
+                            let last = self.emit(Inst::Binary(Op::Eq, ty, a, b));
                             let inc = self.label();
                             self.emit(Inst::Branch(last, exit, inc));
                             self.mark(inc);
                         }
                         let a = self.emit(Inst::Load(*i));
-                        let one = self.emit(Inst::Int(1));
-                        let next = self.emit(Inst::CheckedAdd(a, one));
+                        let one = self.emit(Inst::Literal(ty, 1));
+                        let next = self.emit(Inst::Binary(Op::Add, ty, a, one));
                         self.emit(Inst::Store(*i, next));
                         self.emit(Inst::Jump(head));
                     }
@@ -341,7 +398,11 @@ fn lower(f: Function) -> Result<Body, Error> {
         fresh: HashSet::new(),
         result: None,
     };
-    if !b.block(&f.body, None, true)? && (f.result.is_some() || !f.record.is_empty()) {
+    let terminated = b.block(&f.body, None, true)?;
+    if !terminated && f.never {
+        return Err((f.span, "never function may return".into()));
+    }
+    if !terminated && (f.result.is_some() || !f.record.is_empty()) {
         return Err((f.span, "missing return value".into()));
     }
     Ok(Body {

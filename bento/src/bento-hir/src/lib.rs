@@ -1,11 +1,11 @@
 //! Resolve source places to independent leaf slots. A record operation evaluates
 //! all its operands before writing any destination field.
-use bento_ast::{
-    self as syntax, Annotation, Comparison, Error, Expr, Mode, Name, Span, Statement, Ty,
-};
+mod contracts;
+use bento_ast::{self as syntax, Annotation, Error, Expr, Mode, Name, Op, Span, Statement, Ty};
 use std::collections::{HashMap, HashSet};
 
 pub struct Function {
+    pub never: bool,
     pub main: bool,
     pub params: usize,
     pub result: Option<Ty>,
@@ -31,7 +31,11 @@ pub struct Slot {
     pub mode: Mode,
     pub mutable: bool,
 }
+#[derive(Clone)]
 pub enum Action {
+    Check(Value, Vec<Action>, Span),
+    Panic(Value),
+    Diverge(usize, Vec<Value>),
     Declare(Vec<usize>, bool),
     Set(Vec<usize>, Vec<Value>, Span),
     Replace(
@@ -54,17 +58,20 @@ pub enum Action {
     Jump(bool, Span),
     Block(Vec<Action>),
 }
+#[derive(Clone)]
 pub enum Value {
     Boolean(bool),
-    Literal(i64),
+    Literal(Ty, u128),
+    StringEqual(Box<Value>, Box<Value>),
+    Unary(Op, Ty, Box<Value>),
+    Cast(Ty, Ty, Box<Value>),
     String(String),
     Local(usize, Span),
     Clone(usize, Span),
     Move(usize, Span),
     Borrow(usize, Span, Mode),
     Transfer(usize, Span),
-    Add(Box<Value>, Box<Value>),
-    Compare(Comparison, Box<Value>, Box<Value>),
+    Binary(Op, Ty, Box<Value>, Box<Value>),
     Call(usize, Vec<Value>),
     RecordCall(usize, Vec<Value>, usize),
     Record(Vec<(usize, Vec<Value>)>),
@@ -145,7 +152,12 @@ fn layout(
         .ok_or_else(|| (n.1, format!("unknown type '{}'", n.0)))?;
     let mut fields = vec![];
     let mut names = HashSet::new();
-    for (field, t) in &r.fields {
+    for syntax::Field {
+        name: field,
+        annotation: t,
+        ..
+    } in &r.fields
+    {
         if !names.insert(&field.0) {
             return Err((field.1, "duplicate field".into()));
         }
@@ -167,6 +179,7 @@ fn layout(
     Ok(fields)
 }
 struct Scope<'a> {
+    owner: Option<&'a str>,
     drops: Vec<Destructor>,
     paths: Vec<String>,
     cx: &'a Context<'a>,
@@ -188,12 +201,7 @@ fn expect(expected: Ty, actual: Ty, s: Span) -> Result<()> {
     Ok(())
 }
 fn scalar_name(t: Ty) -> String {
-    match t {
-        Ty::Boolean => "boolean",
-        Ty::Int => "int",
-        Ty::String => "string",
-    }
-    .into()
+    t.name().into()
 }
 impl Scope<'_> {
     fn collect_drops(&mut self, name: &str, base: usize, path: &str) {
@@ -209,7 +217,12 @@ impl Scope<'_> {
             });
         }
         let mut offset = base;
-        for (n, field) in &r.fields {
+        for syntax::Field {
+            name: n,
+            annotation: field,
+            ..
+        } in &r.fields
+        {
             self.collect_drops(&field.name.0, offset, &format!("{path}.{}", n.0));
             offset += self.cx.layouts[&field.name.0].len();
         }
@@ -263,15 +276,21 @@ impl Scope<'_> {
         let mut through_borrow = false;
         for field in parts {
             through_borrow |= mode != Mode::Owned;
-            (ty, mode) = self
+            let r = self
                 .cx
                 .program
                 .records
                 .iter()
                 .find(|r| r.name.0 == ty)
-                .and_then(|r| r.fields.iter().find(|(f, _)| f.0 == field))
-                .map(|(_, t)| (t.name.0.clone(), t.mode))
                 .ok_or_else(|| (n.1, format!("unknown field '{field}'")))?;
+            let index = r
+                .fields
+                .iter()
+                .position(|f| f.name.0 == field)
+                .ok_or_else(|| (n.1, format!("unknown field '{field}'")))?;
+            self.access(r, index, n.1)?;
+            let t = &r.fields[index].annotation;
+            (ty, mode) = (t.name.0.clone(), t.mode);
         }
         Ok((ty, mode, through_borrow))
     }
@@ -282,13 +301,60 @@ impl Scope<'_> {
         }
         Ok(Value::Borrow(id, n.1, m))
     }
-    fn call(&self, n: &Name, args: &[Expr]) -> Result<(usize, Vec<Value>, Option<Ty>, Mode)> {
+    fn access(&self, r: &syntax::Record, index: usize, s: Span) -> Result<()> {
+        if !r.fields[index].public && self.owner != Some(&r.name.0) {
+            return Err((s, format!("private field '{}'", r.fields[index].name.0)));
+        }
+        Ok(())
+    }
+    fn target(&self, n: &Name) -> Result<(usize, Option<Expr>)> {
+        let mut receiver = None;
+        let key = if let Some((base, method)) = n.0.rsplit_once('.') {
+            let ty = if self.types.contains_key(base.split('.').next().unwrap()) {
+                let place = (base.to_owned(), n.1);
+                let ty = self.place(&place)?.0;
+                receiver = Some(place);
+                ty
+            } else if base == "Self" {
+                self.owner.unwrap_or(base).into()
+            } else {
+                base.into()
+            };
+            format!("{ty}.{method}")
+        } else {
+            n.0.clone()
+        };
         let &id = self
             .cx
             .functions
-            .get(&n.0)
-            .ok_or_else(|| (n.1, format!("unknown function '{}'", n.0)))?;
+            .get(&key)
+            .ok_or_else(|| (n.1, format!("unknown function '{key}'")))?;
         let f = &self.cx.program.functions[id];
+        if key.ends_with(".drop") {
+            return Err((n.1, "cannot call destructor explicitly".into()));
+        }
+        if f.owner.is_some() && !f.public && self.owner != f.owner.as_deref() {
+            return Err((n.1, format!("private method '{key}'")));
+        }
+        let param = f
+            .params
+            .first()
+            .filter(|(p, _)| p.0 == "self" && f.owner.is_some());
+        let arg = match (receiver, param) {
+            (Some(place), Some((_, t))) => Some(if t.mode == Mode::Owned {
+                Expr::Local(place)
+            } else {
+                Expr::Borrow(place, t.mode)
+            }),
+            (None, None) => None,
+            _ => return Err((n.1, "method receiver mismatch".into())),
+        };
+        Ok((id, arg))
+    }
+    fn call(&self, n: &Name, args: &[Expr]) -> Result<(usize, Vec<Value>, Option<Ty>, Mode)> {
+        let (id, receiver) = self.target(n)?;
+        let f = &self.cx.program.functions[id];
+        let args = receiver.iter().chain(args).collect::<Vec<_>>();
         if args.len() != f.params.len() {
             return Err((
                 n.1,
@@ -302,7 +368,7 @@ impl Scope<'_> {
         }
         let mut values = vec![];
         for (arg, (_, t)) in args.iter().zip(&f.params) {
-            let (actual, mode, mut pack) = self.pack(arg, n.1)?;
+            let (actual, mode, mut pack) = self.typed(arg, n.1, Ty::parse(&t.name.0))?;
             if mode != t.mode {
                 return Err((
                     n.1,
@@ -333,39 +399,75 @@ impl Scope<'_> {
         ))
     }
     fn pack(&self, e: &Expr, s: Span) -> Result<(String, Mode, Vec<Value>)> {
+        self.typed(e, s, None)
+    }
+    fn wrapping(&self, n: &Name) -> Option<(Name, Ty, Op)> {
+        let (base, method) = n.0.rsplit_once('.')?;
+        let op = match method {
+            "wrapping_add" => Op::WrapAdd,
+            "wrapping_sub" => Op::WrapSub,
+            "wrapping_mul" => Op::WrapMul,
+            _ => return None,
+        };
+        let place = (base.into(), n.1);
+        let ty = Ty::parse(&self.place(&place).ok()?.0).filter(|t| t.integer())?;
+        Some((place, ty, op))
+    }
+    fn typed(&self, e: &Expr, s: Span, hint: Option<Ty>) -> Result<(String, Mode, Vec<Value>)> {
         match e {
             Expr::Record(n, fields) => {
+                let name = if n.0 == "Self" {
+                    self.owner.unwrap_or("Self")
+                } else {
+                    &n.0
+                };
                 let r = self
                     .cx
                     .program
                     .records
                     .iter()
-                    .find(|r| r.name.0 == n.0)
+                    .find(|r| r.name.0 == name)
                     .ok_or_else(|| (n.1, "unknown record".into()))?;
-                if fields.len() != r.fields.len() {
-                    return Err((n.1, "incorrect field count".into()));
-                }
                 // Keep source evaluation order even when the literal lists fields
                 // in a different order from the type declaration.
                 let mut values = vec![];
                 let mut seen = HashSet::new();
                 for (field, v) in fields {
-                    let (index, (_, t)) = r
+                    let (index, syntax::Field { annotation: t, .. }) = r
                         .fields
                         .iter()
                         .enumerate()
-                        .find(|(_, (f, _))| f.0 == field.0)
+                        .find(|(_, f)| f.name.0 == field.0)
                         .ok_or_else(|| (field.1, format!("unknown field '{}'", field.0)))?;
                     if !seen.insert(index) {
                         return Err((field.1, "duplicate field initializer".into()));
                     }
-                    let (ty, m, pack) = self.pack(v, field.1)?;
+                    self.access(r, index, field.1)?;
+                    let (ty, m, pack) = self.typed(v, field.1, Ty::parse(&t.name.0))?;
                     if ty != t.name.0 || m != t.mode {
                         return Err((field.1, format!("expected {:?} {}", t.mode, t.name.0)));
                     }
                     values.push((index, pack));
                 }
-                Ok((n.0.clone(), Mode::Owned, vec![Value::Record(values)]))
+                for (
+                    index,
+                    syntax::Field {
+                        name: field,
+                        annotation: t,
+                        default,
+                        ..
+                    },
+                ) in r.fields.iter().enumerate()
+                {
+                    if !seen.contains(&index) {
+                        let default = default.as_ref().ok_or_else(|| {
+                            (n.1, format!("incorrect field count, missing '{}'", field.0))
+                        })?;
+                        let (_, _, pack) = self.typed(default, field.1, Ty::parse(&t.name.0))?;
+                        values.push((index, pack));
+                    }
+                }
+                Ok((name.into(), Mode::Owned, vec![Value::Record(values)]))
             }
             Expr::Local(n) | Expr::Move(n) | Expr::Clone(n) | Expr::Borrow(n, _) => {
                 let (ty, _, _) = self.place(n)?;
@@ -426,6 +528,19 @@ impl Scope<'_> {
                 Ok((ty, mode, values))
             }
             Expr::Call(n, args) => {
+                if let Some((place, t, op)) = self.wrapping(n) {
+                    let [rhs] = args.as_slice() else {
+                        return Err((n.1, "wrapping arithmetic expects one argument".into()));
+                    };
+                    let (ty, v) = self.scalar_hint(rhs, n.1, Some(t))?;
+                    expect(t, ty, n.1)?;
+                    let lhs = Value::Local(self.local(&place)?, n.1);
+                    return Ok((
+                        scalar_name(t),
+                        Mode::Owned,
+                        vec![Value::Binary(op, t, Box::new(lhs), Box::new(v))],
+                    ));
+                }
                 let (id, args, ty, m) = self.call(n, args)?;
                 if let Some(t) = &self.cx.program.functions[id].result
                     && ty.is_none()
@@ -441,46 +556,170 @@ impl Scope<'_> {
                 ))
             }
             Expr::Boolean(b) => Ok(("boolean".into(), Mode::Owned, vec![Value::Boolean(*b)])),
-            Expr::Number(n) => Ok(("int".into(), Mode::Owned, vec![Value::Literal(*n)])),
             Expr::String(v) => Ok(("string".into(), Mode::Owned, vec![Value::String(v.clone())])),
-            Expr::Add(a, b) | Expr::Compare(_, a, b) => {
-                let a = Box::new(self.integer(a, s)?);
-                let b = Box::new(self.integer(b, s)?);
-                Ok((
-                    if matches!(e, Expr::Compare(..)) {
-                        "boolean"
-                    } else {
-                        "int"
-                    }
-                    .into(),
-                    Mode::Owned,
-                    vec![if let Expr::Compare(op, _, _) = e {
-                        Value::Compare(*op, a, b)
-                    } else {
-                        Value::Add(a, b)
-                    }],
-                ))
+            _ => {
+                let (ty, value) = self.operation(e, s, hint)?;
+                Ok((scalar_name(ty), Mode::Owned, vec![value]))
             }
         }
     }
+    // A typed operand fixes the type of neighboring unsuffixed literals.
+    fn known(&self, e: &Expr) -> Option<Ty> {
+        match e {
+            Expr::Local(n) | Expr::Move(n) | Expr::Clone(n) => Ty::parse(&self.place(n).ok()?.0),
+            Expr::Call(n, _) => self.wrapping(n).map(|(_, ty, _)| ty).or_else(|| {
+                Ty::parse(
+                    &self.cx.program.functions[self.target(n).ok()?.0]
+                        .result
+                        .as_ref()?
+                        .name
+                        .0,
+                )
+            }),
+            Expr::Cast(_, t) => Ty::parse(&t.0),
+            Expr::Unary(_, v) => self.known(v),
+            Expr::Binary(op, _, _) if op.comparison() || matches!(op, Op::And | Op::Or) => {
+                Some(Ty::Boolean)
+            }
+            Expr::Binary(_, a, b) => self.known(a).or_else(|| self.known(b)),
+            _ => None,
+        }
+    }
+    fn has_decimal(e: &Expr) -> bool {
+        match e {
+            Expr::Decimal(_) => true,
+            Expr::Binary(_, a, b) => Self::has_decimal(a) || Self::has_decimal(b),
+            Expr::Unary(_, a) => Self::has_decimal(a),
+            _ => false,
+        }
+    }
+    fn equality_operand(&self, e: &Expr, s: Span, hint: Option<Ty>) -> Result<(Ty, Value)> {
+        if let Expr::Local(n) = e
+            && self.place(n)?.0 == "string"
+        {
+            return Ok((Ty::String, self.borrow(n, Mode::Shared)?));
+        }
+        self.scalar_hint(e, s, hint)
+    }
+    fn operation(&self, e: &Expr, s: Span, hint: Option<Ty>) -> Result<(Ty, Value)> {
+        let literal = |ty, bits| Ok((ty, Value::Literal(ty, bits)));
+        let number = |n: u128, negative: bool| {
+            let t = hint.filter(|t| t.numeric()).unwrap_or(Ty::Int);
+            if t.float() {
+                if t == Ty::F32 && !(n as f32).is_finite() {
+                    return Err((s, "out-of-range decimal".into()));
+                }
+                let sign = if negative { -1.0 } else { 1.0 };
+                return if t == Ty::F32 {
+                    literal(t, ((n as f32) * sign as f32).to_bits() as u128)
+                } else {
+                    literal(t, ((n as f64) * sign).to_bits() as u128)
+                };
+            }
+            let max = (u128::MAX >> (128 - t.bits())) >> u32::from(t.signed());
+            if negative && !t.signed() || n > max + u128::from(negative) {
+                return Err((s, format!("out-of-range integer for {}", t.name())));
+            }
+            literal(t, if negative { n.wrapping_neg() } else { n })
+        };
+        match e {
+            Expr::Number(n) => number(*n, false),
+            Expr::Char(c) => literal(Ty::Char, *c as u128),
+            Expr::Decimal(n) => {
+                let bad = || (s, "out-of-range decimal".into());
+                if hint == Some(Ty::F32) {
+                    let v = n
+                        .parse::<f32>()
+                        .ok()
+                        .filter(|v| v.is_finite())
+                        .ok_or_else(bad)?;
+                    literal(Ty::F32, v.to_bits() as u128)
+                } else {
+                    let v = n
+                        .parse::<f64>()
+                        .ok()
+                        .filter(|v| v.is_finite())
+                        .ok_or_else(bad)?;
+                    literal(Ty::F64, v.to_bits() as u128)
+                }
+            }
+            Expr::Cast(v, t) => {
+                let (from, v) = self.scalar(v, s)?;
+                let to = Ty::parse(&t.0)
+                    .filter(|to| from.can_cast(*to))
+                    .ok_or_else(|| {
+                        (
+                            t.1,
+                            format!("invalid conversion from {} to {}", from.name(), t.0),
+                        )
+                    })?;
+                Ok((to, Value::Cast(from, to, Box::new(v))))
+            }
+            Expr::Unary(op, v) => {
+                if *op == Op::Neg
+                    && let Expr::Number(n) = **v
+                {
+                    return number(n, true);
+                }
+                let (t, v) = self.scalar_hint(v, s, hint)?;
+                if !op.accepts(t) {
+                    return Err((s, format!("invalid {op:?} operand {}", t.name())));
+                }
+                Ok((t, Value::Unary(*op, t, Box::new(v))))
+            }
+            Expr::Binary(op, a, b) => {
+                let expected = self
+                    .known(a)
+                    .or_else(|| self.known(b))
+                    .or(hint.filter(|_| !op.comparison()))
+                    .or_else(|| Self::has_decimal(e).then_some(Ty::F64));
+                if matches!(op, Op::Eq | Op::Ne)
+                    && (expected == Some(Ty::String)
+                        || matches!(**a, Expr::String(_))
+                        || matches!(**b, Expr::String(_)))
+                {
+                    let (left, a) = self.equality_operand(a, s, expected)?;
+                    let (right, b) = self.equality_operand(b, s, expected)?;
+                    expect(Ty::String, left, s)?;
+                    expect(Ty::String, right, s)?;
+                    let equal = Value::StringEqual(Box::new(a), Box::new(b));
+                    return Ok((
+                        Ty::Boolean,
+                        if *op == Op::Eq {
+                            equal
+                        } else {
+                            Value::Unary(Op::Not, Ty::Boolean, Box::new(equal))
+                        },
+                    ));
+                }
+                let (ty, a) = self.scalar_hint(a, s, expected)?;
+                let (rhs, b) = self.scalar_hint(b, s, Some(ty))?;
+                expect(ty, rhs, s)?;
+                if !op.accepts(ty) {
+                    return Err((s, format!("invalid {op:?} operands for {}", ty.name())));
+                }
+                Ok((
+                    if op.comparison() { Ty::Boolean } else { ty },
+                    Value::Binary(*op, ty, Box::new(a), Box::new(b)),
+                ))
+            }
+            _ => unreachable!(),
+        }
+    }
     fn scalar(&self, e: &Expr, s: Span) -> Result<(Ty, Value)> {
-        let (ty, mode, mut pack) = self.pack(e, s)?;
+        self.scalar_hint(e, s, None)
+    }
+    fn scalar_hint(&self, e: &Expr, s: Span, hint: Option<Ty>) -> Result<(Ty, Value)> {
+        let (ty, mode, mut pack) = self.typed(e, s, hint)?;
         if mode != Mode::Owned {
             return Err((s, "expected owned value, found reference".into()));
         }
-        if !self.cx.layouts[&ty][0].0.is_empty() {
-            return Err((s, "expected scalar value".into()));
-        }
-        Ok((self.cx.layouts[&ty][0].1, pack.pop().unwrap()))
+        let t = Ty::parse(&ty).ok_or_else(|| (s, "expected scalar value".into()))?;
+        Ok((t, pack.pop().unwrap()))
     }
     fn condition(&self, e: &Expr) -> Result<Value> {
         let (t, v) = self.scalar(e, self.span)?;
         expect(Ty::Boolean, t, self.span)?;
-        Ok(v)
-    }
-    fn integer(&self, e: &Expr, s: Span) -> Result<Value> {
-        let (t, v) = self.scalar(e, s)?;
-        expect(Ty::Int, t, s)?;
         Ok(v)
     }
     fn block(&mut self, body: &[Statement]) -> Result<Vec<Action>> {
@@ -489,12 +728,23 @@ impl Scope<'_> {
         for stmt in body {
             match stmt {
                 Statement::Bind(m, n, ann, expr) => {
-                    let init = expr.as_ref().map(|e| self.pack(e, n.1)).transpose()?;
+                    let init = expr
+                        .as_ref()
+                        .map(|e| {
+                            self.typed(e, n.1, ann.as_ref().and_then(|t| Ty::parse(&t.name.0)))
+                        })
+                        .transpose()?;
                     let (name, mode) = if let Some(t) = ann {
                         if !t.args.is_empty() || t.lifetime.is_some() {
                             return Err((n.1, "local reference lifetimes are inferred".into()));
                         }
-                        (t.name.clone(), t.mode)
+                        let mut name = t.name.clone();
+                        if name.0 == "Self"
+                            && let Some(owner) = self.owner
+                        {
+                            name.0 = owner.into()
+                        }
+                        (name, t.mode)
                     } else if let Some((ty, mode, _)) = &init {
                         ((ty.clone(), n.1), *mode)
                     } else {
@@ -517,8 +767,8 @@ impl Scope<'_> {
                 }
                 Statement::Assign(n, add, e) => {
                     let (ty, binding, through_borrow) = self.place(n)?;
-                    let (actual, mode, values) = self.pack(e, n.1)?;
-                    if ty != actual || (*add && mode != Mode::Owned) {
+                    let (actual, mode, values) = self.typed(e, n.1, Ty::parse(&ty))?;
+                    if ty != actual || (add.is_some() && mode != Mode::Owned) {
                         return Err((n.1, format!("expected {ty}, found {actual}")));
                     }
                     let ids = self.cx.layouts[&ty]
@@ -541,11 +791,16 @@ impl Scope<'_> {
                         actions.push(Action::Pin(ids, values, n.1));
                         continue;
                     }
-                    let values = if *add {
-                        if ty != "int" {
-                            return Err((n.1, format!("expected int, found {ty}")));
-                        }
-                        vec![Value::Add(
+                    let values = if let Some(op) = add {
+                        let t = Ty::parse(&ty).filter(|t| t.numeric()).ok_or_else(|| {
+                            (
+                                n.1,
+                                format!("expected int or other numeric type, found {ty}"),
+                            )
+                        })?;
+                        vec![Value::Binary(
+                            *op,
+                            t,
                             Box::new(Value::Local(ids[0], n.1)),
                             Box::new(values.into_iter().next().unwrap()),
                         )]
@@ -595,6 +850,7 @@ impl Scope<'_> {
                     if let Expr::Local(n) = e
                         && let Some(&i) = self.locals.get(&n.0)
                     {
+                        self.place(n)?;
                         actions.push(Action::Print(self.slots[i].ty, Value::Local(i, n.1)));
                         continue;
                     }
@@ -638,7 +894,7 @@ impl Scope<'_> {
                         .result
                         .ok_or_else(|| (*s, "cannot return a value from a void function".into()))?;
                     let v = if self.output == Mode::Owned {
-                        let (actual, v) = self.scalar(e, *s)?;
+                        let (actual, v) = self.scalar_hint(e, *s, Some(ty))?;
                         expect(ty, actual, *s)?;
                         v
                     } else {
@@ -655,9 +911,25 @@ impl Scope<'_> {
                     };
                     actions.push(Action::Return(Some(v), *s));
                 }
+                Statement::Proof(s, ..) => {
+                    return Err((
+                        *s,
+                        "proof must appear once at the start of a function".into(),
+                    ));
+                }
+                Statement::Call(n, args) if n.0 == "panic" => {
+                    let [message] = args.as_slice() else {
+                        return Err((n.1, "panic expects one string".into()));
+                    };
+                    let (ty, value) = self.scalar(message, n.1)?;
+                    expect(Ty::String, ty, n.1)?;
+                    actions.push(Action::Panic(value));
+                }
                 Statement::Call(n, args) => {
                     let (i, a, t, m) = self.call(n, args)?;
-                    if let Some(ann) = &self.cx.program.functions[i].result
+                    if self.cx.program.functions[i].never {
+                        actions.push(Action::Diverge(i, a));
+                    } else if let Some(ann) = &self.cx.program.functions[i].result
                         && t.is_none()
                     {
                         let temp = (format!("$discard{}", self.slots.len()), n.1);
@@ -685,20 +957,25 @@ impl Scope<'_> {
                 )),
                 Statement::Jump(s, br) => actions.push(Action::Jump(*br, *s)),
                 Statement::For(n, start, end, inclusive, b) => {
-                    let lo = self.integer(start, n.1)?;
-                    let hi = self.integer(end, n.1)?;
+                    let hint = self.known(start).or_else(|| self.known(end));
+                    let (ty, lo) = self.scalar_hint(start, n.1, hint)?;
+                    if !ty.integer() {
+                        return Err((n.1, "expected integer range".into()));
+                    }
+                    let (rhs, hi) = self.scalar_hint(end, n.1, Some(ty))?;
+                    expect(ty, rhs, n.1)?;
                     let hidden = self.slots.len();
                     for name in ["$counter", "$limit"] {
                         self.slots.push(Slot {
                             name: name.into(),
-                            ty: Ty::Int,
+                            ty,
                             mode: Mode::Owned,
                             mutable: true,
                             embedded: false,
                             rebind: false,
                         });
                     }
-                    let i = self.bind(n, &("int".into(), n.1), Mode::Owned, false)?[0];
+                    let i = self.bind(n, &(scalar_name(ty), n.1), Mode::Owned, false)?[0];
                     let mut body = vec![
                         Action::Declare(vec![i], true),
                         Action::Set(vec![i], vec![Value::Local(hidden, n.1)], n.1),
@@ -706,13 +983,10 @@ impl Scope<'_> {
                     body.extend(self.block(b)?);
                     self.locals.remove(&n.0);
                     self.types.remove(&n.0);
-                    let op = if *inclusive {
-                        Comparison::Le
-                    } else {
-                        Comparison::Lt
-                    };
-                    let test = Value::Compare(
+                    let op = if *inclusive { Op::Le } else { Op::Lt };
+                    let test = Value::Binary(
                         op,
+                        ty,
                         Box::new(Value::Local(hidden, n.1)),
                         Box::new(Value::Local(hidden + 1, n.1)),
                     );
@@ -730,27 +1004,25 @@ impl Scope<'_> {
 }
 
 pub fn resolve(p: &syntax::Program) -> Result<Vec<Function>> {
-    let mut layouts = HashMap::from([
-        (
-            "boolean".into(),
-            vec![(String::new(), Ty::Boolean, Mode::Owned, None)],
-        ),
-        (
-            "int".into(),
-            vec![(String::new(), Ty::Int, Mode::Owned, None)],
-        ),
-        (
-            "string".into(),
-            vec![(String::new(), Ty::String, Mode::Owned, None)],
-        ),
-    ]);
+    let mut layouts = Ty::ALL
+        .into_iter()
+        .map(|t| (scalar_name(t), vec![(String::new(), t, Mode::Owned, None)]))
+        .collect::<HashMap<_, _>>();
     let mut names = HashSet::new();
     for r in &p.records {
         let mut lt = HashSet::new();
         if r.lifetimes.iter().any(|l| !lt.insert(&l.0)) {
             return Err((r.name.1, "duplicate lifetime".into()));
         }
-        if r.name.0 == "boolean" || !names.insert(&r.name.0) {
+        if r.fields.is_empty() {
+            return Err((r.name.1, "expected at least one field".into()));
+        }
+        if matches!(
+            r.name.0.as_str(),
+            "Self" | "number" | "i64" | "void" | "never"
+        ) || Ty::parse(&r.name.0).is_some()
+            || !names.insert(&r.name.0)
+        {
             return Err((r.name.1, "duplicate record".into()));
         }
         layout(p, &r.name, &mut layouts, &mut HashSet::new())?;
@@ -761,6 +1033,38 @@ pub fn resolve(p: &syntax::Program) -> Result<Vec<Function>> {
         layouts,
     };
     for (i, f) in p.functions.iter().enumerate() {
+        if let Some(owner) = &f.owner {
+            let r = p.records.iter().find(|r| r.name.0 == *owner).unwrap();
+            for (i, (n, t)) in f.params.iter().enumerate() {
+                if n.0 == "self" && (i != 0 || t.name.0 != *owner) {
+                    return Err((
+                        n.1,
+                        "self must be the first parameter with type Self".into(),
+                    ));
+                }
+            }
+            if f.name.0.ends_with(".drop")
+                && (!r.class
+                    || f.public
+                    || f.never
+                    || f.result.is_some()
+                    || !matches!(&f.params[..],[(n,t)] if n.0=="self"&&t.mode==Mode::Exclusive))
+            {
+                return Err((f.name.1, "expected declare drop(self:ref mut Self)".into()));
+            }
+            if f.name.0.ends_with(".new")
+                && (!matches!(&f.result,Some(t) if t.name.0==*owner&&t.mode==Mode::Owned)
+                    || f.params.iter().any(|(n, _)| n.0 == "self"))
+            {
+                return Err((
+                    f.name.1,
+                    "constructor must return owned Self without a receiver".into(),
+                ));
+            }
+        }
+        if f.name.0 == "panic" {
+            return Err((f.name.1, "panic is a built-in function".into()));
+        }
         if cx.functions.insert(f.name.0.clone(), i).is_some() {
             return Err((f.name.1, format!("duplicate function '{}'", f.name.0)));
         }
@@ -787,6 +1091,7 @@ pub fn resolve(p: &syntax::Program) -> Result<Vec<Function>> {
             .filter(|_| result.is_none())
             .map(|t| t.name.0.clone());
         let mut scope = Scope {
+            owner: f.owner.as_deref(),
             drops: vec![],
             paths: vec![],
             record: record.clone(),
@@ -798,6 +1103,39 @@ pub fn resolve(p: &syntax::Program) -> Result<Vec<Function>> {
             output,
             span,
         };
+        if functions.is_empty() {
+            // Validate before expanding any omitted fields in method bodies.
+            for r in &p.records {
+                for syntax::Field {
+                    name: field,
+                    annotation: t,
+                    default,
+                    ..
+                } in &r.fields
+                {
+                    if let Some(v) = default {
+                        if !matches!(
+                            v,
+                            Expr::Boolean(_)
+                                | Expr::Char(_)
+                                | Expr::String(_)
+                                | Expr::Number(_)
+                                | Expr::Decimal(_)
+                        ) && !matches!(v,Expr::Unary(Op::Neg,a) if matches!(**a,Expr::Number(_)|Expr::Decimal(_)))
+                        {
+                            return Err((field.1, "field default must be a literal".into()));
+                        }
+                        let (ty, m, _) = scope.typed(v, field.1, Ty::parse(&t.name.0))?;
+                        if ty != t.name.0 || m != t.mode {
+                            return Err((
+                                field.1,
+                                format!("expected {} for field default", t.name.0),
+                            ));
+                        }
+                    }
+                }
+            }
+        }
         let mut declared = HashSet::new();
         for (l, s) in &f.lifetimes {
             if !declared.insert(l) {
@@ -876,8 +1214,9 @@ pub fn resolve(p: &syntax::Program) -> Result<Vec<Function>> {
             }
         }
         let params = scope.slots.len();
-        let body = scope.block(&f.body)?;
+        let body = scope.function_body(f)?;
         functions.push(Function {
+            never: f.never,
             main: f.name.0 == "main",
             params,
             result,

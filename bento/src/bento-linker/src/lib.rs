@@ -9,6 +9,7 @@ pub fn link(object: Vec<u8>, output: &Path) -> Result<()> {
     let status = Command::new(std::env::var_os("CC").unwrap_or_else(|| "cc".into()))
         .arg(obj)
         .arg(runtime)
+        .arg("-lm")
         .arg("-o")
         .arg(output)
         .status()

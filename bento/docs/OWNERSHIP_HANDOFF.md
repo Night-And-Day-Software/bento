@@ -10,7 +10,7 @@ The four ownership milestones are implemented for the bootstrap subset. See the 
 
 ## Remaining design questions
 
-General subtyping, reference replacement through borrowed storage, custom destructors on classes containing loans, recursive layouts and unwinding require additional design. Keep the conservative diagnostics until the verifier and native representations can support these cases. The other class features in §11, including user-defined constructors and general methods, remain separate language work.
+General subtyping, reference replacement through borrowed storage, custom destructors on classes containing loans, recursive layouts and unwinding require additional design. Keep the conservative diagnostics until the verifier and native representations can support these cases. The [counter example](../examples/counter.b) exercises a user-defined constructor and shared and exclusive receiver methods.
 
 ## Verification and handback
 

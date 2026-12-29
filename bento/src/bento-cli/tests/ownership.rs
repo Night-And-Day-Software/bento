@@ -718,7 +718,7 @@ fn destructors_require_intact_instances() {
     let program = |body: &str| {
         format!(
             r#"@bake(std.io)
-declare class C {{ label:string; n:int; declare drop(self:ref mut Self) {{ io.println(self.label); io.println(self.n) }} }}
+declare class C {{ pub label:string; pub n:int; declare drop(self:ref mut Self) {{ io.println(self.label); io.println(self.n) }} }}
 declare main() {{ var c:C; {body} }}"#
         )
     };
@@ -750,7 +750,7 @@ declare main() {{ var c:C; {body} }}"#
 fn overwrite_through_exclusive_class_reference() {
     runs(
         r#"@bake(std.io)
-declare class C { s:string; declare drop(self:ref mut Self) { io.println(self.s) } }
+declare class C { pub s:string; declare drop(self:ref mut Self) { io.println(self.s) } }
 declare replace(x:ref mut C) { x = C { s:"two" } }
 declare main() {
     var c = C { s:"one" }
@@ -788,5 +788,104 @@ declare main() {{
     rejects(
         &src("var r = ref mut a; r.n = ref mut b.n"),
         "borrowed storage",
+    );
+}
+
+#[test]
+fn constructors_methods_and_defaults() {
+    runs(include_str!("../../../examples/counter.b"), "11\n");
+    runs(
+        r#"@bake(std.io)
+declare class Gauge {
+    label:string = "gauge"
+    value:f32 = 1.5
+    pub count:u128 = 18446744073709551616
+    declare pub new():Self { const g:Self=Self {}; return g }
+    declare double(self:ref mut Self){self.value*=2}
+    declare pub tick(self:ref mut Self){self.double(); self.count+=1}
+    declare pub read(self:ref Self):ref f32 {return self.value}
+    declare drop(self:ref mut Self){io.println(self.label)}
+}
+declare type Device {
+    gauge:Gauge
+    declare pub tick(self:ref mut Self){self.gauge.tick()}
+}
+declare main(){
+    var d=Device {gauge:Gauge.new()}
+    d.tick()
+    io.println(d.gauge.read())
+    io.println(d.gauge.count)
+    d.gauge=Gauge.new()
+    io.println(d.gauge.read())
+}"#,
+        "3\n18446744073709551617\ngauge\n1.5\ngauge\n",
+    );
+}
+
+#[test]
+fn method_visibility_and_borrows() {
+    let class = r#"@bake(std.io)
+declare class C {
+    x:int=1
+    declare private(self:ref Self) {}
+    declare pub read(self:ref Self):ref int {return self.x}
+    declare pub update(self:ref mut Self){self.x+=1}
+    declare pub take(self:ref mut Self,other:ref Self){}
+    declare drop(self:ref mut Self){}
+}"#;
+    for (body, message) in [
+        ("io.println(c.x)", "private field"),
+        ("c.x=3", "private field"),
+        ("const a=C { x:2 }", "private field"),
+        ("c.private()", "private method"),
+        ("c.drop()", "destructor"),
+        ("const a=C {}; a.update()", "immutable binding"),
+        ("const r=c.read(); c.update(); io.println(r)", "borrow"),
+        ("c.take(ref c)", "borrow"),
+        ("const a=c; c.read()", "moved"),
+    ] {
+        rejects(
+            &format!("{class}\ndeclare main(){{var c=C {{}}; {body}}}"),
+            message,
+        );
+    }
+    for (member, message) in [
+        ("x:u8=256", "out-of-range"),
+        ("x:int=false", "field default"),
+        ("x:int; declare pub new():int {return 1}", "constructor"),
+        (
+            "x:int; declare drop(self:ref Self){}",
+            "expected declare drop",
+        ),
+        ("x:int; declare pub f(self:int){}", "first parameter"),
+    ] {
+        rejects(
+            &format!("declare class C {{ {member} }}\ndeclare main(){{}}"),
+            message,
+        );
+    }
+}
+
+#[test]
+fn comparisons_observe_string_owners_and_drop_temporaries() {
+    runs(
+        r#"@bake(std.io)
+declare class Marker {
+    declare pub new():Self{return Self {}}
+    declare drop(self:ref mut Self){io.println("done")}
+}
+declare main(){
+    const m=Marker.new()
+    const x="world"
+    io.println(x=="world" && "hello"!=x)
+    io.println(x)
+    io.println(move x=="world")
+    io.println('\n' as int)
+}"#,
+        "true\nworld\ntrue\n10\ndone\n",
+    );
+    rejects(
+        r#"declare main(){const x="a"; const y=x==move x}"#,
+        "borrowed",
     );
 }

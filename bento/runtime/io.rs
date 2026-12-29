@@ -71,3 +71,118 @@ pub unsafe extern "C" fn bento_print_string(value: *const c_char) {
     };
     unsafe { puts(value) };
 }
+
+unsafe extern "C" {
+    fn putchar(c: c_int) -> c_int;
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn bento_print_unsigned(v: u64) {
+    unsafe {
+        printf(c"%llu\n".as_ptr(), v as core::ffi::c_ulonglong);
+    }
+}
+#[unsafe(no_mangle)]
+pub extern "C" fn bento_print_f32(v: f32) {
+    unsafe {
+        printf(c"%.7g\n".as_ptr(), v as f64);
+    }
+}
+#[unsafe(no_mangle)]
+pub extern "C" fn bento_print_f64(v: f64) {
+    unsafe {
+        printf(c"%.15g\n".as_ptr(), v);
+    }
+}
+#[unsafe(no_mangle)]
+pub extern "C" fn bento_print_char(v: u64) {
+    let Some(c) = char::from_u32(v as u32) else {
+        unsafe { abort() }
+    };
+    for byte in c.encode_utf8(&mut [0; 4]).bytes() {
+        unsafe {
+            putchar(byte.into());
+        }
+    }
+    unsafe {
+        putchar(10);
+    }
+}
+fn digits(n: u128) {
+    if n >= 10 {
+        digits(n / 10)
+    }
+    unsafe {
+        putchar(48 + (n % 10) as c_int);
+    }
+}
+#[unsafe(no_mangle)]
+pub extern "C" fn bento_print_u128(v: u128) {
+    digits(v);
+    unsafe {
+        putchar(10);
+    }
+}
+#[unsafe(no_mangle)]
+pub extern "C" fn bento_print_i128(v: i128) {
+    if v < 0 {
+        unsafe {
+            putchar(45);
+        }
+    }
+    bento_print_u128(v.unsigned_abs());
+}
+
+macro_rules! checked {
+    ($name:ident,$ty:ty,$op:ident) => {
+        #[unsafe(no_mangle)]
+        pub extern "C" fn $name(a: $ty, b: $ty) -> $ty {
+            match a.$op(b) {
+                Some(v) => v,
+                None => unsafe { abort() },
+            }
+        }
+    };
+}
+checked!(bento_i128_mul, i128, checked_mul);
+checked!(bento_i128_div, i128, checked_div);
+checked!(bento_i128_rem, i128, checked_rem);
+checked!(bento_u128_mul, u128, checked_mul);
+checked!(bento_u128_div, u128, checked_div);
+checked!(bento_u128_rem, u128, checked_rem);
+
+macro_rules! wide_float {
+    ($encode:ident,$decode:ident,$int:ty,$float:ty) => {
+        #[unsafe(no_mangle)]
+        pub extern "C" fn $encode(v: $int) -> $float {
+            v as $float
+        }
+        #[unsafe(no_mangle)]
+        pub extern "C" fn $decode(v: $float) -> $int {
+            // MAX rounds up to the first unrepresentable power of two.
+            if !(v >= <$int>::MIN as $float && v < <$int>::MAX as $float) {
+                unsafe { abort() }
+            }
+            v as $int
+        }
+    };
+}
+wide_float!(bento_i128_to_f32, bento_f32_to_i128, i128, f32);
+wide_float!(bento_u128_to_f32, bento_f32_to_u128, u128, f32);
+wide_float!(bento_i128_to_f64, bento_f64_to_i128, i128, f64);
+wide_float!(bento_u128_to_f64, bento_f64_to_u128, u128, f64);
+
+/// # Safety
+/// The message must be a live, NUL-terminated UTF-8 string.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn bento_panic(message: *const c_char) -> ! {
+    unsafe extern "C" {
+        fn write(fd: c_int, buf: *const c_char, len: usize) -> isize;
+    }
+    unsafe {
+        let bytes = CStr::from_ptr(message).to_bytes();
+        write(2, message, bytes.len());
+        write(2, c"\n".as_ptr(), 1);
+        abort()
+    }
+}

@@ -19,15 +19,31 @@ nix build ./nix
 ./mvp
 ```
 
-Without `-o`, `build` writes the executable beside the source with the platform executable extension. Cargo compiles the [Rust runtime](bento/runtime/io.rs) once and embeds its object file in Bento. Generated programs use libc for output and allocation. The Nix package provides the platform linker driver. Set `CC` to override it. Building Bento programs requires no Rust toolchain.
+Without `-o`, `build` writes the executable beside the source with the platform executable extension. Cargo compiles the [Rust runtime](bento/runtime/io.rs) once and embeds its object file in Bento. Generated programs use libc for output and allocation and libm for floating-point remainder. The Nix package provides the platform linker driver. Set `CC` to override it. Building Bento programs requires no Rust toolchain.
 
 ## Implemented subset
 
 - A single source file with `declare main()`, functions with typed parameters, and owned or borrowed results. Omitted result types mean `void`.
-- Nonnegative integer literals, local bindings with optional type annotations, `const`, `var`, assignment, checked signed 64-bit addition, and `+=`. Overflow traps at runtime.
-- Calls, parentheses, and integer, boolean, or string printing via `io.println` with `@bake(std.io)`.
+- Signed and unsigned integers from 8 to 128 bits, pointer-sized integers, `f32`, `f64`, `boolean`, Unicode `char`, and owned UTF-8 `string`. The aliases `int` and `number` mean `i64` and `f64`. Functions can declare `void` or `never` results.
+- Local bindings with optional types, checked integer arithmetic, compound assignment, comparisons, short-circuit logic, bitwise operations, shifts and explicit `as` conversions. See [operator rules](bento/docs/SPEC.md#15-operators).
+- Calls, parentheses, and scalar printing via `io.println` with `@bake(std.io)`.
+- [Classes and methods](bento/examples/counter.b) with private members, `pub`, literal field defaults, constructors, `Self`, and automatic receiver borrowing. Run `nix run ./nix -- run bento/examples/counter.b` to print `11`.
 - Newline or semicolon statement separators and single-line or multiline comments.
 - Boolean conditions, integer comparisons, `if` and `else`, `while`, `loop`, integer ranges in `for`, `break`, `continue`, and early returns.
+
+## Mathematical contracts
+
+[Contract checks](bento/examples/contracts.b) run on function entry and before normal returns. Conditions that mention `result` inspect the return value. A failed check runs `incorrect`, which must return or diverge. See [§8](bento/docs/SPEC.md#8-mathematical-contracts) for the exact rules.
+
+```sh
+nix run ./nix -- run bento/examples/contracts.b
+```
+
+The example prints `4.5`, `0` and `30` on separate lines.
+
+## Editor support
+
+The [Bento language server](lsp/README.md) runs over stdio. It provides compiler diagnostics, completion, hover, go-to-definition and document symbols for `.b` files.
 
 ## Ownership and borrowing
 
@@ -35,7 +51,7 @@ See the [ownership audit](bento/docs/OWNERSHIP_AUDIT.md) for verified behavior, 
 
 Run the [§9 example](bento/examples/ownership.b) with `nix run ./nix -- run bento/examples/ownership.b`. The shared borrow leaves the message available to its owner. The mutable borrow lets `increment` update the caller's integer to `11`.
 
-- Ordinary integer reads copy. Explicit `move` transfers even an integer, making its previous binding unavailable until reinitialized. Owned strings move on assignment, by-value calls, and return. Use `move message` for an explicit transfer or `message.clone()` for an independent copy.
+- Ordinary reads of numbers, characters and booleans copy. Explicit `move` transfers even an integer, making its previous binding unavailable until reinitialized. Owned strings move on assignment, by-value calls, and return. Use `move message` for an explicit transfer or `message.clone()` for an independent copy.
 - A call can take multiple shared references to a binding or one exclusive `ref mut` reference. Only mutable bindings can be borrowed exclusively. A borrow starts when its argument is evaluated and lasts through the call, including subsequent argument evaluation.
 - `io.println(message)` reads the binding without consuming it. Printing `move message` consumes it. Overwriting an owned string releases its old value. Remaining owners are released in reverse declaration order when their block exits, including jumps and returns.
 - Both `"Hello"` and `string.new("Hello")` currently allocate owned UTF-8 strings. The runtime uses NUL-terminated strings. Embedded NULs, escapes, and multiline literals are unsupported.

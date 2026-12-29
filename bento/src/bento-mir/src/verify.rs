@@ -1,7 +1,7 @@
 //! Forward dataflow over MIR basic blocks. A read needs definite initialization.
 //! Cleanup needs possible initialization, and uses a null pointer as a drop flag.
 //! A backward pass determines which reference bindings remain in use.
-use super::{Body, Error, Inst, Mode, Reg, Ty};
+use super::{Body, Error, Inst, Mode, Op, Reg, Ty};
 use anyhow::{Context, Result, bail, ensure};
 use std::collections::{HashMap, HashSet, VecDeque};
 
@@ -84,7 +84,7 @@ fn reference_uses(f: &Body) -> Result<Vec<HashSet<usize>>> {
                 Inst::Branch(_, a, b) => {
                     live[target(a)?].union(&live[target(b)?]).copied().collect()
                 }
-                Inst::Exit(_) | Inst::ReturnRecord(_) => HashSet::new(),
+                Inst::Unreachable | Inst::Exit(_) | Inst::ReturnRecord(_) => HashSet::new(),
                 _ => live[pc + 1].clone(),
             };
             match *inst {
@@ -218,14 +218,33 @@ fn body(f: &Body, functions: &[Body], at: &mut usize) -> Result<()> {
     while let Some(start) = pending.pop_front() {
         let mut slots = incoming[&start].clone();
         let mut regs = Regs::new();
+        let mut guards = Vec::new();
         let mut pc = start;
         loop {
             *at = pc;
             let Some(inst) = f.code.get(pc) else {
+                ensure!(guards.is_empty(), "unterminated guard");
                 ensure!(f.record.is_empty(), "missing record return");
                 finish(f, &slots, &mut regs, f.result)?;
                 break;
             };
+            ensure!(
+                guards.is_empty()
+                    || !matches!(
+                        inst,
+                        Inst::Unreachable
+                            | Inst::Jump(_)
+                            | Inst::Branch(..)
+                            | Inst::Exit(_)
+                            | Inst::ReturnRecord(_)
+                            | Inst::Store(..)
+                            | Inst::Pin(..)
+                            | Inst::End(_)
+                            | Inst::Release(_)
+                            | Inst::Destroy(_)
+                    ),
+                "invalid short circuit region"
+            );
             let mut out = None;
             match *inst {
                 Inst::Label(_) => ensure!(start == pc, "fallthrough into label"),
@@ -246,13 +265,41 @@ fn body(f: &Body, functions: &[Body], at: &mut usize) -> Result<()> {
                     }
                     break;
                 }
+                Inst::Panic(r) => {
+                    consume(&mut regs, r, Ty::String)?;
+                    ensure!(
+                        matches!(f.code.get(pc + 1), Some(Inst::Unreachable)),
+                        "panic must terminate"
+                    );
+                }
+                Inst::Unreachable => break,
                 Inst::Exit(r) => {
+                    ensure!(guards.is_empty(), "unterminated guard");
                     ensure!(f.record.is_empty(), "missing record return");
                     finish(f, &slots, &mut regs, r)?;
                     break;
                 }
                 Inst::Boolean(_) => out = Some(Value(Ty::Boolean)),
-                Inst::Int(_) => out = Some(Value(Ty::Int)),
+                Inst::Literal(t, _) => {
+                    ensure!(t.numeric() || t == Ty::Char, "invalid literal");
+                    out = Some(Value(t))
+                }
+                Inst::StringEqual(args) => {
+                    for (r, borrowed) in args {
+                        if borrowed {
+                            ensure!(
+                                address(&mut regs, r)?.ty == Ty::String,
+                                "expected string loan"
+                            );
+                        } else {
+                            ensure!(
+                                regs.get(&r) == Some(&Value(Ty::String)),
+                                "expected string owner"
+                            );
+                        }
+                    }
+                    out = Some(Value(Ty::Boolean))
+                }
                 Inst::String(_) => out = Some(Value(Ty::String)),
                 Inst::Load(i) | Inst::Take(i) | Inst::Address(i, _) => {
                     let slot = f.slots.get(i).context("unknown slot")?;
@@ -476,8 +523,9 @@ fn body(f: &Body, functions: &[Body], at: &mut usize) -> Result<()> {
                         out = callee.result_ty.map(|ty| returned(0, ty));
                     }
                 }
-                Inst::ReadRef(r) => {
+                Inst::ReadRef(r, t) => {
                     let loan = address(&mut regs, r)?;
+                    ensure!(loan.ty == t, "reference type mismatch");
                     if loan.ty == Ty::String {
                         ensure!(
                             matches!(f.code.get(pc+1),Some(Inst::Print(Ty::String,x)) if *x==pc),
@@ -512,23 +560,48 @@ fn body(f: &Body, functions: &[Body], at: &mut usize) -> Result<()> {
                     finish(f, &slots, &mut regs, None)?;
                     break;
                 }
-                Inst::Discard(r) => {
-                    ensure!(
-                        matches!(
-                            regs.remove(&r),
-                            Some(Address(_) | Value(Ty::Boolean | Ty::Int))
-                        ),
-                        "cannot discard owner"
-                    );
+                Inst::Discard(r) => match regs.remove(&r) {
+                    Some(Address(_)) => (),
+                    Some(Value(t)) if t != Ty::String => (),
+                    _ => bail!("cannot discard owner"),
+                },
+                Inst::Guard(r, _) => {
+                    consume(&mut regs, r, Ty::Boolean)?;
+                    guards.push((regs.clone(), slots.clone()));
                 }
-                Inst::CheckedAdd(a, b) | Inst::Compare(_, a, b) => {
-                    consume(&mut regs, a, Ty::Int)?;
-                    consume(&mut regs, b, Ty::Int)?;
-                    out = Some(Value(if matches!(inst, Inst::Compare(..)) {
-                        Ty::Boolean
-                    } else {
-                        Ty::Int
-                    }));
+                Inst::Join(r) => {
+                    consume(&mut regs, r, Ty::Boolean)?;
+                    let (outer, before) = guards.pop().context("missing guard")?;
+                    ensure!(outer == regs, "short circuit changed enclosing registers");
+                    // Expressions may move values but cannot initialize slots.
+                    for (slot, old) in slots.iter_mut().zip(before) {
+                        slot.live &= old.live;
+                        slot.maybe |= old.maybe;
+                    }
+                    out = Some(Value(Ty::Boolean));
+                }
+                Inst::Unary(op, t, r) => {
+                    ensure!(
+                        matches!(op, Op::Neg | Op::Not | Op::Invert) && op.accepts(t),
+                        "invalid unary operator"
+                    );
+                    consume(&mut regs, r, t)?;
+                    out = Some(Value(t));
+                }
+                Inst::Cast(from, to, r) => {
+                    ensure!(from.can_cast(to), "invalid cast");
+                    consume(&mut regs, r, from)?;
+                    out = Some(Value(to));
+                }
+                Inst::Binary(op, t, a, b) => {
+                    ensure!(
+                        !matches!(op, Op::Neg | Op::Not | Op::Invert | Op::And | Op::Or)
+                            && op.accepts(t),
+                        "invalid binary operator"
+                    );
+                    consume(&mut regs, a, t)?;
+                    consume(&mut regs, b, t)?;
+                    out = Some(Value(if op.comparison() { Ty::Boolean } else { t }));
                 }
                 Inst::Clone(r) => {
                     ensure!(regs.remove(&r) == Some(View), "invalid clone");
@@ -590,7 +663,7 @@ mod tests {
             "immutable binding",
         );
         corrupt(
-            "declare main() { const c = C { n:1 } }\ndeclare class C { n:int; declare drop(self:ref mut Self) {} }",
+            "declare main() { const c = C { n:1 } }\ndeclare class C { pub n:int; declare drop(self:ref mut Self) {} }",
             |f| {
                 for inst in &mut f.code {
                     if let Inst::Destroy(d) = inst {

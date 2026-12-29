@@ -1,7 +1,9 @@
 use bento_ast::*;
 use bento_lexer::Token;
 use chumsky::{input::ValueInput, prelude::*};
-fn parser<'a, I>() -> impl Parser<'a, I, Program, extra::Err<Simple<'a, Token>>>
+fn parser<'a, I>(
+    record_names: std::collections::HashSet<String>,
+) -> impl Parser<'a, I, Program, extra::Err<Simple<'a, Token>>>
 where
     I: ValueInput<'a, Token = Token, Span = Span>,
 {
@@ -16,7 +18,7 @@ where
     let ty = choice((
         just(Int).to("int".to_owned()),
         just(Str).to("string".to_owned()),
-        select! {Id(n)=>n},
+        select! {Id(n)=>match n.as_str() {"i64"=>"int".into(),"number"=>"f64".into(),_=>n}},
     ))
     .map_with(|n, e| (n, e.span()));
     let arguments = lifetime
@@ -29,7 +31,7 @@ where
         .boxed();
     let annotation = just(Colon)
         .ignore_then(borrow.clone().then(lifetime.clone().or_not()).or_not())
-        .then(ty)
+        .then(ty.clone())
         .then(arguments.clone())
         .map(|((spec, name), args)| {
             let (mode, lifetime) = spec.unwrap_or((Mode::Owned, None));
@@ -42,6 +44,7 @@ where
         })
         .boxed();
     let place = name
+        .or(just(ResultValue).map_with(|_, e| ("result".into(), e.span())))
         .then(
             just(Dot)
                 .ignore_then(name)
@@ -95,33 +98,54 @@ where
                 .map(Expr::Clone),
             just(True).to(Expr::Boolean(true)),
             just(False).to(Expr::Boolean(false)),
-            select! {Number(n)=>Expr::Number(n)},
+            select! {Number(n)=>Expr::Number(n),Decimal(n)=>Expr::Decimal(n),Char(c)=>Expr::Char(c)},
+            name.filter(move |(n, _)| n=="Self" || record_names.contains(n))
+                .then_ignore(just(Begin).then(sep.clone()).then(just(End)))
+                .map(|n| Expr::Record(n, vec![])),
             name.then(fields).map(|(n, f)| Expr::Record(n, f)),
-            name.then(args).map(|(n, a)| Expr::Call(n, a)),
+            place.clone().then(args).map(|(n, a)| Expr::Call(n, a)),
             place.clone().map(Expr::Local),
             expr.delimited_by(just(Open), just(Close)),
         ))
         .boxed();
-        let sum = atom
-            .clone()
-            .foldl(just(Plus).ignore_then(atom).repeated(), |a, b| {
-                Expr::Add(Box::new(a), Box::new(b))
-            })
-            .boxed();
-        let cmp = choice((
-            just(Equal).to(Comparison::Eq),
-            just(NotEqual).to(Comparison::Ne),
-            just(Less).to(Comparison::Lt),
-            just(Greater).to(Comparison::Gt),
-            just(Le).to(Comparison::Le),
-            just(Ge).to(Comparison::Ge),
+        let prefix = choice((
+            just(Minus).to(Op::Neg),
+            just(Bang).to(Op::Not),
+            just(Tilde).to(Op::Invert),
         ));
-        sum.clone()
-            .then(cmp.then(sum).or_not())
-            .map(|(a, tail)| match tail {
-                Some((op, b)) => Expr::Compare(op, Box::new(a), Box::new(b)),
-                None => a,
-            })
+        let unary = prefix.repeated()
+            .foldr(atom, |op, a| Expr::Unary(op, Box::new(a)))
+            .boxed();
+        let mut level = unary
+            .foldl(just(As).ignore_then(ty).repeated(), |a, t| Expr::Cast(Box::new(a), t))
+            .boxed();
+        // Build left-associative levels from tightest to loosest.
+        for operators in [
+            vec![(Star, Op::Mul), (Slash, Op::Div), (Percent, Op::Rem)],
+            vec![(Plus, Op::Add), (Minus, Op::Sub)],
+            vec![(Shl, Op::Shl), (Shr, Op::Shr)],
+            vec![(Amp, Op::BitAnd)],
+            vec![(Caret, Op::Xor)],
+            vec![(Pipe, Op::BitOr)],
+            vec![
+                (Equal, Op::Eq), (NotEqual, Op::Ne), (Less, Op::Lt),
+                (Greater, Op::Gt), (Le, Op::Le), (Ge, Op::Ge),
+            ],
+            vec![(And, Op::And)],
+            vec![(Or, Op::Or)],
+        ] {
+            let op = any().try_map(move |token, span| {
+                operators.iter().find(|(t, _)| *t == token)
+                    .map(|x| x.1)
+                    .ok_or_else(|| Simple::new(Some(token.into()), span))
+            });
+            level = level.clone()
+                .foldl(op.then(level).repeated(), |a, (op, b)| {
+                    Expr::Binary(op, Box::new(a), Box::new(b))
+                })
+                .boxed();
+        }
+        level
     })
     .boxed();
     let bind = just(Var)
@@ -131,8 +155,8 @@ where
         .then(annotation.clone().or_not())
         .then(just(Assign).ignore_then(expr.clone()).or_not())
         .map(|(((m, n), t), v)| Statement::Bind(m, n, t, v));
-    let assign = place
-        .then(just(AddAssign).to(true).or(just(Assign).to(false)))
+    let assign = place.clone()
+        .then(select!{ Assign=>None,AddAssign=>Some(Op::Add),SubAssign=>Some(Op::Sub),MulAssign=>Some(Op::Mul),DivAssign=>Some(Op::Div),RemAssign=>Some(Op::Rem)})
         .then(expr.clone())
         .map(|((n, add), v)| Statement::Assign(n, add, v));
     let print = word("io")
@@ -145,7 +169,7 @@ where
         .to_span()
         .then(expr.clone().or_not())
         .map(|(s, v)| Statement::Return(s, v));
-    let call = name
+    let call = place
         .then(
             expr.clone()
                 .separated_by(just(Comma))
@@ -155,6 +179,23 @@ where
         .map(|(n, args)| Statement::Call(n, args));
     let simple = choice((bind, assign, print, ret, call)).boxed();
     let body = recursive(|block| {
+        let conditions = expr
+            .clone()
+            .map_with(|e, extra| (e, extra.span()))
+            .separated_by(sep.clone().at_least(1))
+            .at_least(1)
+            .allow_leading()
+            .allow_trailing()
+            .collect::<Vec<_>>()
+            .delimited_by(just(Begin), just(End));
+        let proof = just(Proof)
+            .to_span()
+            .then(conditions)
+            .then_ignore(sep.clone())
+            .then_ignore(just(Incorrect))
+            .then(block.clone())
+            .map(|((s, c), handler)| Statement::Proof(s, c, handler))
+            .boxed();
         let branch = just(If)
             .ignore_then(expr.clone())
             .then(block.clone())
@@ -185,6 +226,7 @@ where
             .map_with(|b, e| Statement::Jump(e.span(), b));
         choice((
             simple,
+            proof,
             branch,
             repeat,
             range,
@@ -218,7 +260,20 @@ where
         .then(body.clone())
         .map(|((((name, lt), params), result), body)| {
             let lt = lt.unwrap_or_default();
+            let special = result
+                .as_ref()
+                .filter(|t| t.mode == Mode::Owned && t.args.is_empty())
+                .map(|t| t.name.0.as_str());
+            let never = special == Some("never");
+            let result = if never || special == Some("void") {
+                None
+            } else {
+                result
+            };
             Function {
+                never,
+                public: false,
+                owner: None,
                 bounds: lt
                     .iter()
                     .filter_map(|(a, b)| Some((a.clone(), b.clone()?)))
@@ -231,46 +286,71 @@ where
             }
         })
         .boxed();
-    let drop_body = just(Declare)
-        .ignore_then(word("drop"))
-        .then_ignore(just(Open))
-        .then_ignore(word("self"))
-        .then_ignore(just(Colon))
-        .then_ignore(just(Ref))
-        .then_ignore(just(Mut))
-        .then_ignore(word("Self"))
-        .then_ignore(just(Close))
-        .ignore_then(body)
-        .boxed();
-    let fields = just(Pub)
+    let field = just(Pub)
         .or_not()
-        .ignore_then(param)
+        .then(param)
+        .then(just(Assign).ignore_then(expr).or_not())
+        .map(Ok);
+    let method = just(Declare)
+        .ignore_then(just(Pub).or_not())
+        .then(function.clone())
+        .map(|(vis, mut f)| {
+            f.public = vis.is_some();
+            Err(Box::new(f))
+        });
+    let members = field
+        .or(method)
         .separated_by(sep.clone().at_least(1))
-        .at_least(1)
         .allow_leading()
+        .allow_trailing()
         .collect::<Vec<_>>()
+        .delimited_by(just(Begin), just(End))
         .boxed();
     let record = just(Type)
         .to(false)
         .or(word("class").to(true))
         .then(name)
         .then(arguments)
-        .then_ignore(just(Begin))
-        .then(fields)
-        .then(sep.clone().at_least(1).ignore_then(drop_body).or_not())
-        .then_ignore(sep.clone())
-        .then_ignore(just(End))
-        .filter(|((((class, _), _), _), drop)| *class || drop.is_none())
-        .map(|((((_, name), lt), fields), drop)| {
-            (
-                Record {
-                    name,
-                    fields,
-                    lifetimes: lt.unwrap_or_default(),
-                    destructor: None,
-                },
-                drop,
-            )
+        .then(members)
+        .map(|(((class, name), lt), members)| {
+            let mut r = Record {
+                class,
+                name,
+                fields: vec![],
+
+                lifetimes: lt.unwrap_or_default(),
+                destructor: None,
+            };
+            let mut methods = vec![];
+            for member in members {
+                match member {
+                    Ok(((vis, field), default)) => {
+                        r.fields.push(Field {
+                            name: field.0,
+                            annotation: field.1,
+                            public: vis.is_some() || !class,
+                            default,
+                        });
+                    }
+                    Err(f) => methods.push(*f),
+                }
+            }
+            // Even a fieldless class needs a place for loans and drop state.
+            if class && r.fields.is_empty() {
+                let span = r.name.1;
+                r.fields.push(Field {
+                    name: ("$unit".into(), span),
+                    annotation: Annotation {
+                        name: ("boolean".into(), span),
+                        mode: Mode::Owned,
+                        lifetime: None,
+                        args: vec![],
+                    },
+                    public: false,
+                    default: Some(Expr::Boolean(false)),
+                });
+            }
+            (r, methods)
         })
         .boxed();
     let item = just(Declare)
@@ -298,26 +378,24 @@ where
             };
             for item in items {
                 match item {
-                    Ok((mut r, drop)) => {
-                        if let Some(body) = drop {
-                            let span = r.name.1;
-                            r.destructor = Some(p.functions.len());
-                            p.functions.push(Function {
-                                name: (format!("$drop_{}", r.name.0), span),
-                                lifetimes: vec![],
-                                bounds: vec![],
-                                params: vec![(
-                                    ("self".into(), span),
-                                    Annotation {
-                                        name: r.name.clone(),
-                                        mode: Mode::Exclusive,
-                                        lifetime: None,
-                                        args: vec![],
-                                    },
-                                )],
-                                result: None,
-                                body,
-                            });
+                    Ok((mut r, methods)) => {
+                        for mut f in methods {
+                            if f.name.0 == "drop" {
+                                r.destructor = Some(p.functions.len());
+                            }
+                            f.owner = Some(r.name.0.clone());
+                            f.name.0 = format!("{}.{}", r.name.0, f.name.0);
+                            for t in f
+                                .params
+                                .iter_mut()
+                                .map(|(_, t)| t)
+                                .chain(f.result.iter_mut())
+                            {
+                                if t.name.0 == "Self" {
+                                    t.name.0 = r.name.0.clone();
+                                }
+                            }
+                            p.functions.push(f);
                         }
                         p.records.push(r)
                     }
@@ -331,7 +409,21 @@ where
 pub fn parse(source: &str) -> Result<Program, Error> {
     let tokens = bento_lexer::lex(source)?;
     let eof = (source.len()..source.len()).into();
-    parser()
+    // Distinguish an empty initializer from an empty block after a condition.
+    let record_names = tokens
+        .windows(2)
+        .filter_map(|pair| {
+            let (Token::Id(name), _) = &pair[1] else {
+                return None;
+            };
+            match &pair[0].0 {
+                Token::Type => Some(name.clone()),
+                Token::Id(keyword) if keyword == "class" => Some(name.clone()),
+                _ => None,
+            }
+        })
+        .collect();
+    parser(record_names)
         .parse(tokens.as_slice().map(eof, |(t, s)| (t, s)))
         .into_result()
         .map_err(|errors| {

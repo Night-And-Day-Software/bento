@@ -14,6 +14,22 @@
       });
 
       packages = eachSystem (pkgs: {
+        bento-lsp = pkgs.rustPlatform.buildRustPackage {
+          pname = "bento-lsp";
+          version = "0.1.0";
+          src = pkgs.lib.fileset.toSource {
+            root = ../.;
+            fileset = pkgs.lib.fileset.unions [
+              ../bento/Cargo.toml ../bento/src
+              ../lsp/Cargo.toml ../lsp/Cargo.lock ../lsp/src ../lsp/tests
+            ];
+          };
+          cargoRoot = "lsp";
+          buildAndTestSubdir = "lsp";
+          cargoLock.lockFile = ../lsp/Cargo.lock;
+          buildType = "debug";
+        };
+
         default = pkgs.rustPlatform.buildRustPackage {
           pname = "bento";
           version = "0.1.0";
