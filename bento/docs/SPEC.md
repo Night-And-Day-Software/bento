@@ -193,7 +193,7 @@ The handler sees parameters. It cannot use `result` or body locals. Every path m
 
 ### Compile-time checks
 
-Import `std.compile` for checks that must pass before code generation. See the [runnable example](../examples/compile.b).
+Import `std.compile` for hybrid proofs and strictly compile-time assertions. See the [runnable example](../examples/compile.b).
 
 ```bento
 @bake(std.compile)
@@ -204,7 +204,7 @@ declare main() {
 }
 ```
 
-`compile.prevent()` takes no arguments and must be the sole statement in the `incorrect` handler of a leading proof. This makes the whole proof static. An ordinary handler keeps the runtime behavior above.
+`compile.prevent()` takes no arguments and must be the sole statement in the `incorrect` handler of a leading proof. This selects hybrid checking for that function. Ordinary handlers such as `return 0` and `panic("invalid input")` keep the runtime behavior above.
 
 ```bento
 @bake(std.compile)
@@ -215,16 +215,18 @@ declare testProofChecker(a:int):int {
 }
 
 declare main() {
-    testProofChecker(5)
-    -- testProofChecker(0) would reject the entire program at this call.
+    testProofChecker(5)       -- Proven true, no runtime check
+    var value = 2
+    testProofChecker(value)   -- Checked on entry at runtime
+    -- testProofChecker(0) would stop compilation before main runs.
 }
 ```
 
-A static proof can read owned `int` and `boolean` parameters. The compiler checks each condition that mentions parameters at every resolved call. Each referenced argument must be a constant expression. Other arguments may be runtime values. A false or unprovable condition stops compilation before any call executes. The compiler validates condition types even for unused functions and evaluates parameter-free conditions at the declaration.
+Bento checks each precondition independently. A known false condition rejects the program at the call site, or at the declaration for a condition independent of arguments. A known true condition emits no runtime check. A condition the compiler cannot decide runs on entry, after evaluating each argument once. A failed runtime check panics before the function body runs. Conditions that mention `result` run before each normal return. Use a regular `incorrect` handler to provide a fallback value or a custom panic message.
 
-`compile.assert(condition, "message")` is a standalone statement. A false condition reports the supplied string literal. These checks run during module resolution, including in unused functions and runtime branches, before generic specialization. The test inclusion rules in [§18](#18-testing) apply. Successful checks emit no runtime calls.
+Static evaluation covers owned `int` and `boolean` parameters, literals, parentheses, unary `!` and `-`, checked integer arithmetic (`+`, `-`, `*`, `/`, `%`), comparisons, boolean equality and short-circuit `&&` and `||`. Call arguments can use previously initialized `const` bindings whose values can be computed with these operations. Mutable bindings and results of function calls are treated as runtime inputs. Other valid contract expressions, such as floating-point comparisons, use runtime checks. Type errors and impure proof conditions remain compile errors.
 
-Both forms require a constant boolean. The bootstrap accepts boolean and `int` literals, parentheses, unary `!` and `-`, checked integer arithmetic (`+`, `-`, `*`, `/`, `%`), comparisons, boolean equality and short-circuit `&&` and `||`. Both operands must be well typed. Only static proofs can reference parameters. Neither form supports `result`, local bindings (including `const`), calls or casts. Use an ordinary runtime contract for input-dependent checks.
+`compile.assert(condition, "message")` is a standalone statement. It requires a constant boolean expression using the literal operations above. A false condition reports the supplied string literal. Parameters and local bindings are unavailable because the compiler evaluates these assertions during module resolution, including in unused functions and runtime branches. The test inclusion rules in [§18](#18-testing) apply.
 
 ## 9. Ownership and borrowing
 

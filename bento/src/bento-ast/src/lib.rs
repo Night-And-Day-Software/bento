@@ -214,7 +214,7 @@ pub enum Mode {
 #[derive(Clone)]
 pub struct Function {
     /// Parameter-dependent compile.prevent conditions retained for call checking.
-    pub static_conditions: Vec<Expr>,
+    pub hybrid_conditions: Vec<(Expr, Span)>,
     pub test: Option<String>,
     pub generics: Vec<TypeParam>,
     pub never: bool,

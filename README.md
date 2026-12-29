@@ -14,7 +14,7 @@ bento run bento/examples/mvp.b
 
 The program prints `35`. Enter this shell once and keep running `bento` as you edit files. Nix builds or reuses the compiler on shell entry. Each subsequent invocation uses that same binary, even when you edit examples that are also compiler test inputs. Re-enter after changing compiler sources. Use `nix develop ./nix` for Rust compiler development.
 
-Try `bento run bento/examples/compile.b` for [compile-time proofs and assertions](bento/docs/SPEC.md#compile-time-checks). To keep a compiler across shell sessions and save the native executable, run these commands from the repository root.
+Try `bento run bento/examples/compile.b` for [hybrid proofs and compile-time assertions](bento/docs/SPEC.md#compile-time-checks). To keep a compiler across shell sessions and save the native executable, run these commands from the repository root.
 
 ```sh
 nix build ./nix

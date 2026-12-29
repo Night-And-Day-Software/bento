@@ -279,22 +279,15 @@ impl Namespace {
         for t in f.params.iter_mut().map(|(_, t)| t).chain(&mut f.result) {
             self.name(&mut t.name, false)?;
         }
-        // A static contract occupies the same leading slot as a runtime proof.
-        if let Some(Statement::Proof(_, conditions, handler)) = f.body.first()
+        // A hybrid contract occupies the same leading slot as a runtime proof.
+        if let Some(Statement::Proof(_, _, handler)) = f.body.first()
             && let [Statement::Call((name, site), args)] = handler.as_slice()
             && self.path(name, *site, true)? == "#prevent"
         {
             if !args.is_empty() {
                 return Err((*site, "compile.prevent expects no arguments".into()));
             }
-            for (expr, span) in conditions {
-                if compile::depends_on_parameters(expr, *span, &f.params)? {
-                    f.static_conditions.push(expr.clone());
-                } else {
-                    compile::require(expr, *span, "compile.prevent: proof failed")?;
-                }
-            }
-            f.body[0] = Statement::Block(vec![]);
+            compile::prepare(f)?;
         }
         self.block(&mut f.body)
     }

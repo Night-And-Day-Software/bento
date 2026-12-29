@@ -54,7 +54,7 @@ For Bento projects the compiler already provides templates. From the repository 
 
 The server indexes open buffers, including identifiers in interpolation. It recognizes declarations, parameters and simple receivers. Direct local imports such as `@bake(tools.arithmetic as calc)` and `@bake("utils.b")` resolve public declarations from an open buffer or a file up to 2 MB. Folder, selective and package imports, lexical shadowing and generic inference have limited or no support. The `declare pub fn` snippet inserts `declare pub name(...)` following Bento syntax. Select text and type `<` to surround it for generics. Angle brackets do not auto-close during comparisons.
 
-Live checks cover delimiters, unfinished comments and literals, and missing declaration names. For full compiler diagnostics including ownership and static proofs, set `bento.serverPath` to the absolute path of the [Rust language server](../lsp/README.md). It replaces the bundled server and has its own feature set. Clear the setting to restore TypeScript signature help.
+Live checks cover delimiters, unfinished comments and literals, and missing declaration names. For full compiler diagnostics including ownership and hybrid proofs, set `bento.serverPath` to the absolute path of the [Rust language server](../lsp/README.md). It replaces the bundled server and has its own feature set. Clear the setting to restore TypeScript signature help.
 
 ## Extension host test
 

@@ -198,7 +198,7 @@ impl Loader<'_> {
                 line += source[previous..test.span.start].matches('\n').count();
                 previous = test.span.start;
                 let mut f = syntax::Function {
-                    static_conditions: vec![],
+                    hybrid_conditions: vec![],
                     test: Some(test.label.unwrap_or_else(|| format!("line {line}"))),
                     name: (format!("$test{}", test.span.start), test.span),
                     public: false,

@@ -43,7 +43,7 @@ export const snippets = {
 // Native modules have signatures but no navigable Bento source.
 export const nativeModules = new Map([
   ['std.compile', [
-    '--- Stop compilation if the leading proof fails. Use alone in incorrect.',
+    '--- Reject known failures at compile time and panic if a runtime check fails. Use alone in incorrect.',
     'declare pub prevent()',
     '--- Check a constant boolean at compile time and report the literal message on failure.',
     'declare pub assert(condition:boolean, message:string)'

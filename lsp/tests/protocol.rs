@@ -312,7 +312,7 @@ fn static_proof_diagnostic_tracks_the_failing_call() {
     let replies = session(vec![
         request(1, "initialize", 0, 0),
         open(source),
-        json!({"jsonrpc":"2.0","method":"textDocument/didChange","params":{"textDocument":{"uri":URI,"version":2},"contentChanges":[{"text":source.replace("check(0)", "check(1)")} ]}}),
+        json!({"jsonrpc":"2.0","method":"textDocument/didChange","params":{"textDocument":{"uri":URI,"version":2},"contentChanges":[{"text":source.replace("check(0)", "var n = 1; check(n)")} ]}}),
         request(2, "shutdown", 0, 0),
         exit(),
     ]);

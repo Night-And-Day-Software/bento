@@ -273,7 +273,7 @@ fn compile_time_contracts() {
         );
     }
     fs::write(&path, "@bake(std.compile.{prevent as stop})\ndeclare f(x:int){proof { x>0 } incorrect {stop()}}\ndeclare main(){var x = 1; f(x)}").unwrap();
-    reject(&path, "constant boolean");
+    run(&path, "");
 }
 
 #[test]
@@ -326,5 +326,97 @@ declare pub guard(flag:boolean, x:int, ignored:int) {
     call("true, 0");
     reject(&path, "proof failed");
     call("true, n");
-    reject(&path, "cannot prove");
+    run(&path, "");
+}
+
+#[test]
+fn hybrid_contracts_evaluate_arguments_once_and_guard_returns() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("main.b");
+    let source = r#"@bake(std.compile)
+@bake(std.io)
+declare next(n:ref mut int):int {
+    n += 1
+    return n
+}
+declare checked(n:int):int {
+    proof { n != 0; 12 / n > 0; result == n } incorrect { compile.prevent() }
+    if n == 2 { return 3 }
+    return n
+}
+declare main() {
+    var count = 4
+    io.println(checked(5))
+    io.println(checked(next(ref mut count)))
+    io.println(count)
+}"#;
+    fs::write(&path, source).unwrap();
+    run(&path, "5\n5\n5\n");
+    for start in ["-1", "1"] {
+        fs::write(
+            &path,
+            source.replace("count = 4", &format!("count = {start}")),
+        )
+        .unwrap();
+        assert!(invoke("check", &path).status.success());
+        let out = invoke("run", &path);
+        let error = String::from_utf8_lossy(&out.stderr);
+        assert!(!out.status.success());
+        assert!(
+            error.contains("compile.prevent: proof failed for 'checked'"),
+            "{error}"
+        );
+    }
+}
+
+#[test]
+fn hybrid_conditions_keep_short_circuit_and_type_checks() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("main.b");
+    let write = |proof: &str, args: &str| {
+        fs::write(&path, format!("@bake(std.compile)\ndeclare f(flag:boolean, n:int) {{ proof {{ {proof} }} incorrect {{ compile.prevent() }} }}\ndeclare main() {{ var b = true; f({args}) }}")).unwrap();
+    };
+    write("flag || 1 / n > 0", "b, 0");
+    run(&path, "");
+    write("flag; n != 0", "b, 0");
+    reject(&path, "proof failed");
+    write("n + 1", "b, 1");
+    reject(&path, "boolean");
+    write("flag || f(true, 1)", "b, 1");
+    reject(&path, "side-effect-free");
+    fs::write(
+        &path,
+        "@bake(std.compile)\ndeclare main() { var b = true; compile.assert(b, \"strict\") }",
+    )
+    .unwrap();
+    reject(&path, "constant boolean");
+}
+
+#[test]
+fn hybrid_proofs_distinguish_known_and_dynamic_bindings() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("main.b");
+    let source = r#"@bake(std.compile)
+declare guard(x:int, y:number) {
+    proof { x != 0; y > 0.0 } incorrect { compile.prevent() }
+}
+declare main() {
+    const one = 1
+    const zero = one - 1
+    guard(zero, 1.0)
+}"#;
+    fs::write(&path, source).unwrap();
+    reject(&path, "proof failed");
+    fs::write(&path, source.replace("guard(zero, 1.0)", "guard(one, 1.0)")).unwrap();
+    run(&path, "");
+    for changed in [
+        source.replace("const zero", "var zero"),
+        source.replace("guard(zero, 1.0)", "guard(one, 0.0)"),
+    ] {
+        fs::write(&path, changed).unwrap();
+        assert!(invoke("check", &path).status.success());
+        let output = invoke("run", &path);
+        assert!(!output.status.success());
+        assert!(String::from_utf8_lossy(&output.stderr).contains("proof failed for 'guard'"));
+    }
 }

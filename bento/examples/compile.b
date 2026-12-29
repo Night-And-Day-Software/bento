@@ -14,6 +14,9 @@ declare main() {
     }
     compile.assert(6 * 7 == 42, "Unexpected product")
     io.println(testProofChecker(5))
+    -- This value is checked when the program runs.
+    var value = 2
+    io.println(testProofChecker(value))
     -- Uncommenting this call stops compilation before anything prints.
     -- io.println(testProofChecker(0))
     io.println("Checks passed")

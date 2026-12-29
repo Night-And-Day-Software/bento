@@ -11,6 +11,7 @@ mod propagate;
 use bento_ast::{self as syntax, Annotation, Error, Expr, Mode, Name, Op, Span, Statement, Ty};
 use std::collections::{HashMap, HashSet};
 
+#[derive(Clone)]
 pub struct Function {
     pub test: Option<String>,
     pub never: bool,
@@ -31,6 +32,7 @@ pub struct Destructor {
     pub len: usize,
     pub function: usize,
 }
+#[derive(Clone)]
 pub struct Slot {
     pub embedded: bool,
     pub rebind: bool,
@@ -128,7 +130,16 @@ fn instantiate(p: &syntax::Program, t: &Annotation, layout: &Layout) -> Result<L
         .collect())
 }
 
+// A checked entry has the same signature as the original function.
+struct Callee<'a> {
+    id: usize,
+    definition: &'a syntax::Function,
+}
+
+type CheckedEntries = HashMap<(usize, Vec<usize>), usize>;
+
 struct Context<'a> {
+    checked: std::cell::RefCell<CheckedEntries>,
     program: &'a syntax::Program,
     functions: HashMap<String, usize>,
     layouts: HashMap<String, Layout>,
@@ -203,6 +214,7 @@ struct Scope<'a> {
     paths: Vec<String>,
     cx: &'a Context<'a>,
     locals: HashMap<String, usize>,
+    constants: HashMap<usize, modules::compile::Constant>,
     types: HashMap<String, (String, Mode)>,
     slots: Vec<Slot>,
     result: Option<Ty>,
@@ -222,7 +234,7 @@ fn expect(expected: Ty, actual: Ty, s: Span) -> Result<()> {
 fn scalar_name(t: Ty) -> String {
     t.name().into()
 }
-impl Scope<'_> {
+impl<'a> Scope<'a> {
     fn collect_drops(&mut self, name: &str, base: usize, path: &str) {
         let Some(r) = self.cx.program.records.iter().find(|r| r.name.0 == name) else {
             return;
@@ -388,7 +400,7 @@ impl Scope<'_> {
         };
         Ok((id, arg))
     }
-    fn call(&self, n: &Name, args: &[Expr]) -> Result<(usize, Vec<Value>, Option<Ty>, Mode)> {
+    fn call(&self, n: &Name, args: &[Expr]) -> Result<(Callee<'a>, Vec<Value>, Option<Ty>, Mode)> {
         let (id, receiver) = self.target(n)?;
         let f = &self.cx.program.functions[id];
         let args = receiver.iter().chain(args).collect::<Vec<_>>();
@@ -422,7 +434,15 @@ impl Scope<'_> {
             }
             values.append(&mut pack);
         }
-        modules::compile::check_call(f, &args, n.1)?;
+        let pending = modules::compile::check_call(self, f, &args, n.1)?;
+        // Share one checked entry for calls with the same unresolved conditions.
+        let id = if pending.is_empty() {
+            id
+        } else {
+            let mut entries = self.cx.checked.borrow_mut();
+            let next = self.cx.program.functions.len() + entries.len();
+            *entries.entry((id, pending)).or_insert(next)
+        };
         let ty = f
             .result
             .as_ref()
@@ -430,7 +450,7 @@ impl Scope<'_> {
             .transpose()?
             .flatten();
         Ok((
-            id,
+            Callee { id, definition: f },
             values,
             ty,
             f.result.as_ref().map_or(Mode::Owned, |t| t.mode),
@@ -605,8 +625,8 @@ impl Scope<'_> {
                         vec![Value::Binary(op, t, Box::new(lhs), Box::new(v))],
                     ));
                 }
-                let (id, args, ty, m) = self.call(n, args)?;
-                if let Some(t) = &self.cx.program.functions[id].result
+                let (Callee { id, definition }, args, ty, m) = self.call(n, args)?;
+                if let Some(t) = &definition.result
                     && ty.is_none()
                 {
                     let name = t.name.0.clone();
@@ -823,7 +843,22 @@ impl Scope<'_> {
                     if init.is_none() && mode != Mode::Owned {
                         return Err((n.1, "reference requires initializer".into()));
                     }
+                    // Key immutable values by slot, so leaving a scope cannot
+                    // leak a constant into a later binding with the same name.
+                    let constant = if !*m
+                        && mode == Mode::Owned
+                        && matches!(name.0.as_str(), "int" | "boolean")
+                    {
+                        expr.as_ref().and_then(|e| self.constant(e, n.1).ok())
+                    } else {
+                        None
+                    };
                     let ids = self.bind(n, &name, mode, *m)?;
+                    if let Some(value) =
+                        constant.filter(|c| !matches!(c, modules::compile::Constant::Unknown))
+                    {
+                        self.constants.insert(ids[0], value);
+                    }
                     actions.push(Action::Declare(ids.clone(), init.is_some()));
                     if let Some((ty, actual, values)) = init {
                         if ty != name.0 || actual != mode {
@@ -999,10 +1034,10 @@ impl Scope<'_> {
                     actions.push(Action::Panic(value));
                 }
                 Statement::Call(n, args) => {
-                    let (i, a, t, m) = self.call(n, args)?;
-                    if self.cx.program.functions[i].never {
+                    let (Callee { id: i, definition }, a, t, m) = self.call(n, args)?;
+                    if definition.never {
                         actions.push(Action::Diverge(i, a));
-                    } else if let Some(ann) = &self.cx.program.functions[i].result
+                    } else if let Some(ann) = &definition.result
                         && t.is_none()
                     {
                         let temp = (format!("$discard{}", self.slots.len()), n.1);
@@ -1109,6 +1144,7 @@ pub fn resolve_module(p: &syntax::Program, require_main: bool) -> Result<Vec<Fun
     }
     enums::validate(p, &layouts)?;
     let mut cx = Context {
+        checked: Default::default(),
         program: p,
         functions: HashMap::new(),
         layouts,
@@ -1159,6 +1195,7 @@ pub fn resolve_module(p: &syntax::Program, require_main: bool) -> Result<Vec<Fun
     // A suite supplies its own native entry point. Keep main callable as a helper.
     let suite = p.functions.iter().any(|f| f.test.is_some());
     let mut functions = vec![];
+    let mut checks = vec![];
     for f in &p.functions {
         let span = f.name.1;
         let result = f
@@ -1180,6 +1217,7 @@ pub fn resolve_module(p: &syntax::Program, require_main: bool) -> Result<Vec<Fun
             record: record.clone(),
             cx: &cx,
             locals: HashMap::new(),
+            constants: HashMap::new(),
             types: HashMap::new(),
             slots: vec![],
             result,
@@ -1297,6 +1335,20 @@ pub fn resolve_module(p: &syntax::Program, require_main: bool) -> Result<Vec<Fun
             }
         }
         let params = scope.slots.len();
+        // Resolve against the callee's parameter slots, before any body locals.
+        // This keeps argument evaluation and ownership transfers single-use.
+        let mut preconditions = vec![];
+        for (expr, site) in &f.hybrid_conditions {
+            let (ty, condition) = scope.scalar(expr, *site)?;
+            expect(Ty::Boolean, ty, *site)?;
+            let message = modules::compile::failure(&f.name.0);
+            preconditions.push(Action::Check(
+                condition,
+                vec![Action::Panic(Value::String(message))],
+                *site,
+            ));
+        }
+        checks.push(preconditions);
         let body = if let Some(action) = heap::intrinsic(f, &cx)? {
             vec![action]
         } else {
@@ -1318,6 +1370,18 @@ pub fn resolve_module(p: &syntax::Program, require_main: bool) -> Result<Vec<Fun
             body,
             span,
         });
+    }
+    // Materialize after resolving forward calls and recursion. The original
+    // body stays free of checks, even in a program mixing both call kinds.
+    let mut entries: Vec<_> = cx.checked.into_inner().into_iter().collect();
+    entries.sort_unstable_by_key(|(_, id)| *id);
+    for ((source, pending), id) in entries {
+        debug_assert_eq!(id, functions.len());
+        let mut checked = functions[source].clone();
+        checked
+            .body
+            .splice(0..0, pending.into_iter().map(|i| checks[source][i].clone()));
+        functions.push(checked);
     }
     Ok(functions)
 }

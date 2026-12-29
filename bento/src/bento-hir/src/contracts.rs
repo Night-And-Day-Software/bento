@@ -3,7 +3,7 @@ use super::*;
 
 // Visit both sides even when the left already mentions the result. Purity is
 // checked statically, including operands that may short-circuit at runtime.
-fn mentions_result(e: &Expr, span: Span) -> Result<bool> {
+pub(super) fn mentions_result(e: &Expr, span: Span) -> Result<bool> {
     match e {
         Expr::Local((name, _)) => Ok(name == "result" || name.starts_with("result.")),
         Expr::Number(_) | Expr::Decimal(_) | Expr::Char(_) | Expr::Boolean(_) | Expr::String(_) => {

@@ -521,7 +521,7 @@ where
                     result
                 };
                 Function {
-                    static_conditions: vec![],
+                    hybrid_conditions: vec![],
                     test: None,
                     generics,
                     never,
