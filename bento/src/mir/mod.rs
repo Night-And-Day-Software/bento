@@ -6,6 +6,9 @@ use crate::hir::{Action, Destructor, Function, Slot, Value};
 use std::collections::HashSet;
 pub type Reg = usize;
 pub enum Inst {
+    RawLoad(Ty, Reg),
+    RawStore(Ty, Reg, Reg),
+    Offset(Ty, Reg, Reg),
     Heap(crate::hir::HeapOp, Vec<Ty>),
     InactiveOwner(Ty),
     Format(Ty, crate::ast::Format, Reg),
@@ -128,6 +131,15 @@ impl Builder<'_> {
     }
     fn expr(&mut self, v: &Value) -> Reg {
         match v {
+            Value::RawLoad(t, p) => {
+                let r = self.expr(p);
+                self.emit(Inst::RawLoad(*t, r))
+            }
+            Value::Offset(t, p, i) => {
+                let a = self.expr(p);
+                let b = self.expr(i);
+                self.emit(Inst::Offset(*t, a, b))
+            }
             Value::Transfer(i, s) => self.at(Inst::Transfer(*i), *s),
             Value::Local(i, s) if !self.f.slots[*i].ty.is_owner() => self.at(Inst::Load(*i), *s),
             Value::Local(i, s) | Value::Move(i, s) => self.at(Inst::Take(*i), *s),
@@ -214,6 +226,11 @@ impl Builder<'_> {
                 return Err((self.f.span, "unreachable statement".into()));
             }
             match action {
+                Action::RawStore(t, p, v) => {
+                    let a = self.expr(p);
+                    let b = self.expr(v);
+                    self.emit(Inst::RawStore(*t, a, b));
+                }
                 Action::Heap(op, layout) => {
                     self.emit(Inst::Heap(*op, layout.clone()));
                     terminated = true;

@@ -209,7 +209,7 @@ pub fn cast(
     to: Ty,
     v: Value,
 ) -> Result<Value> {
-    if from == to {
+    if from == to || from.pointer() || to.pointer() {
         return Ok(v);
     }
     if from.float() && to.float() {

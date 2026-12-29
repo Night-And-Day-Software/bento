@@ -350,7 +350,24 @@ fn body(f: &Body, functions: &[Body], at: &mut usize) -> Result<()> {
                     ensure!(t.is_owner(), "invalid inactive owner");
                     out = Some(Value(t));
                 }
-                Inst::CString(_) => out = Some(Value(Ty::CStr)),
+                Inst::CString(_) => out = Some(Value(Ty::parse("cstr").unwrap())),
+                Inst::RawLoad(t, a) | Inst::RawStore(t, a, _) | Inst::Offset(t, a, _) => {
+                    let Ty::Ptr(p) = t else {
+                        bail!("expected raw pointer")
+                    };
+                    consume(&mut regs, a, t)?;
+                    match f.code[pc] {
+                        Inst::RawStore(_, _, r) => {
+                            ensure!(p.mutable, "write through const pointer");
+                            consume(&mut regs, r, p.element)?
+                        }
+                        Inst::Offset(_, _, r) => {
+                            consume(&mut regs, r, Ty::Usize)?;
+                            out = Some(Value(t))
+                        }
+                        _ => out = Some(Value(p.element)),
+                    }
+                }
                 Inst::String(_) => out = Some(Value(Ty::String)),
                 Inst::Load(i) | Inst::Take(i) | Inst::Address(i, _) => {
                     let slot = f.slots.get(i).context("unknown slot")?;

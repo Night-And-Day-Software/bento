@@ -16,11 +16,13 @@ export const keywords: Record<string, string> = {
   ref: 'Borrow a value.', mut: 'Make a borrow exclusive and writable.',
   true: 'Boolean true.', false: 'Boolean false.', none: 'Absent Option value.',
   as: 'Convert a value or rename an import.', unsafe: 'Introduce unchecked operations.',
+  ptr_offset: 'Advance a raw pointer by a usize count of elements inside unsafe.',
   extern: 'Declare a foreign function.', test: 'Declare a test block.',
   '@bake': 'Import a module at compile time.'
 }
 export const types: Record<string, string> = {
   int: 'Alias for i64.', number: 'Alias for f64.', boolean: 'A truth value.',
+  ptr: 'Raw pointer to a numeric scalar. Dereference in an unsafe block.',
   cstr: 'Read-only C byte pointer.', char: 'One Unicode scalar.', string: 'Owned UTF-8 text.', void: 'No return value.',
   never: 'A function that cannot return.', Option: 'Some(value) or None.',
   Result: 'Ok(value) or Err(error).', List: 'Growable buffer of elements.', Box: 'Owned heap value.'

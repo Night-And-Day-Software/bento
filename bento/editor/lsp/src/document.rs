@@ -57,7 +57,7 @@ fn range(text: &str, s: Span) -> Value {
     json!({"start":position(text,s.start),"end":position(text,s.end)})
 }
 
-const WORDS: &str = "declare extern unsafe test pub type class struct impl enum trait match case const var return if else for in while loop break continue move ref mut self Self true false proof incorrect result as panic void never number i64 Box List Option Result Some None none Ok Err";
+const WORDS: &str = "declare extern unsafe ptr ptr_offset cstr test pub type class struct impl enum trait match case const var return if else for in while loop break continue move ref mut self Self true false proof incorrect result as panic void never number i64 Box List Option Result Some None none Ok Err";
 fn help(name: &str) -> Option<&'static str> {
     Some(match name {
         "Option" => "Option<T> contains Some(value) or None.",

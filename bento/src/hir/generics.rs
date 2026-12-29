@@ -535,6 +535,21 @@ impl Expansion<'_> {
         types: &Types,
         hint: Option<&str>,
     ) -> Result<Option<String>> {
+        if matches!(n.0.as_str(), "#load" | "#store" | "ptr_offset") {
+            let Some((ptr, rest)) = args.split_first_mut() else {
+                return Err((n.1, "expected a pointer".into()));
+            };
+            let ty = self.expr(ptr, locals, types, None)?;
+            for arg in rest {
+                self.expr(arg, locals, types, None)?;
+            }
+            if n.0 == "#load"
+                && let Some(Ty::Ptr(p)) = ty.as_deref().and_then(Ty::parse)
+            {
+                return Ok(Some(p.element.name().into()));
+            }
+            return Ok(ty);
+        }
         if matches!(n.0.as_str(), "#render" | "#interpolate") {
             for arg in args {
                 self.expr(arg, locals, types, None)?;

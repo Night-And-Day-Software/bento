@@ -33,29 +33,45 @@ declare print_i128(value: i128) {
 declare println(value: int) { print_i128(value as i128) }
 declare print_unsigned(value: u64) { print_u128(value as u128) }
 
--- Bento char values have already been checked for Unicode scalar validity.
-declare print_char(code: u64) {
+-- The compiler has already rejected invalid Unicode scalars.
+declare encode(code: u64, dst: ptr<mut u8>) -> usize {
     unsafe {
         if code < 128 {
-            putchar(code as i32)
-        } else {
-            if code < 2048 {
-                putchar((192 | (code >> 6)) as i32)
-            } else {
-                if code < 65536 {
-                    putchar((224 | (code >> 12)) as i32)
-                } else {
-                    putchar((240 | (code >> 18)) as i32)
-                    continuation(code >> 12)
-                }
-                continuation(code >> 6)
-            }
-            continuation(code)
+            *dst = code as u8
+            return 1
         }
-        putchar(10)
+        var length: usize = 2
+        var lead: u64 = 192
+        if code >= 2048 {
+            length = 3
+            lead = 224
+        }
+        if code >= 65536 {
+            length = 4
+            lead = 240
+        }
+        var bits = code
+        var index = length - 1
+        while index != 0 {
+            *ptr_offset(dst, index) = (128 | (bits & 63)) as u8
+            bits = bits >> 6
+            index -= 1
+        }
+        *dst = (lead | bits) as u8
+        return length
     }
 }
 
-declare continuation(code: u64) {
-    unsafe { putchar((128 | (code & 63)) as i32) }
+declare print_char(code: u64) {
+    unsafe {
+        const temp = allocate(4)
+        const length = encode(code, temp)
+        var i: usize = 0
+        while i < length {
+            putchar(*ptr_offset(temp, i) as i32)
+            i += 1
+        }
+        free(temp)
+        putchar(10)
+    }
 }

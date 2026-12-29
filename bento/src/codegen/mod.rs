@@ -13,6 +13,21 @@ use cranelift_module::{DataDescription, Linkage, Module, default_libcall_names};
 use cranelift_object::{ObjectBuilder, ObjectModule};
 use numeric::{abi, helper, native};
 
+// Trace executables supply an allocation observer. Production builds have no
+// dependency on the test harness.
+#[cfg(test)]
+macro_rules! runtime_events {
+    () => {
+        r#"declare extern "C" runtime_event(event: int, text: cstr)"#
+    };
+}
+#[cfg(not(test))]
+macro_rules! runtime_events {
+    () => {
+        "declare runtime_event(event: int, text: cstr) {}"
+    };
+}
+
 pub fn object(program: &mir::Program) -> Result<Vec<u8>> {
     object_with_options(program, false)
 }
@@ -29,10 +44,18 @@ pub fn object_with_options(program: &mir::Program, optimize: bool) -> Result<Vec
     let mut module = ObjectModule::new(ObjectBuilder::new(isa, "bento", default_libcall_names())?);
     emit(&mut module, program, false)?;
     // The runtime has its own function indices and cannot see user declarations.
-    let runtime = crate::parser::parse(include_str!("../../libraries/std/io.b"))
-        .and_then(|p| crate::hir::resolve_module(&p, false))
-        .and_then(mir::check)
-        .map_err(|(span, msg)| anyhow!("runtime io.b at {span:?}: {msg}"))?;
+    let runtime = crate::parser::parse(concat!(
+        include_str!("../../libraries/std/io.b"),
+        include_str!("../../libraries/std/memory.b"),
+        include_str!("../../libraries/std/storage.b"),
+        include_str!("../../libraries/std/format.b"),
+        include_str!("../../libraries/std/wide.b"),
+        include_str!("../../libraries/std/decimal.b"),
+        runtime_events!()
+    ))
+    .and_then(|p| crate::hir::resolve_module(&p, false))
+    .and_then(mir::check)
+    .map_err(|(span, msg)| anyhow!("embedded runtime at {span:?}: {msg}"))?;
     emit(&mut module, &runtime, true)?;
     Ok(module.finish().emit()?)
 }
@@ -242,7 +265,7 @@ fn emit(module: &mut ObjectModule, program: &mir::Program, runtime: bool) -> Res
                     Some(b.ins().load(native(t), MemFlags::new(), ptr, 0))
                 }
                 Inst::Panic(r) => {
-                    helper(module, &mut b, "bento_panic", &[get(r)], None)?;
+                    helper(module, &mut b, "bento_fail", &[get(r)], None)?;
                     None
                 }
                 Inst::Unreachable => {
@@ -283,6 +306,41 @@ fn emit(module: &mut ObjectModule, program: &mir::Program, runtime: bool) -> Res
                 Inst::Binary(op, t, a, c) => {
                     Some(numeric::binary(module, &mut b, op, t, get(a), get(c))?)
                 }
+                Inst::RawLoad(Ty::Ptr(p), a) => {
+                    let ty = p.element;
+                    let mem = cranelift_codegen::ir::Type::int(ty.bits() as u16).unwrap();
+                    let v = b.ins().load(
+                        if ty.float() { native(ty) } else { mem },
+                        MemFlags::new(),
+                        get(a),
+                        0,
+                    );
+                    Some(if ty.integer() && ty.bits() < 64 {
+                        if ty.signed() {
+                            b.ins().sextend(types::I64, v)
+                        } else {
+                            b.ins().uextend(types::I64, v)
+                        }
+                    } else {
+                        v
+                    })
+                }
+                Inst::RawStore(Ty::Ptr(p), a, r) => {
+                    let mut v = get(r);
+                    if p.element.integer() && p.element.bits() < 64 {
+                        v = b.ins().ireduce(
+                            cranelift_codegen::ir::Type::int(p.element.bits() as u16).unwrap(),
+                            v,
+                        );
+                    }
+                    b.ins().store(MemFlags::new(), v, get(a), 0);
+                    None
+                }
+                Inst::Offset(Ty::Ptr(p), a, r) => {
+                    let delta = b.ins().imul_imm(get(r), i64::from(p.element.bits() / 8));
+                    Some(b.ins().iadd(get(a), delta))
+                }
+                Inst::RawStore(..) | Inst::RawLoad(..) | Inst::Offset(..) => unreachable!(),
                 Inst::Cast(from, to, r) => Some(numeric::cast(module, &mut b, from, to, get(r))?),
                 Inst::Pin(i, r) => {
                     b.ins().store(MemFlags::new(), get(r), slots[i], 0);
@@ -563,9 +621,12 @@ mod tests {
         fs::write(root.join("program.o"), super::object(&program).unwrap()).unwrap();
         let status = Command::new(std::env::var_os("RUSTC").unwrap_or_else(|| "rustc".into()))
             .current_dir(root)
-            .args(["--edition=2024", "--cfg", "bento_trace", "-Cpanic=abort"])
+            .args(["--edition=2024", "-Cpanic=abort"])
             .args(reads.then_some("--cfg=trace_reads"))
-            .arg(concat!(env!("CARGO_MANIFEST_DIR"), "/libraries/std/io.rs"))
+            .arg(concat!(
+                env!("CARGO_MANIFEST_DIR"),
+                "/tests/fixtures/trace.rs"
+            ))
             .args(["-Clink-arg=program.o", "-o", "program"])
             .status()
             .unwrap();

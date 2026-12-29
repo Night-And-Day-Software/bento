@@ -705,13 +705,47 @@ declare main() {
 }
 ```
 
-Group signatures in `extern "C"` or use a single declaration such as `declare extern "C" puts(text:ptr<const u8>):i32`. A public import retains its original C symbol across module boundaries. The platform C ABI applies to fixed signatures. Supported values are `i32`, `u32`, `i64` (`int`), `u64`, `isize`, `usize`, `f32`, `f64` and `cstr` (`ptr<const u8>`). Use `i32` for a 32-bit C int. Omit the result for C void.
+Group signatures in `extern "C"` or use a single declaration such as `declare extern "C" puts(text:ptr<const u8>):i32`. A public import retains its original C symbol across module boundaries. The platform C ABI applies to fixed signatures. Supported values are `i32`, `u32`, `i64` (`int`), `u64`, `isize`, `usize`, `f32`, `f64` and raw pointers, including `cstr` (`ptr<const u8>`). Use `i32` for a 32-bit C int. Omit the result for C void.
 
 A C literal such as `c"Hello"` points to immutable NUL-terminated UTF-8 data valid for the entire program. Braces are literal. A Bento `string` owns storage and cannot be passed as a C pointer. Foreign pointers carry no ownership or lifetime guarantees. Calls require a lexically enclosing `unsafe` block. The caller must verify the signature, pointer validity and foreign preconditions. Ordinary Bento type and ownership checks still apply.
 
-Use `bento run main.b -L ./native -l sample` to search for libsample. The same repeatable options work with build and test. Checking alone does not resolve linker symbols. Variadics, callbacks, aggregate ABI layout, pointer dereferencing and unchecked memory operations remain open.
+Use `bento run main.b -L ./native -l sample` to search for libsample. The same repeatable options work with build and test. Checking alone does not resolve linker symbols. Variadics, callbacks and aggregate ABI layout remain open.
 
-The compiler embeds [Bento output helpers](../libraries/std/io.b) and compiles them separately from the user module into the same object. Integer, boolean and Unicode character output use C calls. [Native helpers](../libraries/std/io.rs) still handle allocation, string operations, floating-point output, formatting, panic, numeric conversions and tracing.
+### Raw pointers
+
+Use `ptr<const T>` for reads and `ptr<mut T>` for reads and writes. The bootstrap accepts concrete integer and floating-point elements. It excludes owners, references, aggregates and nested pointers. A raw pointer is a copyable address. Copying it neither clones nor frees its allocation. A `const` binding can hold a mutable pointer.
+
+The [pointer example](../examples/pointers.b) allocates two adjacent 32-bit integers and prints `42`.
+
+```bento
+@bake(std.io)
+
+extern "C" {
+    declare malloc(bytes: usize) -> ptr<mut i32>
+    declare free(p: ptr<mut i32>)
+}
+
+declare main() {
+    unsafe {
+        const data = malloc(8)
+        if data as usize == 0 { panic("allocation failed") }
+        *data = 20
+        *ptr_offset(data, 1) = 22
+        const view = data as ptr<const i32>
+        io.println(*view + *ptr_offset(view, 1))
+        free(data)
+    }
+}
+```
+
+- `*p` reads one element and `*p = value` writes an element of the same type. Dereference binds before `as`. Use parentheses to cast an address before loading.
+- `ptr_offset(p, n)` advances by `n` elements and preserves the pointer type. The count is a `usize`. Address arithmetic wraps at machine width and has no bounds checks.
+- Casts between pointer types or between a pointer and `usize` preserve the address. A zero address can be written as `0 as usize as ptr<mut u8>`. Casting a pointer does not make read-only storage writable.
+- Each operation above requires a lexical `unsafe` block. The caller must ensure that every access is live, aligned, in bounds and permitted, that reads observe initialized data and that a matching deallocator releases an allocation exactly once. The compiler does not track raw aliases or lifetimes. Keep ordinary Bento references for checked borrowing.
+
+### Runtime
+
+The Rust bootstrap compiler embeds the Bento runtime sources and compiles them in a separate scope into each program object. [Memory and strings](../libraries/std/memory.b), [heap storage](../libraries/std/storage.b), [output](../libraries/std/io.b), [formatting](../libraries/std/format.b), [decimal conversion](../libraries/std/decimal.b) and [wide arithmetic](../libraries/std/wide.b) share the same parser, type checks and MIR verification as user functions. The 64-bit runtime calls the host C library for memory and I/O. Floating-point remainder uses libm. The [Rust allocation observer](../tests/fixtures/trace.rs) is linked only in cleanup tests.
 
 ## 21. Compiler architecture
 
@@ -769,7 +803,6 @@ The [compiler package](../Cargo.toml) builds a Rust library and the `bento` exec
 bento/
 ├── Cargo.toml
 ├── Cargo.lock
-├── build.rs
 ├── src/
 │   ├── main.rs
 │   ├── lib.rs

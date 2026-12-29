@@ -123,11 +123,22 @@ where
     let lifetime = just(At).ignore_then(name);
     let ty = choice((
         word("ptr")
-            .then(just(Less))
-            .then(just(Const))
-            .then(word("u8"))
-            .then(just(Greater))
-            .to("cstr".to_owned()),
+            .ignore_then(just(Less))
+            .ignore_then(just(Const).to("const").or(just(Mut).to("mut")))
+            .then(just(Int).to("int".to_owned()).or(select! {Id(n)=>n}))
+            .then_ignore(just(Greater))
+            .map(|(mode, element)| {
+                let element = match element.as_str() {
+                    "i64" => "int",
+                    "number" => "f64",
+                    n => n,
+                };
+                if mode == "const" && element == "u8" {
+                    "cstr".into()
+                } else {
+                    format!("*{mode} {element}")
+                }
+            }),
         just(Int).to("int".to_owned()),
         path.clone().map(|(n, _)| match n.as_str() {
             "i64" => "int".into(),
@@ -295,8 +306,12 @@ where
             just(Bang).to(Op::Not),
             just(Tilde).to(Op::Invert),
         ));
-        let unary = prefix.repeated()
-            .foldr(atom, |op, a| Expr::Unary(op, Box::new(a)))
+        let unary = prefix.map(Some).or(just(Star).to(None))
+            .map_with(|op,e|(op,e.span())).repeated()
+            .foldr(atom, |(op,s), a| match op {
+                Some(op)=>Expr::Unary(op, Box::new(a)),
+                None=>Expr::Call(("#load".into(),s),vec![a]),
+            })
             .boxed();
         let mut level = unary
             .foldl(just(As).ignore_then(ty).repeated(), |a, t| Expr::Cast(Box::new(a), t))
@@ -375,7 +390,13 @@ where
             )]),
             _ => unreachable!(),
         });
-    let simple = choice((bind, assign, print, ret, call)).boxed();
+    let store = just(Star)
+        .to_span()
+        .then(expr.clone())
+        .then_ignore(just(Assign))
+        .then(expr.clone())
+        .map(|((s, p), v)| Statement::Call(("#store".into(), s), vec![p, v]));
+    let simple = choice((bind, store, assign, print, ret, call)).boxed();
     let body =
         recursive(|block| {
             let pattern = qualified.or(path.clone()).then(

@@ -362,6 +362,12 @@ fn checked_operations_trap_in_native_code() {
         "const x=1 << 64",
         "const x=1%0",
         "const x=1e100 as f32",
+        "const x=1e100 as u128",
+        "const x=-0.25 as u128",
+        "const x=0.0 / 0.0; const y=x as i128",
+        "const a:i128=-170141183460469231731687303715884105728; const b=a % -1",
+        "const a:i128=-170141183460469231731687303715884105728; const b=a / -1",
+        "const a:u128=10; const b=a / 0",
     ] {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("trap.b");
@@ -722,4 +728,123 @@ declare main() {
         String::from_utf8_lossy(&output.stderr)
     );
     assert_eq!(output.stdout, b"4294967295\n");
+}
+
+#[test]
+fn raw_pointer_access_is_typed_and_lexically_unsafe() {
+    runs(include_str!("../examples/pointers.b"), "42\n");
+    for (body, expected) in [
+        ("const x = *p", "unsafe block"),
+        ("*p = 0", "unsafe block"),
+        ("const x = ptr_offset(p, 1)", "unsafe block"),
+        ("const x = p as usize", "unsafe block"),
+        ("unsafe { *p = 0 }", "const pointer"),
+        ("unsafe { const x = *123 }", "raw pointer"),
+        ("unsafe { const x = ptr_offset(p, -1) }", "out-of-range"),
+        (
+            "unsafe { const q = p as ptr<mut u8>; *q = true }",
+            "expected u8",
+        ),
+        (
+            "unsafe { const q = p as ptr<mut u8> }; const x = *p",
+            "unsafe block",
+        ),
+        ("unsafe { const q = p as string }", "invalid conversion"),
+    ] {
+        let source = format!(r#"declare main() {{ const p = c"abc"; {body} }}"#);
+        let result = invoke("check", &source);
+        let err = String::from_utf8_lossy(&result.stderr);
+        assert!(
+            !result.status.success() && err.contains(expected),
+            "{source} {err}"
+        );
+    }
+}
+
+#[test]
+fn pointer_stride_and_load_width_match_the_pointee() {
+    let mut source = String::from(
+        r#"@bake(std.io)
+extern "C" {
+    declare malloc(n: usize) -> ptr<mut u8>
+    declare free(p: ptr<mut u8>)
+}
+declare main() {
+    unsafe {
+        const p = malloc(32)
+        if p as usize == 0 { panic("allocation failed") }
+"#,
+    );
+    let mut output = String::new();
+    for (ty, value, stride) in [
+        ("i8", "-127", 1),
+        ("u8", "255", 1),
+        ("i16", "-32768", 2),
+        ("u16", "65535", 2),
+        ("i32", "-123456", 4),
+        ("u32", "4294967295", 4),
+        ("int", "-5", 8),
+        ("usize", "9", 8),
+        ("u128", "340282366920938463463374607431768211455", 16),
+        ("i128", "-1", 16),
+        ("f32", "1.25", 4),
+        ("f64", "-2.5", 8),
+    ] {
+        source.push_str(&format!("const q{ty} = ptr_offset(p as ptr<mut {ty}>, 1)\n*q{ty} = {value}\nio.println(*q{ty})\nio.println(q{ty} as usize - p as usize)\n"));
+        output.push_str(&format!("{value}\n{stride}\n"));
+    }
+    source.push_str("free(p)\n}\n}");
+    runs(&source, &output);
+}
+
+#[test]
+fn wide_runtime_matches_rust_at_word_and_rounding_boundaries() {
+    let mut source = String::from("@bake(std.io)\ndeclare main(){\n");
+    let mut expected = String::new();
+    for (i, n) in [
+        0,
+        1,
+        (1u128 << 64) - 1,
+        1 << 64,
+        (1 << 64) + 1,
+        (1 << 93) + (1 << 40) + 1,
+        (1 << 126) - 1,
+        1 << 127,
+        u128::MAX,
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        source.push_str(&format!("const v{i}:u128={n}\n"));
+        for d in [1, 7, (1 << 64) + 3, 1 << 127] {
+            source.push_str(&format!("io.println(v{i} / {d})\nio.println(v{i} % {d})\n"));
+            expected.push_str(&format!("{}\n{}\n", n / d, n % d));
+        }
+        if n < u128::MAX {
+            source.push_str(&format!(
+                "io.println(v{i} as f64 as u128)\nio.println(v{i} as f32 as u128)\n"
+            ));
+            expected.push_str(&format!("{}\n{}\n", n as f64 as u128, n as f32 as u128));
+        }
+    }
+    source.push_str("const a:i128 = -170141183460469231731687303715884105728\nio.println(a * 1)\nio.println(a / 3)\nio.println(a % 3)\nio.println(a as f64 as i128)\n}");
+    let m = i128::MIN;
+    expected.push_str(&format!("{m}\n{}\n{}\n{m}\n", m / 3, m % 3));
+    runs(&source, &expected);
+}
+
+#[test]
+fn decimal_rounding_carries_and_extreme_exponents() {
+    runs(
+        r#"@bake(std.io)
+declare main() {
+    io.println("{2.5:.0f} {3.5:.0f} {-0.0:.2f}")
+    io.println("{9.999:.2e} {0.00001:.2E} {0.0000999:.4f}")
+    io.println("{5e-324:.15e} {1.7976931348623157e308:.15e}")
+    io.println("{0.1:.64f}")
+    io.println(1.0 / 0.0)
+    io.println(-1.0 / 0.0)
+}"#,
+        "2 4 -0.00\n1.00e+01 1.00E-05 0.0001\n4.940656458412465e-324 1.797693134862316e+308\n0.1000000000000000055511151231257827021181583404541015625000000000\ninf\n-inf\n",
+    );
 }

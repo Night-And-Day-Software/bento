@@ -118,15 +118,38 @@ pub enum Ty {
     Char,
     Boolean,
     String,
-    CStr,
+    Ptr(&'static Pointer),
     Heap,
 }
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Pointer {
+    pub element: Ty,
+    pub mutable: bool,
+    name: &'static str,
+}
+macro_rules! pointers {
+    ($($ty:ident => $name:literal),*) => {
+        &[$(
+            Ty::Ptr(&Pointer{element:Ty::$ty,mutable:false,name:concat!("*const ",$name)}),
+            Ty::Ptr(&Pointer{element:Ty::$ty,mutable:true,name:concat!("*mut ",$name)}),
+        )*]
+    };
+}
 impl Ty {
+    pub const POINTERS: &'static [Ty] = pointers!(
+        U8 => "u8", I8 => "i8", U16 => "u16", I16 => "i16",
+        U32 => "u32", I32 => "i32", U64 => "u64", Int => "int",
+        Usize => "usize", Isize => "isize", F32 => "f32", F64 => "f64",
+        U128 => "u128", I128 => "i128"
+    );
+    pub fn pointer(self) -> bool {
+        matches!(self, Self::Ptr(_))
+    }
+
     pub fn is_owner(self) -> bool {
         matches!(self, Self::String | Self::Heap)
     }
-    pub const ALL: [Self; 18] = [
-        Self::CStr,
+    pub const ALL: [Self; 17] = [
         Self::I8,
         Self::I16,
         Self::I32,
@@ -164,7 +187,8 @@ impl Ty {
             Self::Char => "char",
             Self::Boolean => "boolean",
             Self::String => "string",
-            Self::CStr => "cstr",
+            Self::Ptr(p) if !p.mutable && p.element == Self::U8 => "cstr",
+            Self::Ptr(p) => p.name,
             Self::Heap => "$heap",
         }
     }
@@ -172,7 +196,10 @@ impl Ty {
         if s == Self::Heap.name() {
             return Some(Self::Heap);
         }
-        Self::ALL.into_iter().find(|t| t.name() == s)
+        Self::ALL
+            .into_iter()
+            .chain(Self::POINTERS.iter().copied())
+            .find(|t| t.name() == s)
     }
     pub fn float(self) -> bool {
         matches!(self, Self::F32 | Self::F64)
@@ -203,7 +230,9 @@ impl Ty {
         }
     }
     pub fn can_cast(self, to: Ty) -> bool {
-        self.numeric() && to.numeric()
+        self.pointer() && (to == Self::Usize || to.pointer())
+            || self == Self::Usize && to.pointer()
+            || self.numeric() && to.numeric()
             || self == Self::Char && to.integer()
             || self.integer() && to == Self::Char
     }
@@ -281,7 +310,7 @@ pub struct Format {
 
 impl Format {
     pub fn accepts(self, t: Ty) -> bool {
-        !matches!(t, Ty::Heap | Ty::CStr)
+        !matches!(t, Ty::Heap | Ty::Ptr(_))
             && (!self.zero || t.numeric())
             && match self.style {
                 b'x' | b'X' | b'b' | b'o' | b'd' => t.integer() && self.precision.is_none(),

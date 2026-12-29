@@ -22,7 +22,7 @@ nix build ./nix
 ./mvp
 ```
 
-Without `-o`, `build` writes the executable beside the source with the platform executable extension. The compiler builds [Bento output helpers](bento/libraries/std/io.b) with each program. Cargo compiles the [remaining native helpers](bento/libraries/std/io.rs) once and embeds its object file in Bento. Generated programs use libc for output and allocation and libm for floating-point remainder. The Nix package provides the platform linker driver. Set `CC` to override it. Building Bento programs requires no Rust toolchain.
+Without `-o`, `build` writes the executable beside the source with the platform executable extension. The compiler builds the [Bento runtime](bento/docs/SPEC.md#runtime) into each program. See the [raw pointer example](bento/examples/pointers.b) for typed memory access inside `unsafe`. Generated programs use libc for output and allocation and libm for floating-point remainder. The Nix package provides the platform linker driver. Set `CC` to override it. Building Bento programs requires no Rust toolchain.
 
 ## Projects and dependencies
 
@@ -172,7 +172,7 @@ nix develop ./nix
 cd bento
 cargo run -- run examples/mvp.b
 cargo fmt --all -- --check
-rustfmt --edition 2024 --check libraries/std/io.rs libraries/std/trace.rs
+rustfmt --edition 2024 --check tests/fixtures/trace.rs
 cargo test --workspace
 cargo clippy --workspace --all-targets -- -D warnings
 ```
@@ -187,4 +187,4 @@ The [CLI](bento/src/main.rs) handles arguments, diagnostics and execution. The [
 | [hir](bento/src/hir) | Name resolution, layout, typing and lifetime relationships |
 | [mir](bento/src/mir) | Control flow, ownership verification and cleanup |
 | [codegen](bento/src/codegen) | Verified MIR to native objects through Cranelift |
-| [linker](bento/src/linker) | Host linking with the [runtime](bento/libraries/std/io.rs) |
+| [linker](bento/src/linker) | Host linking with libc, libm and native libraries |

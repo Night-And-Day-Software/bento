@@ -45,6 +45,7 @@ pub struct Slot {
 }
 #[derive(Clone)]
 pub enum Action {
+    RawStore(Ty, Value, Value),
     Heap(HeapOp, Vec<Ty>),
     Check(Value, Vec<Action>, Span),
     Panic(Value),
@@ -73,6 +74,8 @@ pub enum Action {
 }
 #[derive(Clone)]
 pub enum Value {
+    RawLoad(Ty, Box<Value>),
+    Offset(Ty, Box<Value>, Box<Value>),
     InactiveOwner(Ty),
     Format(Ty, syntax::Format, Box<Value>),
     JoinStrings(Vec<Value>),
@@ -598,6 +601,22 @@ impl<'a> Scope<'a> {
                 }
                 Ok((ty, mode, values))
             }
+            Expr::Call(n, args) if matches!(n.0.as_str(), "#load" | "ptr_offset") => {
+                let Some((ptr, rest)) = args.split_first() else {
+                    return Err((n.1, "expected a pointer".into()));
+                };
+                let (ty, p, value) = self.raw_pointer(ptr, n.1)?;
+                let (out, result) = match (n.0.as_str(), rest) {
+                    ("#load", []) => (p.element, Value::RawLoad(ty, Box::new(value))),
+                    ("ptr_offset", [index]) => {
+                        let (it, i) = self.scalar_hint(index, n.1, Some(Ty::Usize))?;
+                        expect(Ty::Usize, it, n.1)?;
+                        (ty, Value::Offset(ty, Box::new(value), Box::new(i)))
+                    }
+                    _ => return Err((n.1, "ptr_offset expects a pointer and a usize".into())),
+                };
+                Ok((out.name().into(), Mode::Owned, vec![result]))
+            }
             Expr::Call(n, args) if matches!(n.0.as_str(), "#render" | "#interpolate") => {
                 Ok(("string".into(), Mode::Owned, vec![self.render(n, args)?]))
             }
@@ -664,6 +683,12 @@ impl<'a> Scope<'a> {
     fn known(&self, e: &Expr) -> Option<Ty> {
         match e {
             Expr::Local(n) | Expr::Move(n) | Expr::Clone(n) => Ty::parse(&self.place(n).ok()?.0),
+            Expr::CString(_) => Ty::parse("cstr"),
+            Expr::Call(n, args) if n.0 == "ptr_offset" => self.known(args.first()?),
+            Expr::Call(n, args) if n.0 == "#load" => match self.known(args.first()?)? {
+                Ty::Ptr(p) => Some(p.element),
+                _ => None,
+            },
             Expr::Call(n, _) if matches!(n.0.as_str(), "#render" | "#interpolate") => {
                 Some(Ty::String)
             }
@@ -753,6 +778,9 @@ impl<'a> Scope<'a> {
                             format!("invalid conversion from {} to {}", from.name(), t.0),
                         )
                     })?;
+                if (from.pointer() || to.pointer()) && !self.unsafe_block {
+                    return Err((t.1, "raw pointer cast requires an unsafe block".into()));
+                }
                 Ok((to, Value::Cast(from, to, Box::new(v))))
             }
             Expr::Unary(op, v) => {
@@ -805,6 +833,16 @@ impl<'a> Scope<'a> {
             }
             _ => unreachable!(),
         }
+    }
+    fn raw_pointer(&self, e: &Expr, s: Span) -> Result<(Ty, &'static syntax::Pointer, Value)> {
+        if !self.unsafe_block {
+            return Err((s, "raw pointer access requires an unsafe block".into()));
+        }
+        let (ty, v) = self.scalar(e, s)?;
+        let Ty::Ptr(p) = ty else {
+            return Err((s, "expected a raw pointer".into()));
+        };
+        Ok((ty, p, v))
     }
     fn scalar(&self, e: &Expr, s: Span) -> Result<(Ty, Value)> {
         self.scalar_hint(e, s, None)
@@ -972,7 +1010,7 @@ impl<'a> Scope<'a> {
                         && let Some(&i) = self.locals.get(&n.0)
                     {
                         self.place(n)?;
-                        if self.slots[i].ty == Ty::CStr {
+                        if self.slots[i].ty.pointer() {
                             return Err((*s, "cannot print a raw C pointer".into()));
                         }
                         actions.push(Action::Print(self.slots[i].ty, Value::Local(i, n.1)));
@@ -980,7 +1018,7 @@ impl<'a> Scope<'a> {
                     }
                     let (ty, mode, mut values) = self.pack(e, *s)?;
                     let layout = &self.cx.layouts[&ty];
-                    if layout[0].1 == Ty::CStr {
+                    if layout[0].1.pointer() {
                         return Err((*s, "cannot print a raw C pointer".into()));
                     }
                     if !layout[0].0.is_empty() {
@@ -1043,6 +1081,15 @@ impl<'a> Scope<'a> {
                         *s,
                         "proof must appear once at the start of a function".into(),
                     ));
+                }
+                Statement::Call(n, args) if n.0 == "#store" => {
+                    let (ty, p, address) = self.raw_pointer(&args[0], n.1)?;
+                    if !p.mutable {
+                        return Err((n.1, "cannot write through a const pointer".into()));
+                    }
+                    let (actual, v) = self.scalar_hint(&args[1], n.1, Some(p.element))?;
+                    expect(p.element, actual, n.1)?;
+                    actions.push(Action::RawStore(ty, address, v));
                 }
                 Statement::Call(n, args) if n.0 == "panic" => {
                     let [message] = args.as_slice() else {
@@ -1151,6 +1198,7 @@ pub fn resolve_module(p: &syntax::Program, require_main: bool) -> Result<Vec<Fun
     let p = &concrete;
     let mut layouts = Ty::ALL
         .into_iter()
+        .chain(Ty::POINTERS.iter().copied())
         .chain([Ty::Heap])
         .map(|t| (scalar_name(t), vec![(String::new(), t, Mode::Owned, None)]))
         .collect::<HashMap<_, _>>();
@@ -1209,6 +1257,9 @@ pub fn resolve_module(p: &syntax::Program, require_main: bool) -> Result<Vec<Fun
                     "constructor must return owned Self without a receiver".into(),
                 ));
             }
+        }
+        if f.name.0 == "ptr_offset" {
+            return Err((f.name.1, "ptr_offset is a built-in function".into()));
         }
         if f.name.0 == "panic" {
             return Err((f.name.1, "panic is a built-in function".into()));
@@ -1394,7 +1445,7 @@ pub fn resolve_module(p: &syntax::Program, require_main: bool) -> Result<Vec<Fun
                     || !matches!(
                         Ty::parse(&t.name.0),
                         Some(
-                            Ty::CStr
+                            Ty::Ptr(_)
                                 | Ty::I32
                                 | Ty::U32
                                 | Ty::Int
