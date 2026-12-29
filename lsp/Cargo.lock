@@ -41,6 +41,7 @@ name = "bento-hir"
 version = "0.1.0"
 dependencies = [
  "bento-ast",
+ "bento-parser",
 ]
 
 [[package]]

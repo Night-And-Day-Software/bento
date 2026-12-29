@@ -287,6 +287,14 @@ pub fn object(program: &mir::Program) -> Result<Vec<u8>> {
                     b.ins().store(MemFlags::new(), get(r), target, 0);
                     None
                 }
+                Inst::StringBytes(a) => {
+                    let a = b.ins().load(types::I64, MemFlags::new(), get(a), 0);
+                    helper(&mut module, &mut b, "strlen", &[a], Some(types::I64))?
+                }
+                Inst::StringConcat(a, c) => {
+                    let args = [a, c].map(|r| b.ins().load(types::I64, MemFlags::new(), get(r), 0));
+                    helper(&mut module, &mut b, "bento_concat", &args, Some(types::I64))?
+                }
                 Inst::StringEqual(args) => {
                     let args = args.map(|(r, borrowed)| {
                         if borrowed {
@@ -439,6 +447,27 @@ declare main(){
         assert_eq!(
             result.stderr,
             b"+0 one\n+1 one\n+2 two\n-0 one\n=1 one\n-1 one\n-2 two\n"
+        );
+    }
+
+    #[test]
+    fn indexed_replacement_and_partial_moves() {
+        let result = trace_program(
+            r#"@bake(std.io)
+declare main() {
+    var items = [("one", 1), ("two", 2)]
+    const i = 1
+    items[i].0 = "new"
+    io.println(items[i].0)
+    const first = move items[0].0
+    io.println(first)
+}"#,
+            true,
+        );
+        assert_eq!(result.stdout, b"new\none\n");
+        assert_eq!(
+            result.stderr,
+            b"+0 one\n+1 two\n+2 new\n-1 two\n=2 new\n=0 one\n-0 one\n-2 new\n"
         );
     }
 

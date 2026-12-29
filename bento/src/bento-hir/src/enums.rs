@@ -53,7 +53,7 @@ impl Scope<'_> {
             .program
             .records
             .iter()
-            .filter(|r| prefix.is_none_or(|p| p == r.name.0))
+            .filter(|r| prefix.map_or_else(|| !r.name.0.starts_with('#'), |p| p == r.name.0))
             .filter_map(|r| {
                 r.variants
                     .iter()
@@ -124,7 +124,16 @@ impl Scope<'_> {
         } else {
             e
         };
-        let (ty, mode, values) = self.pack(e, s)?;
+        let packed = self.pack(e, s)?;
+        self.match_packed(s, packed, arms)
+    }
+
+    pub(super) fn match_packed(
+        &mut self,
+        s: Span,
+        (ty, mode, values): Packed,
+        arms: &[syntax::Arm],
+    ) -> Result<Action> {
         let r = self
             .cx
             .program

@@ -180,12 +180,40 @@ wide_float!(bento_u128_to_f64, bento_f64_to_u128, u128, f64);
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn bento_panic(message: *const c_char) -> ! {
     unsafe extern "C" {
-        fn write(fd: c_int, buf: *const c_char, len: usize) -> isize;
+        fn write(fd: c_int, buf: *const c_void, len: usize) -> isize;
     }
     unsafe {
         let bytes = CStr::from_ptr(message).to_bytes();
-        write(2, message, bytes.len());
-        write(2, c"\n".as_ptr(), 1);
+        write(2, message.cast(), bytes.len());
+        write(2, c"\n".as_ptr().cast(), 1);
         abort()
     }
+}
+
+/// # Safety
+/// Both inputs must point to live NUL-terminated strings for this call.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn bento_concat(left: *const c_char, right: *const c_char) -> *mut c_char {
+    let a = unsafe { CStr::from_ptr(left) }.to_bytes();
+    let b = unsafe { CStr::from_ptr(right) }.to_bytes_with_nul();
+    let Some(size) = a
+        .len()
+        .checked_add(b.len())
+        .filter(|&n| n <= isize::MAX as usize)
+    else {
+        unsafe { abort() }
+    };
+    let result = unsafe { malloc(size) }.cast::<u8>();
+    if result.is_null() {
+        unsafe { abort() }
+    }
+    unsafe {
+        ptr::copy_nonoverlapping(a.as_ptr(), result, a.len());
+        ptr::copy_nonoverlapping(b.as_ptr(), result.add(a.len()), b.len());
+    }
+    #[cfg(bento_trace)]
+    unsafe {
+        trace::record('+', result.cast())
+    };
+    result.cast()
 }

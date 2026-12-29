@@ -1,0 +1,295 @@
+//! Resolve imports relative to their declaring file. Source offsets are unique
+//! across the graph so even errors from MIR can be mapped back to one file.
+mod names;
+use super::*;
+use bento_parser::{Import, Module};
+use names::{Exports, Namespace};
+use std::{
+    fs,
+    path::{Path, PathBuf},
+};
+use syntax::Program;
+
+pub struct File {
+    pub path: PathBuf,
+    pub text: String,
+    offset: usize,
+    origin: Span,
+}
+
+#[derive(Default)]
+pub struct Sources {
+    files: Vec<File>,
+    pub has_exports: bool,
+    pub imported: Vec<Name>,
+}
+impl Sources {
+    pub fn locate(&self, s: Span) -> (&File, Span) {
+        let index = self
+            .files
+            .partition_point(|f| f.offset <= s.start)
+            .saturating_sub(1);
+        let f = &self.files[index];
+        (f, (s.start - f.offset..s.end - f.offset).into())
+    }
+    pub fn entry_span(&self, mut s: Span) -> Span {
+        loop {
+            let (file, local) = self.locate(s);
+            if file.offset == 0 {
+                return local;
+            }
+            s = file.origin;
+        }
+    }
+    pub fn diagnostic(&self, mut message: String) -> String {
+        if message.contains('#') {
+            for (index, file) in self.files.iter().enumerate() {
+                let prefix = if index == 0 {
+                    String::new()
+                } else {
+                    format!(
+                        "{}.",
+                        file.path
+                            .file_stem()
+                            .unwrap_or_default()
+                            .to_string_lossy()
+                            .trim_matches(['<', '>'])
+                    )
+                };
+                message = message.replace(&format!("#{index}#"), &prefix);
+            }
+        }
+        message
+    }
+    pub fn paths(&self) -> impl Iterator<Item = &Path> {
+        self.files.iter().map(|f| f.path.as_path())
+    }
+    pub fn load(&mut self, path: &Path, text: String) -> Result<Program> {
+        self.files.clear();
+        self.imported.clear();
+        self.has_exports = false;
+        let mut loader = Loader {
+            sources: self,
+            active: vec![],
+            loaded: HashMap::new(),
+            program: Program {
+                records: vec![],
+                traits: vec![],
+                io: false,
+                functions: vec![],
+            },
+        };
+        let path = path.canonicalize().unwrap_or_else(|_| path.to_owned());
+        loader.visit(path, Some(text), (0..0).into())?;
+        Ok(loader.program)
+    }
+}
+
+struct Loader<'a> {
+    sources: &'a mut Sources,
+    active: Vec<PathBuf>,
+    loaded: HashMap<PathBuf, Exports>,
+    program: Program,
+}
+
+fn standard(name: &str) -> Option<&'static str> {
+    Some(match name {
+        "std.math" => include_str!("std/math.b"),
+        "std.string" => include_str!("std/string.b"),
+        "std.test" => include_str!("std/test.b"),
+        "std.option" => include_str!("std/option.b"),
+        "std.result" => include_str!("std/result.b"),
+        _ => return None,
+    })
+}
+
+impl Loader<'_> {
+    fn visit(&mut self, path: PathBuf, text: Option<String>, origin: Span) -> Result<Exports> {
+        if let Some(exports) = self.loaded.get(&path) {
+            return Ok(exports.clone());
+        }
+        if let Some(i) = self.active.iter().position(|p| p == &path) {
+            let chain = self.active[i..]
+                .iter()
+                .chain([&path])
+                .map(|p| p.display().to_string())
+                .collect::<Vec<_>>();
+            return Err((origin, format!("import cycle: {}", chain.join(" -> "))));
+        }
+        if self.active.len() >= 128 {
+            return Err((origin, "import nesting limit exceeded".into()));
+        }
+        let text = match text {
+            Some(t) => t,
+            None => fs::read_to_string(&path).map_err(|e| {
+                (
+                    origin,
+                    format!("cannot read module '{}': {e}", path.display()),
+                )
+            })?,
+        };
+        let files = &mut self.sources.files;
+        let id = files.len();
+        let offset = files.last().map_or(0, |f| f.offset + f.text.len() + 1);
+        files.push(File {
+            path: path.clone(),
+            text,
+            offset,
+            origin,
+        });
+        let Module {
+            imports,
+            exports,
+            mut program,
+        } = bento_parser::parse_at(&files[id].text, offset)?;
+        if id == 0 {
+            self.sources.has_exports = !exports.is_empty();
+        }
+        if id == 0
+            && (imports.is_empty()
+                || matches!(&imports[..],[i] if !i.literal && i.path=="std.io" && i.alias.is_none() && i.members.is_empty()))
+        {
+            self.program = program;
+            return Ok(Exports::default());
+        }
+        self.active.push(path.clone());
+        let mut scope = Namespace::new(id, &program, &exports)?;
+        if path == Path::new("<std.string>") {
+            scope.string_intrinsics();
+        }
+        for import in imports {
+            let (name, members) = self.import(&path, &import)?;
+            scope.import(name, members, &import)?;
+        }
+        if id == 0 {
+            self.sources.imported = scope.imported(&self.program);
+        }
+        let exports = scope.resolve(&mut program)?;
+        self.active.pop();
+        self.loaded.insert(path, exports.clone());
+        let base = self.program.functions.len();
+        for mut r in program.records {
+            if r.name.1.start == r.name.1.end
+                && self
+                    .program
+                    .records
+                    .iter()
+                    .any(|old| old.name.0 == r.name.0)
+            {
+                continue;
+            }
+            r.destructor = r.destructor.map(|i| i + base);
+            self.program.records.push(r);
+        }
+        self.program.functions.extend(program.functions);
+        self.program.traits.extend(program.traits);
+        self.program.io |= program.io;
+        Ok(exports)
+    }
+
+    fn import(&mut self, from: &Path, i: &Import) -> Result<(String, Exports)> {
+        let s = i.span;
+        if !i.literal && i.path.starts_with("std.") {
+            let name = i.path.rsplit('.').next().unwrap().to_owned();
+            if i.path == "std.io" {
+                return Ok((name, Exports::io()));
+            }
+            let src = standard(&i.path)
+                .ok_or_else(|| (s, format!("unknown standard module '{}'", i.path)))?;
+            return Ok((
+                name,
+                self.visit(format!("<{}>", i.path).into(), Some(src.into()), s)?,
+            ));
+        }
+        if !i.literal && i.path.starts_with("pkg.") {
+            return Err((s, "package imports are not implemented".into()));
+        }
+        if i.path.is_empty() {
+            return Err((s, "empty import path".into()));
+        }
+        let dir = from.parent().unwrap_or(Path::new("."));
+        let dotted = i.path.strip_prefix("local.").unwrap_or(&i.path);
+        let raw = if i.literal {
+            dir.join(&i.path)
+        } else if let Some(stem) = dotted.strip_suffix(".b")
+            && dir
+                .join(stem.replace('.', "/"))
+                .with_extension("b")
+                .is_file()
+        {
+            dir.join(stem.replace('.', "/")).with_extension("b")
+        } else {
+            dir.join(dotted.replace('.', "/"))
+        };
+        if !i.literal && i.path == "math" && !raw.exists() && !raw.with_extension("b").exists() {
+            return Ok((
+                "math".into(),
+                self.visit(
+                    "<std.math>".into(),
+                    Some(include_str!("std/math.b").into()),
+                    s,
+                )?,
+            ));
+        }
+        let path = if raw.extension().is_none() && (!i.literal || !raw.exists()) {
+            let file = raw.with_extension("b");
+            if raw.is_dir() && file.is_file() {
+                return Err((
+                    s,
+                    format!(
+                        "ambiguous module '{}': both a file and folder exist",
+                        i.path
+                    ),
+                ));
+            }
+            if raw.is_dir() { raw } else { file }
+        } else {
+            raw
+        };
+        let fail = |e: std::io::Error| {
+            (
+                s,
+                format!("cannot import '{}' ({}): {e}", i.path, path.display()),
+            )
+        };
+        let real = path.canonicalize().map_err(fail)?;
+        let folder = real.is_dir();
+        let name = if folder {
+            path.file_name().or_else(|| real.file_name())
+        } else {
+            path.file_stem()
+        }
+        .and_then(|n| n.to_str())
+        .unwrap_or("")
+        .to_owned();
+        if !folder {
+            if !real.is_file() || path.extension().is_none_or(|ext| ext != "b") {
+                return Err((s, "expected a Bento .b file or folder".into()));
+            }
+            return Ok((name, self.visit(real, None, s)?));
+        }
+        let mut children = vec![];
+        for entry in fs::read_dir(&real).map_err(fail)? {
+            let file = entry.map_err(fail)?.path();
+            if file.extension().is_some_and(|e| e == "b") && file.is_file() {
+                children.push(file);
+            }
+        }
+        children.sort();
+        let mut members = Exports::default();
+        let mut count = 0;
+        for file in children {
+            let child = file.canonicalize().map_err(fail)?;
+            if child == from {
+                continue;
+            }
+            let stem = file.file_stem().unwrap().to_string_lossy();
+            members.child(&stem, self.visit(child, None, s)?);
+            count += 1;
+        }
+        if count == 0 {
+            return Err((s, format!("no Bento files in folder '{}'", i.path)));
+        }
+        Ok((name, members))
+    }
+}

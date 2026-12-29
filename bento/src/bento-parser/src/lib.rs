@@ -11,14 +11,102 @@ fn application(mut name: Name, args: Option<Vec<Name>>) -> Name {
     }
     name
 }
+pub struct Import {
+    pub path: String,
+    pub literal: bool,
+    pub alias: Option<Name>,
+    pub members: Vec<(Name, Option<Name>)>,
+    pub span: Span,
+}
+
+pub struct Module {
+    pub imports: Vec<Import>,
+    pub exports: Vec<Name>,
+    pub program: Program,
+}
+
+fn aggregate(base: String, items: Vec<Expr>, span: Span) -> Expr {
+    let fields = items
+        .into_iter()
+        .enumerate()
+        .map(|(i, e)| {
+            let field = if base == "$tuple" {
+                i.to_string()
+            } else {
+                format!("${i}")
+            };
+            ((field, span), e)
+        })
+        .collect();
+    Expr::Record((base, span), fields)
+}
+
+fn indexed(e: Expr, indices: Vec<Expr>) -> Expr {
+    if indices.is_empty() {
+        e
+    } else {
+        Expr::Indexed(Box::new(e), indices)
+    }
+}
+
+// Static projections are ordinary places. Each # in a path stands for the
+// next runtime index expression, in evaluation order.
+fn projection<'a, I>(
+    root: impl Parser<'a, I, String, extra::Err<Simple<'a, Token>>> + Clone + 'a,
+    expr: impl Parser<'a, I, Expr, extra::Err<Simple<'a, Token>>> + Clone + 'a,
+) -> impl Parser<'a, I, (Name, Vec<Expr>), extra::Err<Simple<'a, Token>>> + Clone
+where
+    I: ValueInput<'a, Token = Token, Span = Span>,
+{
+    use Token::*;
+    let field = just(Dot)
+        .ignore_then(select! {Id(n) if n!="clone"=>n,Number(i)=>i.to_string()})
+        .map(Ok);
+    let subscript = expr
+        .delimited_by(just(LeftBracket), just(RightBracket))
+        .map(Err);
+    root.then(field.or(subscript).repeated().collect::<Vec<_>>())
+        .map_with(|(mut path, parts), extra| {
+            let mut indices = vec![];
+            for part in parts {
+                path.push('.');
+                match part {
+                    Ok(field) => path.push_str(&field),
+                    Err(Expr::Number(i)) => path.push_str(&format!("${i}")),
+                    Err(e) => {
+                        path.push('#');
+                        indices.push(e);
+                    }
+                }
+            }
+            ((path, extra.span()), indices)
+        })
+        .boxed()
+}
+
 fn parser<'a, I>(
     record_names: std::collections::HashSet<String>,
-) -> impl Parser<'a, I, Program, extra::Err<Simple<'a, Token>>>
+) -> impl Parser<'a, I, Module, extra::Err<Simple<'a, Token>>>
 where
     I: ValueInput<'a, Token = Token, Span = Span>,
 {
     use Token::*;
     let name = select! { Id(n) => n }.map_with(|n, e| (n, e.span()));
+    let segment = name
+        .or(just(ResultValue).map_with(|_, e| ("result".to_owned(), e.span())))
+        .or(just(Str).map_with(|_, e| ("string".to_owned(), e.span())));
+    let path = segment
+        .clone()
+        .separated_by(just(Dot))
+        .at_least(1)
+        .collect::<Vec<_>>()
+        .map_with(|parts, e| {
+            (
+                parts.into_iter().map(|n| n.0).collect::<Vec<_>>().join("."),
+                e.span(),
+            )
+        })
+        .boxed();
     let word = |s: &str| just(Id(s.into()));
     let sep = just(Sep).repeated();
     let borrow = just(Ref)
@@ -27,13 +115,38 @@ where
     let lifetime = just(At).ignore_then(name);
     let ty = choice((
         just(Int).to("int".to_owned()),
-        just(Str).to("string".to_owned()),
-        select! {Id(n)=>match n.as_str() {"i64"=>"int".into(),"number"=>"f64".into(),_=>n}},
+        path.clone().map(|(n, _)| match n.as_str() {
+            "i64" => "int".into(),
+            "number" => "f64".into(),
+            _ => n,
+        }),
     ))
     .map_with(|n, e| (n, e.span()));
     // Canonical application names also serve as the keys for concrete HIR layouts.
     let applied = recursive(|inner| {
-        ty.clone()
+        let array = inner
+            .clone()
+            .then_ignore(just(Sep))
+            .then(select! {Number(n)=>n})
+            .delimited_by(just(LeftBracket), just(RightBracket))
+            .map_with(|(t, n): (Name, u128), e| (format!("$array{n}<{}>", t.0), e.span()));
+        let tuple = inner
+            .clone()
+            .then_ignore(just(Comma))
+            .then(
+                inner
+                    .clone()
+                    .separated_by(just(Comma))
+                    .allow_trailing()
+                    .collect::<Vec<Name>>(),
+            )
+            .delimited_by(just(Open), just(Close))
+            .map_with(|(first, mut rest), e| {
+                rest.insert(0, first);
+                application(("$tuple".into(), e.span()), Some(rest))
+            });
+        array.or(tuple).or(ty
+            .clone()
             .then(
                 inner
                     .separated_by(just(Comma))
@@ -42,7 +155,7 @@ where
                     .delimited_by(just(Less), just(Greater))
                     .or_not(),
             )
-            .map(|(n, args)| application(n, args))
+            .map(|(n, args)| application(n, args)))
     })
     .boxed();
     let type_args = applied
@@ -52,14 +165,15 @@ where
         .collect::<Vec<_>>()
         .delimited_by(just(Less), just(Greater))
         .boxed();
-    let applied_name = name
+    let applied_name = path
+        .clone()
         .then(type_args)
         .map(|(n, a)| application(n, Some(a)))
         .boxed();
     let arguments = lifetime
         .clone()
         .map(Ok)
-        .or(applied.map(Err))
+        .or(applied.clone().map(Err))
         .separated_by(just(Comma))
         .at_least(1)
         .collect::<Vec<_>>()
@@ -68,7 +182,7 @@ where
         .boxed();
     let annotation = just(Colon)
         .ignore_then(borrow.clone().then(lifetime.clone().or_not()).or_not())
-        .then(ty.clone())
+        .then(ty.clone().or(applied))
         .then(arguments)
         .map(|((spec, name), arguments)| {
             let (mode, lifetime) = spec.unwrap_or((Mode::Owned, None));
@@ -88,35 +202,22 @@ where
             }
         })
         .boxed();
-    let place = name
-        .or(just(ResultValue).map_with(|_, e| ("result".into(), e.span())))
-        .then(
-            just(Dot)
-                .ignore_then(name)
-                .filter(|(s, _)| s != "clone")
-                .repeated()
-                .collect::<Vec<_>>(),
-        )
-        .map(|((mut n, span), parts)| {
-            for (part, _) in parts {
-                n.push('.');
-                n.push_str(&part);
-            }
-            (n, span)
-        })
-        .boxed();
     let qualified = applied_name
         .clone()
         .then_ignore(just(Dot))
         .then(name)
         .map(|((base, s), (member, _))| (format!("{base}.{member}"), s))
         .boxed();
-    let callable = qualified
-        .clone()
-        .or(applied_name.clone())
-        .or(place.clone())
-        .boxed();
+    let root = segment.clone().map(|n| n.0);
     let expr = recursive(|expr| {
+        let place = projection(root.clone(),expr.clone()).boxed();
+        let callable = qualified.clone().or(applied_name.clone()).boxed();
+        let items = expr.clone().padded_by(sep.clone()).separated_by(just(Comma)).allow_trailing().collect::<Vec<Expr>>();
+        let array = items.clone().delimited_by(just(LeftBracket),just(RightBracket))
+            .map_with(|items,e| aggregate(format!("$array{}",items.len()),items,e.span()));
+        let tuple = expr.clone().padded_by(sep.clone()).then(just(Comma).ignore_then(items).or_not())
+            .delimited_by(just(Open),just(Close))
+            .map_with(|(first,rest),e| if let Some(mut rest)=rest { rest.insert(0,first); aggregate("$tuple".into(),rest,e.span()) } else {first});
         let fields = name
             .then_ignore(just(Colon))
             .then(expr.clone())
@@ -132,38 +233,40 @@ where
             .collect::<Vec<_>>()
             .delimited_by(just(Open), just(Close));
         let text = select! {Text(s)=>Expr::String(s)};
-        let atom = choice((
+        let atom = choice((array,tuple,
             borrow
                 .clone()
                 .then(place.clone())
-                .map(|(m, n)| Expr::Borrow(n, m)),
-            just(Move).ignore_then(place.clone()).map(Expr::Move),
+                .map(|(m, (n,i))| indexed(Expr::Borrow(n, m),i)),
+            just(Move).ignore_then(place.clone()).map(|(n,i)|indexed(Expr::Move(n),i)),
             just(Str)
                 .then(just(Dot))
                 .then(word("new"))
                 .ignore_then(text.delimited_by(just(Open), just(Close))),
             text,
-            place
-                .clone()
-                .then_ignore(
-                    just(Dot)
-                        .then(word("clone"))
-                        .then(just(Open))
-                        .then(just(Close)),
-                )
-                .map(Expr::Clone),
             just(True).to(Expr::Boolean(true)),
             just(False).to(Expr::Boolean(false)),
             select! {Number(n)=>Expr::Number(n),Decimal(n)=>Expr::Decimal(n),Char(c)=>Expr::Char(c)},
-            applied_name.clone().or(name.filter(move |(n, _)| n=="Self" || record_names.contains(n)))
+            applied_name.clone().or(path.clone().filter(move |(n, _)| record_names.contains(n) || n.rsplit('.').next().is_some_and(|t|t.starts_with(char::is_uppercase))))
                 .then_ignore(just(Begin).then(sep.clone()).then(just(End)))
                 .map(|n| Expr::Record(n, vec![])),
-            applied_name.clone().or(name).then(fields).map(|(n, f)| Expr::Record(n, f)),
-            callable.clone().then(args).map(|(n, a)| Expr::Call(n, a)),
-            qualified.clone().or(place.clone()).map(Expr::Local),
-            expr.delimited_by(just(Open), just(Close)),
-        ))
-        .boxed();
+            applied_name.clone().or(path.clone()).then(fields).map(|(n, f)| Expr::Record(n, f)),
+            callable.then(args.clone()).map(|(n, a)| Expr::Call(n, a)),
+            qualified.clone().map(Expr::Local),
+            place.then(
+                just(Dot).then(word("clone")).then(just(Open)).then(just(Close)).to(None)
+                    .or(args.map(Some)).or_not()
+            ).map(|((n,i),suffix)| indexed(match suffix {
+                Some(None)=>Expr::Clone(n),
+                Some(Some(a))=>Expr::Call(n,a),
+                None=>Expr::Local(n)
+            },i)),
+        )).boxed();
+        let suffix=projection(empty().to(String::new()),expr.clone()).boxed();
+        let atom = atom.then(suffix).map(|(base,(path,indices))| {
+            if path.0.is_empty() {base}
+            else {Expr::Project(Box::new(base),path,indices)}
+        }).foldl(just(Question).to_span().repeated(), |e,s| Expr::Try(Box::new(e),s)).boxed();
         let prefix = choice((
             just(Minus).to(Op::Neg),
             just(Bang).to(Op::Not),
@@ -218,10 +321,10 @@ where
         .then(annotation.clone().or_not())
         .then(just(Assign).ignore_then(expr.clone()).or_not())
         .map(|(((m, n), t), v)| Statement::Bind(m, n, t, v));
-    let assign = place.clone()
+    let assign = projection(root.clone(),expr.clone())
         .then(select!{ Assign=>None,AddAssign=>Some(Op::Add),SubAssign=>Some(Op::Sub),MulAssign=>Some(Op::Mul),DivAssign=>Some(Op::Div),RemAssign=>Some(Op::Rem)})
         .then(expr.clone())
-        .map(|((n, add), v)| Statement::Assign(n, add, v));
+        .map(|(((n,i), add), v)| if i.is_empty(){Statement::Assign(n, add, v)} else {Statement::IndexedAssign(n,i,add,v)});
     let print = word("io")
         .then(just(Dot))
         .then(word("println"))
@@ -232,19 +335,27 @@ where
         .to_span()
         .then(expr.clone().or_not())
         .map(|(s, v)| Statement::Return(s, v));
-    let call = callable
+    let call = expr
         .clone()
-        .then(
-            expr.clone()
-                .separated_by(just(Comma))
-                .collect()
-                .delimited_by(just(Open), just(Close)),
-        )
-        .map(|(n, args)| Statement::Call(n, args));
+        .filter(|e| {
+            matches!(e, Expr::Call(..) | Expr::Try(..))
+                || matches!(e,Expr::Indexed(inner,_) if matches!(**inner,Expr::Call(..)))
+        })
+        .map(|e| match e {
+            Expr::Call(n, args) => Statement::Call(n, args),
+            Expr::Indexed(..) => Statement::IndexedCall(e),
+            Expr::Try(_, s) => Statement::Block(vec![Statement::Bind(
+                false,
+                ("$discard_try".into(), s),
+                None,
+                Some(e),
+            )]),
+            _ => unreachable!(),
+        });
     let simple = choice((bind, assign, print, ret, call)).boxed();
     let body =
         recursive(|block| {
-            let pattern = qualified.or(place.clone()).then(
+            let pattern = qualified.or(path.clone()).then(
                 name.separated_by(just(Comma))
                     .collect::<Vec<_>>()
                     .delimited_by(just(Open), just(Close))
@@ -340,7 +451,9 @@ where
         .clone()
         .then(just(Colon).ignore_then(lifetime).or_not())
         .map(Ok)
-        .or(name.then(just(Colon).ignore_then(name).or_not()).map(Err))
+        .or(name
+            .then(just(Colon).ignore_then(path.clone()).or_not())
+            .map(Err))
         .separated_by(just(Comma))
         .at_least(1)
         .collect::<Vec<_>>()
@@ -443,7 +556,8 @@ where
         .then(
             just(Colon)
                 .ignore_then(
-                    name.separated_by(just(Comma))
+                    path.clone()
+                        .separated_by(just(Comma))
                         .at_least(1)
                         .collect::<Vec<_>>(),
                 )
@@ -558,33 +672,63 @@ where
             )
         })
         .boxed();
-    let item = just(Declare).then(just(Pub).or_not()).ignore_then(
+    let item = just(Declare).ignore_then(just(Pub).or_not()).then(
         trait_decl
             .map(Err)
             .or(record.or(enumeration).map(Ok).or(function.map(Err)).map(Ok)),
     );
+    let alias = just(As).ignore_then(name).or_not();
+    let selection = just(Dot).ignore_then(
+        name.then(alias.clone())
+            .separated_by(just(Comma))
+            .at_least(1)
+            .allow_trailing()
+            .collect::<Vec<_>>()
+            .delimited_by(just(Begin), just(End)),
+    );
     let import = just(Bake)
         .ignore_then(
-            word("std")
-                .then(just(Dot))
-                .then(word("io"))
+            select! {Text(s)=>(s,true)}
+                .or(path.map(|(p, _)| (p, false)))
+                .then(
+                    selection
+                        .map(|items| (None, items))
+                        .or(alias.map(|a| (a, vec![]))),
+                )
                 .delimited_by(just(Open), just(Close)),
         )
-        .then_ignore(sep.clone().at_least(1));
-    sep.ignore_then(import.or_not())
+        .map_with(|((path, literal), (alias, members)), e| Import {
+            path,
+            literal,
+            alias,
+            members,
+            span: e.span(),
+        })
+        .then_ignore(sep.clone().at_least(1).ignored().or(end().ignored()));
+    sep.ignore_then(import.repeated().collect::<Vec<_>>())
         .then(
             item.separated_by(just(Sep).repeated().at_least(1))
                 .allow_trailing()
                 .collect::<Vec<_>>(),
         )
-        .map(|(import, items)| {
+        .map(|(imports, items)| {
+            let mut exports = vec![];
             let mut p = Program {
                 traits: vec![],
-                io: import.is_some(),
+                io: imports.iter().any(|i| {
+                    i.path == "std.io" && !i.literal && i.alias.is_none() && i.members.is_empty()
+                }),
                 functions: vec![],
                 records: vec![],
             };
-            for item in items {
+            for (vis, item) in items {
+                if vis.is_some() {
+                    exports.push(match &item {
+                        Err(t) => t.name.clone(),
+                        Ok(Ok((r, _))) => r.name.clone(),
+                        Ok(Err(f)) => f.name.clone(),
+                    });
+                }
                 let item = match item {
                     Ok(i) => i,
                     Err(t) => {
@@ -614,19 +758,48 @@ where
                         }
                         p.records.push(r)
                     }
-                    Err(f) => p.functions.push(f),
+                    Err(mut f) => {
+                        f.public = vis.is_some();
+                        p.functions.push(f)
+                    }
                 }
             }
-            p
+            Module {
+                program: p,
+                imports,
+                exports,
+            }
         })
 }
 
 pub fn parse(source: &str) -> Result<Program, Error> {
+    let module = parse_at(source, 0)?;
+    for i in module.imports {
+        if i.literal || i.path != "std.io" || i.alias.is_some() || !i.members.is_empty() {
+            return Err((i.span, "imports require a source file path".into()));
+        }
+    }
+    Ok(module.program)
+}
+
+pub fn parse_at(source: &str, offset: usize) -> Result<Module, Error> {
+    let shift = |s: Span| Span::from(s.start + offset..s.end + offset);
     // A closing angle can touch another closing angle or an assignment.
     // Reassemble adjacent operator tokens only in expression position.
     let mut tokens = vec![];
-    for (token, span) in bento_lexer::lex(source)? {
-        if matches!(token, Token::Shr | Token::Ge) {
+    for (token, span) in bento_lexer::lex(source).map_err(|(s, m)| (shift(s), m))? {
+        let span = shift(span);
+        // In a tuple projection chain, .0.1 is two fields, not a decimal.
+        if let Token::Decimal(ref digits) = token
+            && matches!(tokens.last(), Some((Token::Dot, _)))
+            && let Some((a, b)) = digits.split_once('.')
+            && let (Ok(i), Ok(j)) = (a.parse(), b.parse())
+        {
+            let dot = span.start + a.len();
+            tokens.push((Token::Number(i), (span.start..dot).into()));
+            tokens.push((Token::Dot, (dot..dot + 1).into()));
+            tokens.push((Token::Number(j), (dot + 1..span.end).into()));
+        } else if matches!(token, Token::Shr | Token::Ge) {
             tokens.push((Token::Greater, (span.start..span.start + 1).into()));
             tokens.push((
                 if token == Token::Shr {
@@ -640,7 +813,37 @@ pub fn parse(source: &str) -> Result<Program, Error> {
             tokens.push((token, span));
         }
     }
-    let eof = (source.len()..source.len()).into();
+    let prelude = tokens.iter().any(|(t, _)| match t {
+        Token::Question => true,
+        Token::Id(n) => matches!(
+            n.as_str(),
+            "Option" | "Result" | "Some" | "None" | "none" | "Ok" | "Err"
+        ),
+        _ => false,
+    });
+    let mut program = parse_tokens(source, &tokens, offset)?;
+    if prelude {
+        let source = include_str!("prelude.b");
+        let mut builtins = bento_lexer::lex(source)?;
+        // Built-in definitions have no byte offsets in the user's file.
+        for (token, span) in &mut builtins {
+            // Prelude parameters cannot collide with user-defined type names.
+            if let Token::Id(n) = token
+                && matches!(n.as_str(), "T" | "E")
+            {
+                n.insert(0, '$');
+            }
+            *span = (0..0).into();
+        }
+        let mut records = parse_tokens(source, &builtins, 0)?.program.records;
+        records.append(&mut program.program.records);
+        program.program.records = records;
+    }
+    Ok(program)
+}
+
+fn parse_tokens(source: &str, tokens: &[(Token, Span)], offset: usize) -> Result<Module, Error> {
+    let eof = (offset + source.len()..offset + source.len()).into();
     // Distinguish an empty initializer from an empty block after a condition.
     let record_names = tokens
         .windows(2)
@@ -656,12 +859,12 @@ pub fn parse(source: &str) -> Result<Program, Error> {
         })
         .collect();
     parser(record_names)
-        .parse(tokens.as_slice().map(eof, |(t, s)| (t, s)))
+        .parse(tokens.map(eof, |(t, s)| (t, s)))
         .into_result()
         .map_err(|errors| {
             let span = *errors[0].span();
             let found = source
-                .get(span.start..span.end)
+                .get(span.start - offset..span.end - offset)
                 .filter(|s| !s.is_empty())
                 .unwrap_or("end of file");
             (span, format!("unexpected {found:?}"))

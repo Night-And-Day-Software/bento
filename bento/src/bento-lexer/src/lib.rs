@@ -6,6 +6,8 @@ pub enum Token {
     #[token("--[", block_comment)]
     Comment,
 
+    #[token("?")]
+    Question,
     #[token("trait")]
     Trait,
     #[token("enum")]
@@ -88,6 +90,10 @@ pub enum Token {
     Id(String),
     #[regex("[0-9]+", |l| l.slice().parse::<u128>().ok())]
     Number(u128),
+    #[token("[")]
+    LeftBracket,
+    #[token("]")]
+    RightBracket,
     #[token("(")]
     Open,
     #[token(")")]

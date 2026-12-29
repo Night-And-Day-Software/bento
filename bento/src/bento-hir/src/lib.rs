@@ -3,6 +3,8 @@
 mod contracts;
 mod enums;
 mod generics;
+pub mod modules;
+mod propagate;
 use bento_ast::{self as syntax, Annotation, Error, Expr, Mode, Name, Op, Span, Statement, Ty};
 use std::collections::{HashMap, HashSet};
 
@@ -66,6 +68,8 @@ pub enum Value {
     Boolean(bool),
     Literal(Ty, u128),
     StringEqual(Box<Value>, Box<Value>),
+    StringBytes(Box<Value>),
+    StringConcat(Box<Value>, Box<Value>),
     Unary(Op, Ty, Box<Value>),
     Cast(Ty, Ty, Box<Value>),
     String(String),
@@ -170,6 +174,11 @@ fn layout(
             }
         }
         let inner = layout(p, &t.name, layouts, stack)?;
+        if (n.0.starts_with("$array") || n.0.starts_with("$tuple"))
+            && fields.len() + inner.len() > 1024
+        {
+            return Err((field.1, "aggregate layout exceeds 1024 scalar slots".into()));
+        }
         for (suffix, ty, mode, life) in instantiate(p, t, &inner)? {
             if r.destructor.is_some() && mode != Mode::Owned {
                 return Err((field.1, "custom destructors require owned fields".into()));
@@ -279,6 +288,12 @@ impl Scope<'_> {
         let mut through_borrow = false;
         for field in parts {
             through_borrow |= mode != Mode::Owned;
+            let subscript = field
+                .strip_prefix('$')
+                .filter(|i| i.parse::<u128>().is_ok());
+            if subscript.is_some() && !ty.starts_with("$array") {
+                return Err((n.1, "indexing requires an array".into()));
+            }
             let r = self
                 .cx
                 .program
@@ -290,7 +305,19 @@ impl Scope<'_> {
                 .fields
                 .iter()
                 .position(|f| f.name.0 == field)
-                .ok_or_else(|| (n.1, format!("unknown field '{field}'")))?;
+                .ok_or_else(|| {
+                    let message = if let Some(i) = subscript {
+                        format!(
+                            "array index {i} out of bounds for length {}",
+                            r.fields.len()
+                        )
+                    } else if field.parse::<u128>().is_ok() {
+                        format!("invalid tuple index .{field}")
+                    } else {
+                        format!("unknown field '{field}'")
+                    };
+                    (n.1, message)
+                })?;
             self.access(r, index, n.1)?;
             let t = &r.fields[index].annotation;
             (ty, mode) = (t.name.0.clone(), t.mode);
@@ -536,6 +563,23 @@ impl Scope<'_> {
                 }
                 Ok((ty, mode, values))
             }
+            Expr::Call(n, args) if matches!(n.0.as_str(), "#byte_count" | "#join_strings") => {
+                let loan = |e: &Expr| -> Result<Box<Value>> {
+                    let (ty, mode, mut v) = self.pack(e, n.1)?;
+                    if ty != "string" || mode != Mode::Shared {
+                        return Err((n.1, "expected ref string".into()));
+                    }
+                    Ok(Box::new(v.pop().unwrap()))
+                };
+                let (ty, v) = match (n.0.as_str(), args.as_slice()) {
+                    ("#byte_count", [a]) => (Ty::Int, Value::StringBytes(loan(a)?)),
+                    ("#join_strings", [a, b]) => {
+                        (Ty::String, Value::StringConcat(loan(a)?, loan(b)?))
+                    }
+                    _ => return Err((n.1, "invalid string intrinsic".into())),
+                };
+                Ok((scalar_name(ty), Mode::Owned, vec![v]))
+            }
             Expr::Call(n, args) => {
                 if let Some((place, t, op)) = self.wrapping(n) {
                     let [rhs] = args.as_slice() else {
@@ -735,6 +779,8 @@ impl Scope<'_> {
         let saved = (self.locals.clone(), self.types.clone());
         let mut actions = vec![];
         for stmt in body {
+            let lowered = self.lower_statement(stmt, &mut actions)?;
+            let stmt = lowered.as_ref().unwrap_or(stmt);
             match stmt {
                 Statement::Match(s, e, arms) => actions.push(self.match_enum(*s, e, arms)?),
                 Statement::Bind(m, n, ann, expr) => {
@@ -774,6 +820,9 @@ impl Scope<'_> {
                         }
                         actions.push(Action::Set(ids, values, n.1));
                     }
+                }
+                Statement::IndexedCall(..) | Statement::IndexedAssign(..) => {
+                    unreachable!("indexed assignment lowered before type checking")
                 }
                 Statement::Assign(n, add, e) => {
                     let (ty, binding, through_borrow) = self.place(n)?;
@@ -1014,8 +1063,12 @@ impl Scope<'_> {
 }
 
 pub fn resolve(p: &syntax::Program) -> Result<Vec<Function>> {
+    resolve_module(p, true)
+}
+
+pub fn resolve_module(p: &syntax::Program, require_main: bool) -> Result<Vec<Function>> {
     let concrete = generics::expand(p)?;
-    let p = concrete.as_ref().unwrap_or(p);
+    let p = &concrete;
     let mut layouts = Ty::ALL
         .into_iter()
         .map(|t| (scalar_name(t), vec![(String::new(), t, Mode::Owned, None)]))
@@ -1085,7 +1138,7 @@ pub fn resolve(p: &syntax::Program) -> Result<Vec<Function>> {
             return Err((f.name.1, "MVP entry point must be declare main()".into()));
         }
     }
-    if !cx.functions.contains_key("main") {
+    if require_main && !cx.functions.contains_key("main") {
         return Err(((0..0).into(), "missing main function".into()));
     }
     let mut functions = vec![];

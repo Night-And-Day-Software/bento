@@ -1,0 +1,232 @@
+use std::{
+    fs,
+    path::Path,
+    process::{Command, Output},
+};
+
+fn invoke(action: &str, path: &Path) -> Output {
+    Command::new(env!("CARGO_BIN_EXE_bento"))
+        .arg(action)
+        .arg(path)
+        .output()
+        .unwrap()
+}
+fn run(path: &Path, expected: &str) {
+    let result = invoke("run", path);
+    assert!(
+        result.status.success(),
+        "{}",
+        String::from_utf8_lossy(&result.stderr)
+    );
+    assert_eq!(String::from_utf8_lossy(&result.stdout), expected);
+}
+fn reject(path: &Path, expected: &str) {
+    for action in ["check", "build"] {
+        let result = invoke(action, path);
+        let stderr = String::from_utf8_lossy(&result.stderr);
+        assert_eq!(result.status.code(), Some(1), "{stderr}");
+        assert!(stderr.contains(expected), "{expected}: {stderr}");
+    }
+}
+#[test]
+fn shipped_programs() {
+    let examples = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../examples");
+    run(
+        &examples.join("modules/main.b"),
+        "5\n14\n9\nHello from Bento\n",
+    );
+    run(
+        &examples.join("stdlib.b"),
+        "Hello, Bento\n42\n7\n10\n1.41421356237309\n",
+    );
+}
+#[test]
+fn folders_file_names_diamonds_and_private_helpers() {
+    let d = tempfile::tempdir().unwrap();
+    let main = d.path().join("main.b");
+    let lib = d.path().join("lib");
+    fs::create_dir(&lib).unwrap();
+    fs::write(
+        d.path().join("base.b"),
+        "declare pub twice(x:int):int{return 2*x}",
+    )
+    .unwrap();
+    for (file, n) in [("left", 2), ("right", 3)] {
+        fs::write(
+            lib.join(format!("{file}.b")),
+            format!(
+                r#"@bake("../base.b")
+declare helper():int{{return {n}}}
+declare pub value():int{{return base.twice(helper())}}"#
+            ),
+        )
+        .unwrap();
+    }
+    fs::write(lib.join("notes.txt"), "not a module").unwrap();
+    fs::write(&main,"@bake(lib)\n@bake(std.io as out)\ndeclare main(){out.println(lib.left.value()+lib.right.value())}").unwrap();
+    run(&main, "10\n");
+    fs::write(&main, "@bake(lib)\ndeclare main(){lib.value()}").unwrap();
+    reject(&main, "ambiguous export");
+    fs::write(&main, "@bake(lib)\ndeclare main(){lib.left.helper()}").unwrap();
+    reject(&main, "private declaration");
+    assert!(invoke("check", &lib.join("left.b")).status.success());
+    assert!(!invoke("build", &lib.join("left.b")).status.success());
+}
+#[test]
+fn imported_types_traits_and_generics() {
+    let d = tempfile::tempdir().unwrap();
+    let main = d.path().join("main.b");
+    fs::write(
+        d.path().join("models.b"),
+        r#"@bake(std.io)
+declare pub trait Read { declare read(self:ref Self):int }
+declare pub type Entry { n:int }
+declare pub enum Choice<T>{ Value(x:T); Empty }
+declare pub class Counter:Read {
+    pub n:int
+    declare pub read(self:ref Self):int{return self.n}
+    declare drop(self:ref mut Self){io.println("dropped")}
+}
+declare pub get<T:Read>(x:ref T):int{return x.read()}
+declare pub id<T>(x:T):T{return x}"#,
+    )
+    .unwrap();
+    fs::write(
+        &main,
+        r#"@bake(models as m)
+@bake(models.{Entry as Item, get})
+@bake(std.io.{println})
+declare type Other:m.Read {
+    declare pub read(self:ref Self):int{return self.n}
+    n:int
+}
+declare main(){
+    const c=m.Counter {n:12}
+    println(get(ref c))
+    const other=Other {n:9}
+    println(m.get(ref other))
+    const e:Item=m.Entry {n:7}
+    const x:m.Choice<Item> = m.Choice<m.Entry>.Value(m.id<Item>(e))
+    match x {case m.Choice.Value(v){println(v.n)}; case m.Choice.Empty{}}
+}"#,
+    )
+    .unwrap();
+    run(&main, "12\n9\n7\ndropped\n");
+}
+#[test]
+fn module_errors_have_file_scope_and_locations() {
+    let d = tempfile::tempdir().unwrap();
+    let main = d.path().join("main.b");
+    let dep = d.path().join("dep.b");
+    fs::write(&dep, "declare pub foo(){}\ndeclare secret(){}").unwrap();
+    for (src, message) in [
+        (
+            "@bake(dep)\ndeclare main(){dep.secret()}",
+            "private declaration",
+        ),
+        (
+            "@bake(dep.{secret})\ndeclare main(){}",
+            "private declaration",
+        ),
+        (
+            "@bake(dep)\ndeclare main(){dep.missing()}",
+            "does not export",
+        ),
+        (
+            "@bake(dep)\n@bake(dep)\ndeclare main(){}",
+            "duplicate import",
+        ),
+        (
+            "@bake(dep.{foo})\ndeclare foo(){}\ndeclare main(){}",
+            "duplicate import",
+        ),
+        ("@bake(missing)\ndeclare main(){}", "cannot import"),
+        ("@bake(dep)\ndeclare main(){foo()}", "unknown function"),
+        (
+            "@bake(std.not_here)\ndeclare main(){}",
+            "unknown standard module",
+        ),
+    ] {
+        fs::write(&main, src).unwrap();
+        reject(&main, message);
+    }
+    fs::write(
+        &main,
+        "@bake(dep)\n@bake(std.io)\ndeclare main(){dep.foo()}",
+    )
+    .unwrap();
+    fs::write(&dep, "@bake(main)\ndeclare pub foo(){}").unwrap();
+    reject(&main, "import cycle");
+    fs::write(&dep, "declare pub foo(){io.println(2)}").unwrap();
+    reject(&main, "requires @bake");
+    fs::write(
+        &dep,
+        "declare pub foo(){\nconst s=\"a\";const t=s\nconst u=s\n}",
+    )
+    .unwrap();
+    reject(&main, "dep.b:3:");
+    fs::write(&dep, "declare pub foo(){\nconst =\n}").unwrap();
+    reject(&main, "dep.b:2:");
+}
+#[test]
+fn standard_library_can_borrow_strings_and_check_values() {
+    let d = tempfile::tempdir().unwrap();
+    let main = d.path().join("main.b");
+    fs::write(
+        &main,
+        r#"@bake(std.io)
+@bake(std.string as s)
+@bake(math.{abs, max, min, sqrt})
+@bake(std.test)
+declare main(){
+    const name="界"
+    const text=s.concat(ref name,ref name)
+    io.println(s.len(ref text))
+    io.println(name)
+    const copy=s.copy(ref text)
+    test.assert(s.equals(ref text,ref copy))
+    test.assert_ne(min(1,3),max(1,3))
+    io.println(abs(-4))
+    io.println(sqrt(0.25))
+}"#,
+    )
+    .unwrap();
+    run(&main, "6\n界\n4\n0.5\n");
+}
+#[test]
+fn build_protects_imported_sources() {
+    let d = tempfile::tempdir().unwrap();
+    let main = d.path().join("main.b");
+    let dep = d.path().join("dep.b");
+    let text = "declare pub foo(){}";
+    fs::write(&dep, text).unwrap();
+    fs::write(&main, "@bake(dep.b)\ndeclare main(){dep.foo()}").unwrap();
+    let output = Command::new(env!("CARGO_BIN_EXE_bento"))
+        .arg("build")
+        .arg(main)
+        .arg("-o")
+        .arg(&dep)
+        .output()
+        .unwrap();
+    assert!(String::from_utf8_lossy(&output.stderr).contains("overwrite source"));
+    assert_eq!(fs::read_to_string(dep).unwrap(), text);
+}
+
+#[test]
+fn folder_and_file_conflicts_are_explicit() {
+    let d = tempfile::tempdir().unwrap();
+    let main = d.path().join("main.b");
+    fs::create_dir(d.path().join("items")).unwrap();
+    fs::write(d.path().join("items.b"), "declare pub n():int{return 1}").unwrap();
+    fs::write(&main, "@bake(items)\ndeclare main(){}").unwrap();
+    reject(&main, "ambiguous module");
+    fs::write(&main, "@bake(\"items/\")\ndeclare main(){}").unwrap();
+    reject(&main, "no Bento files");
+    fs::write(
+        d.path().join("items/values.b"),
+        "declare pub n():int{return 2}",
+    )
+    .unwrap();
+    fs::write(&main,"@bake(\"items.b\" as single)\n@bake(\"items/\" as group)\n@bake(std.io)\ndeclare main(){io.println(single.n()+group.n())}").unwrap();
+    run(&main, "3\n");
+}

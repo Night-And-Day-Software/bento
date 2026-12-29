@@ -99,6 +99,25 @@ const x:int = 42
 const y = x as number
 ```
 
+### Bootstrap arrays, tuples and indexing
+
+Fixed arrays use `[T; N]` with a positive integer literal length. All elements have the same type. An expected array type supplies the element type. Otherwise the first element determines it. Tuples use positional types and can mix values of different types. A trailing comma distinguishes a one-element tuple `(x,)` from a grouped expression `(x)`. The same distinction applies to the tuple type `(int,)`.
+
+```bento
+declare main() {
+    var rows:[(int, string); 2] = [(3, "first"), (5, "second")]
+    const i = 1
+    rows[i].0 += rows[0].0
+    const label = rows[i].1.clone()
+}
+```
+
+Array indices are zero-based integers. Tuple fields use zero-based positions such as `.0` and `.1`. Literal indices and tuple positions are checked at compile time. Other array indices are evaluated once, converted to `usize` with checked conversion, and checked against the length before access. An invalid runtime index stops the program. Indexed assignment checks indices left to right and evaluates the right-hand side before taking exclusive access for the write.
+
+Literal indices and tuple fields follow the record rules for partial moves, assignment and borrowing in [§9](#9-ownership-and-borrowing). A runtime index borrows a possible element, so all candidates must be initialized and available for that borrow. Copyable values can be read directly. Borrow or clone an owned string selected at runtime. Moving it out requires a literal index.
+
+Arrays and tuples use the bootstrap compiler's flattened record layout. Each array or tuple can contain up to 1024 scalar slots including nested fields. Empty aggregates, slices and growable lists remain outside this subset. See the [runnable example](../examples/aggregates.b).
+
 ### Bootstrap scalar rules
 
 Use single quotes for one Unicode scalar, as in `'界'`. Character escapes include `\n`, `\r`, `\t`, `\0`, `\\` and `\'`. Decimal floating-point literals may include a signed exponent. A binding, argument, field, return type or typed operand supplies literal context. An integer literal can initialize a floating-point value. Values of different numeric types require explicit conversion. The bootstrap targets 64-bit hosts and treats `isize` and `usize` as distinct types.
@@ -389,9 +408,9 @@ const maximum = if a > b { a } else { b }
 
 Integer overflow is checked by default. Use `x.wrapping_add(y)`, `x.wrapping_sub(y)` or `x.wrapping_mul(y)` on integer bindings and fields to wrap at the declared width. Integer division truncates toward zero. Division and remainder trap on a zero divisor or signed minimum divided by negative one. Floating-point remainder uses `fmod`.
 
-Bootstrap precedence from tightest to loosest is member access and calls, unary `- ! ~`, `as`, multiplicative, additive, shifts, `&`, `^`, `|`, comparisons, `&&`, then `||`. Binary operators associate to the left. Logical operators short-circuit. A possible move on the right still counts at the join. Equality compares string contents and leaves ordinary string bindings available. Shift counts must be in `0..width`. Left shifts discard high bits and signed right shifts extend the sign.
+Bootstrap precedence from tightest to loosest is member access, calls and postfix `?`, unary `- ! ~`, `as`, multiplicative, additive, shifts, `&`, `^`, `|`, comparisons, `&&`, then `||`. Binary operators associate to the left. Logical operators short-circuit. A possible move on the right still counts at the join. Equality compares string contents and leaves ordinary string bindings available. Shift counts must be in `0..width`. Left shifts discard high bits and signed right shifts extend the sign.
 
-`as` checks integer ranges and Unicode scalar validity at runtime. Floating-point conversions to integers truncate toward zero and trap on invalid results. Integer-to-float conversion can round. The error propagation operator `?` awaits typed errors in §16.
+`as` checks integer ranges and Unicode scalar validity at runtime. Floating-point conversions to integers truncate toward zero and trap on invalid results. Integer-to-float conversion can round. See [§16](#16-errors) for propagation with `?`.
 
 ```bento
 declare main() {
@@ -417,6 +436,27 @@ match read_config() {
 
 Use typed errors instead of exceptions. `?` propagates errors. `panic()` handles unrecoverable failures; initially it may abort without unwinding.
 
+### Bootstrap propagation rules
+
+The [implicit prelude](../src/bento-parser/src/prelude.b) defines `Option<T>` with `Some(value)` and `None`, and `Result<T,E>` with `Ok(value)` and `Err(error)`. The spelling `none` also denotes `None`. Use these enums without an import. A binding annotation, function parameter or return type can supply the missing type arguments. Use an explicit constructor such as `Result<int,string>.Ok(42)` or `Option<int>.None` when context is insufficient.
+
+```bento
+declare double(x:Option<int>):Option<int> {
+    return Some(x? * 2)
+}
+declare checked(x:Result<int,string>):Result<boolean,string> {
+    return Ok(x? > 0)
+}
+declare main() {
+    const missing = double(none)
+    const failure = checked(Err("missing input"))
+}
+```
+
+Postfix `?` evaluates its operand once. For `Some` or `Ok`, evaluation continues with the owned payload. For `None` or `Err`, the enclosing function immediately returns the corresponding variant. The function must return the same enum family by value. The success type can change. A propagated error keeps its exact type and value. No implicit error conversion occurs.
+
+Operands evaluate left to right. A short-circuited operand does not propagate. Each failure path performs normal return cleanup, including previously evaluated arguments and local owners. Use `match ref` to inspect a borrowed value. The existing [enum payload restrictions](#bootstrap-enum-rules) apply. The [native example](../examples/errors.b) demonstrates all four variants without the proposed filesystem library.
+
 ## 17. Modules
 
 ```bento
@@ -430,6 +470,25 @@ Use typed errors instead of exceptions. `?` propagates errors. `panic()` handles
 ```
 
 Imports resolve at compile time without runtime execution.
+
+### Bootstrap module rules
+
+Place `@bake` directives before declarations. Each file has its own scope. Only `declare pub` exports functions, types, classes, enums and traits. Imported names stay local to the importer. Existing field and method visibility rules still apply.
+
+| Import | Meaning |
+|---|---|
+| `@bake(utils)` | Load a sibling `utils.b` or `utils/` as `utils` |
+| `@bake(local.tools.arithmetic)` | Resolve `tools/arithmetic.b` or `tools/arithmetic/` relative to this file |
+| `@bake("../shared/math.b" as numbers)` | Load a file by path and use `numbers` as its namespace |
+| `@bake("tools/")` | Import the folder as `tools` |
+| `@bake(tools.arithmetic.{add as plus, subtract})` | Bring just `plus` and `subtract` into scope |
+| `@bake(std.math as m)` | Use the bundled math module as `m` |
+
+Dotted paths use the final component as the default namespace. For a quoted path, the default is the file stem or folder name. Choose an alias if it is not a valid identifier. When a file and folder share a name, use an explicit quoted path. The short name `math` falls back to `std.math` if no local module exists. Package resolution through `pkg` remains open.
+
+A folder import loads its immediate `.b` files in sorted order, skipping the importing file. Import subfolders explicitly. A unique export is available as `tools.add` and as `tools.arithmetic.add`. If multiple files export `add`, use the file-qualified form. The compiler rejects duplicate bindings, empty folders and import cycles. It loads each canonical file once, including dependencies reached by several paths.
+
+An executable requires `declare main()` in the entry file. A library with public declarations can be checked separately using `bento check`. See the [multi-file program](../examples/modules/main.b), its [message module](../examples/modules/message.b) and the [folder member that imports a sibling](../examples/modules/tools/scale.b).
 
 ## 18. Testing
 
@@ -480,6 +539,21 @@ const value = Box.new(42)
 var items = List<int>.new()
 var shared = Arc.new("Hello")
 ```
+
+### Bootstrap standard library
+
+The [runnable example](../examples/stdlib.b) uses these bundled modules. The larger table above describes the proposed library.
+
+| Module | Available functions |
+|---|---|
+| `std.io` | `println` for scalar values |
+| [std.math](../src/bento-hir/src/modules/std/math.b) | `min`, `max`, `clamp`, `abs`, `square`, `sqrt` |
+| [std.string](../src/bento-hir/src/modules/std/string.b) | `len`, `concat`, `copy`, `equals`, `is_empty`, `or_default` |
+| [std.option](../src/bento-hir/src/modules/std/option.b) | `is_some`, `is_none`, `unwrap_or` |
+| [std.result](../src/bento-hir/src/modules/std/result.b) | `is_ok`, `is_err`, `unwrap_or` |
+| [std.test](../src/bento-hir/src/modules/std/test.b) | `assert`, `assert_eq`, `assert_ne` |
+
+Use `string.len(ref text)` for the UTF-8 byte count. `string.concat(ref a, ref b)` and `string.copy(ref a)` allocate independent strings. Option and Result predicates borrow their input. Both `unwrap_or` functions consume the enum and evaluate the fallback before the call. `math.sqrt` accepts a `number` and panics for negative inputs. Reversed clamp bounds and failed assertions also panic. Assertions are ordinary calls. The §18 test runner remains planned.
 
 ## 20. FFI
 

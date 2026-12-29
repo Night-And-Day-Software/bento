@@ -172,3 +172,52 @@ fn trait_symbols_and_generic_diagnostics() {
     );
     assert_eq!(messages[3]["result"]["range"]["start"]["line"], 1);
 }
+
+#[test]
+fn prelude_variant_completion_and_propagation() {
+    let messages = session(vec![
+        request(1, "initialize", 0, 0),
+        open(
+            "declare read(x:Result<int,string>):Result<int,string>{return Result.Ok(x?)}\ndeclare main(){}",
+        ),
+        request(2, "textDocument/completion", 0, 68),
+        request(3, "shutdown", 0, 0),
+        exit(),
+    ]);
+    assert_eq!(messages[1]["params"]["diagnostics"], json!([]));
+    let items = messages[2]["result"].as_array().unwrap();
+    for name in ["Ok", "Err"] {
+        assert!(items.iter().any(|s| s["label"] == name && s["kind"] == 20));
+    }
+}
+
+#[test]
+fn import_navigation_uses_the_declaring_file() {
+    let dir = std::env::temp_dir().join(format!("bento editor {}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(
+        dir.join("util.b"),
+        "declare hidden(){}\ndeclare pub answer():int{return 42}",
+    )
+    .unwrap();
+    let base = format!("file://{}", dir.display()).replace(' ', "%20");
+    let mut messages = vec![
+        request(1, "initialize", 0, 0),
+        open("@bake(util as nums)\ndeclare main(){nums.answer()}"),
+        request(2, "textDocument/completion", 1, 20),
+        request(3, "textDocument/definition", 1, 21),
+        request(4, "shutdown", 0, 0),
+        exit(),
+    ];
+    for msg in &mut messages[1..4] {
+        msg["params"]["textDocument"]["uri"] = json!(format!("{base}/main.b"));
+    }
+    let replies = session(messages);
+    std::fs::remove_dir_all(dir).unwrap();
+    assert_eq!(replies[1]["params"]["diagnostics"], json!([]));
+    let items = replies[2]["result"].as_array().unwrap();
+    assert!(items.iter().any(|i| i["label"] == "answer"));
+    assert!(!items.iter().any(|i| i["label"] == "hidden"));
+    assert_eq!(replies[3]["result"]["uri"], format!("{base}/util.b"));
+    assert_eq!(replies[3]["result"]["range"]["start"]["line"], 1);
+}

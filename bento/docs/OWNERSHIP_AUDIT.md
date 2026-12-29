@@ -49,7 +49,7 @@ nix develop ../nix -c cargo test --workspace -- --nocapture --test-threads=1
 nix shell nixpkgs#python3 nixpkgs#valgrind -c python3 tests/ownership_sequences.py result/bin/bento --valgrind
 ```
 
-- The workspace contains 65 tests, including 36 ownership integration tests, 20 general CLI tests, four MIR mutation tests and five native cleanup traces. All passed with no ignored cases.
+- The workspace contains 77 tests, including seven module tests, 41 ownership integration tests, 20 general CLI tests, four MIR mutation tests and five native cleanup traces. All passed with no ignored cases.
 - The independent model enumerates all 729 length-three sequences from nine operations on two strings. It checks accepted programs against predicted native output and requires the expected moved-binding diagnostic for rejected programs.
 - On x86-64 Linux, 522 accepted traces matched and 207 invalid traces failed at the first invalid access. Valgrind recorded 1,868 allocations and 1,868 frees for the combined model. Eight separate runs of the ownership examples and native fixtures recorded another 58 allocations and 58 frees. All nine runs reported zero errors and zero bytes live at exit.
 - The [control-flow example](../examples/ownership_flow.b) and [record fixture](../src/bento-cli/tests/fixtures/records.b) exercise paths outside the bounded model.

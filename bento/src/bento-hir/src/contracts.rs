@@ -11,9 +11,14 @@ fn mentions_result(e: &Expr, span: Span) -> Result<bool> {
         }
         Expr::Unary(_, v) | Expr::Cast(v, _) => mentions_result(v, span),
         Expr::Binary(_, a, b) => Ok(mentions_result(a, span)? | mentions_result(b, span)?),
-        Expr::Call(..) | Expr::Move(_) | Expr::Borrow(..) | Expr::Clone(_) | Expr::Record(..) => {
-            Err((span, "proof conditions must be side-effect-free".into()))
-        }
+        Expr::Project(..)
+        | Expr::Indexed(..)
+        | Expr::Try(..)
+        | Expr::Call(..)
+        | Expr::Move(_)
+        | Expr::Borrow(..)
+        | Expr::Clone(_)
+        | Expr::Record(..) => Err((span, "proof conditions must be side-effect-free".into())),
     }
 }
 

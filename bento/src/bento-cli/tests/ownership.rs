@@ -1157,3 +1157,282 @@ declare main() {
         "unknown type",
     );
 }
+
+#[test]
+fn prelude_enums_propagate_both_paths() {
+    runs(
+        include_str!("../../../examples/errors.b"),
+        "42\nempty\nBento\n1\nmissing name\n",
+    );
+    runs(
+        r#"@bake(std.io)
+declare flatten<T>(x:Option<Option<T>>):Option<T> {return Some(x??)}
+declare print(x:Option<string>) {
+    match x {case Some(s){io.println(s)};case none {io.println("nothing")}}
+}
+declare main() {
+    print(flatten<string>(Some(Some("nested"))))
+    print(flatten<string>(Some(none)))
+    print(Option<string>.None)
+    print(none)
+}"#,
+        "nested\nnothing\nnothing\nnothing\n",
+    );
+}
+
+#[test]
+fn result_early_return_preserves_order_and_cleanup() {
+    runs(
+        r#"@bake(std.io)
+declare class Guard {
+    declare drop(self:ref mut Self){io.println("drop")}
+}
+declare type Failure { reason:string }
+declare read(ok:boolean):Result<int,Failure>{
+    io.println("read")
+    if ok {return Ok(7)}
+    return Err(Failure {reason:"bad"})
+}
+declare before():string {io.println("before");return "value"}
+declare combine(a:string,b:int):string {io.println(b);return a}
+declare run(ok:boolean):Result<string,Failure>{
+    const guard = Guard {}
+    return Ok(combine(before(),read(ok)?))
+}
+declare main(){
+    match run(false){case Ok(v){io.println(v)};case Err(e){io.println(e.reason)}}
+    match run(true){case Ok(v){io.println(v)};case Err(e){io.println(e.reason)}}
+}"#,
+        "before\nread\ndrop\nbad\nbefore\nread\n7\ndrop\nvalue\n",
+    );
+}
+
+#[test]
+fn propagation_in_loops_and_short_circuit_expressions() {
+    runs(
+        r#"@bake(std.io)
+declare check(n:int):Option<boolean> {
+    io.println(n)
+    if n == 2 {return none}
+    return Some(true)
+}
+declare work():Option<int>{
+    if false && check(9)? {return Some(9)}
+    var n = 0
+    while check(n)? {n+=1; continue}
+    return Some(n)
+}
+declare main() {
+    match work(){case Some(n){io.println(n)};case None{io.println("stop")}}
+}"#,
+        "0\n1\n2\nstop\n",
+    );
+}
+
+#[test]
+fn propagation_checks_types_and_ownership() {
+    for (source, error) in [
+        ("declare main(){const x=1?}", "? expects Option or Result"),
+        (
+            "declare main(){const x=Some(1)?}",
+            "function returning Option",
+        ),
+        (
+            "declare f(x:Option<int>):Result<int,string>{return Ok(x?)}",
+            "function returning Option",
+        ),
+        (
+            "declare f(x:Result<int,string>):Option<int>{return Some(x?)}",
+            "function returning Result",
+        ),
+        (
+            "declare f(x:Result<int,string>):Result<int,int>{return Ok(x?)}",
+            "cannot propagate error string as int",
+        ),
+        (
+            "declare f(x:ref Option<string>):Option<string>{return Some(x?)}",
+            "requires an owned",
+        ),
+        (
+            "declare f(x:Option<string>):Option<string>{const s=x?;return x}",
+            "use of moved",
+        ),
+        (
+            "declare f(x:Result<int,string>):int{match x {case Ok(n){return n}}}",
+            "missing Err",
+        ),
+        (
+            "declare f():Result<int,string>{return Err(1)}",
+            "expected owned string",
+        ),
+    ] {
+        let full = if source.contains("main()") {
+            source.into()
+        } else {
+            format!("{source}\ndeclare main(){{}}")
+        };
+        rejects(&full, error);
+    }
+}
+
+#[test]
+fn propagation_context_and_reborrows() {
+    runs(
+        r#"@bake(std.io)
+declare type Data { item:Option<int>; status:Result<int,string> }
+declare validate():Result<int,string> { return Ok(3) }
+declare read():Result<int,string> {
+    const d = Data {item:none; status:Ok(5)}
+    validate()?
+    const text = Ok("ready")?
+    io.println(text)
+    const check:Result<int,string> = Ok(1)
+    check?
+    const n:int = Ok(4)?
+    return Ok(d.status? + n)
+}
+declare main(){
+    match read(){case Ok(n){io.println(n)};case Err(s){io.println(s)}}
+}"#,
+        "ready\n9\n",
+    );
+    rejects(
+        r#"declare consume(a:ref int,b:int){}
+declare change(a:ref mut int):Option<int>{a+=1;return Some(1)}
+declare work():Option<int>{
+    var n=0
+    consume(ref n,change(ref mut n)?)
+    return Some(n)
+}
+declare main(){}"#,
+        "borrow",
+    );
+}
+
+#[test]
+fn fixed_arrays_tuples_and_nested_places() {
+    runs(
+        include_str!("../../../examples/aggregates.b"),
+        "total\n62\n",
+    );
+    runs(
+        r#"@bake(std.io)
+declare identity<T>(value:T):T { return value }
+declare bump(x:ref mut int) { x += 1 }
+declare main() {
+    var rows:[[u8; 2]; 2] = [[1,2],[3,4]]
+    const i:usize = 1
+    rows[i][i] += rows[0][i]
+    rows[i][0] = rows[i][i]
+    io.println(rows[1][0])
+    var entries = identity([(1,"one"),(2,"two")])
+    bump(ref mut entries[i].0)
+    io.println(entries[i].0)
+    const label = entries[i].1.clone()
+    entries[i].1 = "updated"
+    io.println(label)
+    io.println(entries[1].1)
+    const nested:((int,boolean),(char,)) = ((1,true),('界',))
+    io.println(nested.0.1)
+    io.println(nested.1.0)
+}"#,
+        "6\n3\ntwo\nupdated\ntrue\n界\n",
+    );
+}
+
+#[test]
+fn index_evaluation_and_control_flow() {
+    runs(
+        r#"@bake(std.io)
+declare next(i:ref mut int):int { i += 1; return i - 1 }
+declare main(){
+    var a = [1,2,3]
+    var i = 0
+    a[next(ref mut i)] += a[next(ref mut i)]
+    io.println(i)
+    io.println(a[0])
+    io.println(false && a[99+i] == 0)
+    while i < 3 && a[i] == 3 { i += 1 }
+    io.println(i)
+}"#,
+        "2\n3\nfalse\n3\n",
+    );
+    let result = invoke(
+        "run",
+        "declare main(){const a=[1,2]; const i=2; const v=a[i]}",
+    );
+    assert!(!result.status.success());
+    assert!(String::from_utf8_lossy(&result.stderr).contains("array index out of bounds"));
+}
+
+#[test]
+fn aggregate_ownership_and_diagnostics() {
+    runs(
+        r#"@bake(std.io)
+declare main(){
+    var a = ["left","right"]
+    const left = move a[0]
+    const r = ref a[1]
+    a[0] = "again"
+    io.println(r)
+    const pair = (left,a)
+    const moved = pair.1[1]
+    io.println(pair.0)
+    io.println(moved)
+}"#,
+        "right\nleft\nright\n",
+    );
+    for (body, message) in [
+        ("const a=[1,true]", "expected Owned int"),
+        ("const a:[int;3]=[1,2]", "expected array length 3"),
+        ("const a:(int,int)=(1,)", "expected 2 tuple elements"),
+        ("const a=[1,2]; const x=a[2]", "out of bounds"),
+        ("const a=[1,2]; const x=a[-1]", "out of bounds"),
+        ("const a=[1,2]; const x=a[true]", "index must be an integer"),
+        ("const a=(1,2); const x=a.2", "invalid tuple index"),
+        ("const a=(1,2); const x=a[1]", "indexing requires an array"),
+        ("const a=[1,2]; const i=1; a[i]=4", "immutable binding"),
+        (
+            "var a=[1,2]; const i=1; const r=ref a[i]; a[0]=4; io.println(r)",
+            "conflicting access",
+        ),
+        (
+            r#"const a=["a","b"]; const s=a[1]; io.println(a[1])"#,
+            "use of moved",
+        ),
+        (
+            r#"const a=["a","b"]; const i=1; const s=a[i]"#,
+            "cannot move out",
+        ),
+        (
+            r#"var a=["a","b"]; if true {const s=a[1]}; const i=0; io.println(a[i])"#,
+            "use of moved",
+        ),
+    ] {
+        rejects(&format!("@bake(std.io)\ndeclare main(){{{body}}}"), message);
+    }
+}
+
+#[test]
+fn projections_on_results_and_borrowed_elements() {
+    runs(
+        r#"@bake(std.io)
+declare get<T>(a:ref [T;2],i:int):ref T { return ref a[i] }
+declare pair():(int,string) { return (4,"four") }
+declare class Counter {
+    pub n:int
+    declare pub inc(self:ref mut Self) { self.n += 1 }
+}
+declare main(){
+    const i=1
+    io.println(pair().1)
+    io.println([3,4][i])
+    io.println((2,3).1)
+    var counters=[Counter {n:0},Counter {n:1}]
+    counters[i].inc()
+    const selected=get(ref counters,i)
+    io.println(selected.n)
+}"#,
+        "four\n4\n3\n2\n",
+    );
+}

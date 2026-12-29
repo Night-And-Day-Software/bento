@@ -23,13 +23,42 @@ Without `-o`, `build` writes the executable beside the source with the platform 
 
 ## Implemented subset
 
-- A single source file with `declare main()`, functions with typed parameters, and owned or borrowed results. Omitted result types mean `void`.
+- An entry file with `declare main()`, imported modules, functions with typed parameters, and owned or borrowed results. Omitted result types mean `void`.
 - Signed and unsigned integers from 8 to 128 bits, pointer-sized integers, `f32`, `f64`, `boolean`, Unicode `char`, and owned UTF-8 `string`. The aliases `int` and `number` mean `i64` and `f64`. Functions can declare `void` or `never` results.
 - Local bindings with optional types, checked integer arithmetic, compound assignment, comparisons, short-circuit logic, bitwise operations, shifts and explicit `as` conversions. See [operator rules](bento/docs/SPEC.md#15-operators).
 - Calls, parentheses, and scalar printing via `io.println` with `@bake(std.io)`.
 - [Classes and methods](bento/examples/counter.b) with private members, `pub`, literal field defaults, constructors, `Self`, and automatic receiver borrowing. Run `nix run ./nix -- run bento/examples/counter.b` to print `11`.
 - Newline or semicolon statement separators and single-line or multiline comments.
 - Boolean conditions, integer comparisons, `if` and `else`, `while`, `loop`, integer ranges in `for`, `break`, `continue`, and early returns.
+
+## Modules and standard library
+
+Use `declare pub` to export a declaration from a Bento file. Put imports before declarations. Paths resolve relative to the file containing the import.
+
+```bento
+@bake(std.io)
+@bake("message.b" as message)
+@bake("tools")
+@bake(local.tools.arithmetic.{add as plus})
+
+declare main() {
+    io.println(message.greeting())
+    io.println(tools.double(plus(3, 4)))
+}
+```
+
+This example uses the files in [examples/modules](bento/examples/modules). A folder exposes the public declarations of its immediate `.b` files. Use `tools.arithmetic.add` to specify a file explicitly. See [§17](bento/docs/SPEC.md#17-modules) for aliases and visibility.
+
+```sh
+nix run ./nix -- run bento/examples/modules/main.b
+nix run ./nix -- run bento/examples/stdlib.b
+```
+
+The [standard library example](bento/examples/stdlib.b) uses math, UTF-8 strings, optional values, typed errors and assertions. See the [implemented functions](bento/docs/SPEC.md#bootstrap-standard-library).
+
+## Arrays and tuples
+
+Run `nix run ./nix -- run bento/examples/aggregates.b` to sum a [fixed array and return a tuple](bento/examples/aggregates.b). Use `values[i]` to read or update an element and `summary.0` to access the first tuple field. See [§6](bento/docs/SPEC.md#bootstrap-arrays-tuples-and-indexing) for bounds and ownership rules.
 
 ## Enums and pattern matching
 
@@ -38,6 +67,10 @@ Run `nix run ./nix -- run bento/examples/enums.b` for [unit variants and typed p
 ## Traits and generics
 
 Run `nix run ./nix -- run bento/examples/generics.b` to see a [trait-bound function, generic pair and enum](bento/examples/generics.b). It prints `Ada`, `42` and `Bento` on separate lines. The compiler specializes functions and types for concrete arguments and checks each specialization for ownership errors. See [§13](bento/docs/SPEC.md#13-traits-and-generics) for inference and implementation rules.
+
+## Option, Result and propagation
+
+`Option<T>` and `Result<T,E>` are available without imports. Use `?` to extract a success value or return early with `None` or `Err`. Run `nix run ./nix -- run bento/examples/errors.b` to exercise [both paths](bento/examples/errors.b). See [§16](bento/docs/SPEC.md#16-errors) for typing and cleanup rules.
 
 ## Mathematical contracts
 

@@ -284,6 +284,22 @@ fn body(f: &Body, functions: &[Body], at: &mut usize) -> Result<()> {
                     ensure!(t.numeric() || t == Ty::Char, "invalid literal");
                     out = Some(Value(t))
                 }
+                Inst::StringBytes(a) | Inst::StringConcat(a, _) => {
+                    let check = |loan: Loan| -> Result<()> {
+                        ensure!(
+                            loan.ty == Ty::String && loan.mode == Mode::Shared,
+                            "expected shared string loan"
+                        );
+                        Ok(())
+                    };
+                    check(address(&mut regs, a)?)?;
+                    out = Some(Value(if let Inst::StringConcat(_, b) = inst {
+                        check(address(&mut regs, *b)?)?;
+                        Ty::String
+                    } else {
+                        Ty::Int
+                    }));
+                }
                 Inst::StringEqual(args) => {
                     for (r, borrowed) in args {
                         if borrowed {

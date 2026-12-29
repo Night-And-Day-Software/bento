@@ -2,6 +2,11 @@
 
 Read [the Bento v0.1 specification](bento/docs/SPEC.md) before making changes. It describes a proposed language. The Rust bootstrap compiler implements the §27 MVP, records, structured control flow, and §9 ownership checks across the workspace crates under `bento/src/`. Use `nix develop ./nix` from the repository root for the toolchain. Check the working tree before assuming that a crate, CLI command, or test suite exists.
 
+## Workflow
+
+- Always create or update `bento/docs/PROGRESS.md` for every task that changes the repository. Record what changed, which checks ran, and what remains open. Include the update in the same feature branch.
+- Always work on a feature branch for each change. Commit the changes, push the branch to the remote, then merge it into the repository's default branch after the required checks pass. Never commit directly to the default branch.
+
 ## Scope and priorities
 
 - Use §27 as the first end-to-end milestone. Compile the example to a native executable, run it, and verify that it prints `35`.

@@ -5,7 +5,7 @@ use syntax::{Program, TypeParam};
 
 type Types = HashMap<String, String>;
 
-fn parts(name: &str) -> (&str, Vec<&str>) {
+pub(super) fn parts(name: &str) -> (&str, Vec<&str>) {
     let Some((base, rest)) = name.split_once('<') else {
         return (name, vec![]);
     };
@@ -77,7 +77,11 @@ fn check_type(
     has_self: bool,
 ) -> Result<()> {
     let (base, args) = parts(name);
-    let count = if Ty::parse(base).is_some()
+    let count = if base == "$tuple" {
+        args.len()
+    } else if base.starts_with("$array") {
+        1
+    } else if Ty::parse(base).is_some()
         || (has_self && base == "Self")
         || params.iter().any(|(n, _)| n.0 == base)
     {
@@ -230,17 +234,10 @@ struct Expansion<'a> {
     out: Program,
     pending: Vec<Types>,
     instances: HashSet<String>,
+    return_type: Option<String>,
 }
 
-pub(super) fn expand(p: &Program) -> Result<Option<Program>> {
-    if p.traits.is_empty()
-        && p.records
-            .iter()
-            .all(|r| r.generics.is_empty() && r.implements.is_empty())
-        && p.functions.iter().all(|f| f.generics.is_empty())
-    {
-        return Ok(None);
-    }
+pub(super) fn expand(p: &Program) -> Result<Program> {
     validate(p)?;
     let mut cx = Expansion {
         source: p,
@@ -252,15 +249,16 @@ pub(super) fn expand(p: &Program) -> Result<Option<Program>> {
         },
         pending: vec![],
         instances: HashSet::new(),
+        return_type: None,
     };
-    for r in &p.records {
-        if r.generics.is_empty() {
-            cx.ensure(&r.name.0, r.name.1)?;
-        }
-    }
     for f in &p.functions {
         if f.owner.is_none() && f.generics.is_empty() {
             cx.enqueue(f.clone(), Types::new())?;
+        }
+    }
+    for r in &p.records {
+        if r.generics.is_empty() {
+            cx.ensure(&r.name.0, r.name.1)?;
         }
     }
     // New calls can append further instances. Reserve indices before expanding
@@ -276,11 +274,12 @@ pub(super) fn expand(p: &Program) -> Result<Option<Program>> {
             .collect();
         let types = std::mem::take(&mut cx.pending[i]);
         let result = f.result.as_ref().map(|t| t.name.0.clone());
+        cx.return_type = result.clone();
         cx.block(&mut body, locals, &types, result.as_deref())?;
         cx.out.functions[i].body = body;
         i += 1;
     }
-    Ok(Some(cx.out))
+    Ok(cx.out)
 }
 
 impl Expansion<'_> {
@@ -320,6 +319,53 @@ impl Expansion<'_> {
             return Err((span, "generic type expansion limit exceeded".into()));
         }
         let (base, args) = parts(name);
+        if base == "$tuple" || base.starts_with("$array") {
+            let tuple = base == "$tuple";
+            let len = if tuple {
+                args.len()
+            } else {
+                base["$array".len()..]
+                    .parse::<usize>()
+                    .unwrap_or(usize::MAX)
+            };
+            if !(1..=1024).contains(&len) {
+                return Err((span, "aggregate length must be between 1 and 1024".into()));
+            }
+            for arg in &args {
+                self.ensure(arg, span)?;
+            }
+            let fields = (0..len)
+                .map(|i| syntax::Field {
+                    name: (
+                        if tuple {
+                            i.to_string()
+                        } else {
+                            format!("${i}")
+                        },
+                        span,
+                    ),
+                    annotation: Annotation {
+                        name: (args[if tuple { i } else { 0 }].into(), span),
+                        mode: Mode::Owned,
+                        lifetime: None,
+                        args: vec![],
+                    },
+                    public: true,
+                    default: None,
+                })
+                .collect();
+            self.out.records.push(syntax::Record {
+                name: (name.into(), span),
+                fields,
+                generics: vec![],
+                implements: vec![],
+                variants: vec![],
+                class: false,
+                lifetimes: vec![],
+                destructor: None,
+            });
+            return Ok(());
+        }
         let Some(template) = self.source.records.iter().find(|r| r.name.0 == base) else {
             return Err((span, format!("unknown type '{name}'")));
         };
@@ -382,13 +428,16 @@ impl Expansion<'_> {
 
     fn place(&self, name: &str, locals: &Types) -> Option<String> {
         let mut path = name.split('.');
-        let mut ty = locals.get(path.next()?)?.clone();
+        self.project(locals.get(path.next()?)?.clone(), path)
+    }
+
+    fn project<'a>(&self, mut ty: String, path: impl Iterator<Item = &'a str>) -> Option<String> {
         for part in path {
             let r = self.out.records.iter().find(|r| r.name.0 == ty)?;
             ty = r
                 .fields
                 .iter()
-                .find(|f| f.name.0 == part)?
+                .find(|f| f.name.0 == part || (part == "#" && f.name.0 == "$0"))?
                 .annotation
                 .name
                 .0
@@ -438,9 +487,15 @@ impl Expansion<'_> {
         let args = params
             .iter()
             .map(|(n, _)| {
-                found
-                    .remove(&n.0)
-                    .ok_or_else(|| (span, format!("cannot infer type parameter '{}'", n.0)))
+                found.remove(&n.0).ok_or_else(|| {
+                    (
+                        span,
+                        format!(
+                            "cannot infer type parameter '{}'",
+                            n.0.trim_start_matches('$')
+                        ),
+                    )
+                })
             })
             .collect::<Result<Vec<_>>>()?;
         Ok(apply(base, &args))
@@ -454,9 +509,59 @@ impl Expansion<'_> {
         types: &Types,
         hint: Option<&str>,
     ) -> Result<Option<String>> {
+        if n.0 == "none" || n.0 == "Option.none" {
+            n.0 = "Option.None".into();
+        }
+        // Supply the missing type of a unit variant or the opposite Result
+        // payload from the expected enum or a concrete function parameter.
+        let (base, explicit) = parts(&n.0);
+        let mut hints = vec![];
+        if let Some(f) = self.source.functions.iter().find(|f| f.name.0 == base)
+            && f.generics.len() == explicit.len()
+        {
+            let map = f
+                .generics
+                .iter()
+                .zip(explicit)
+                .map(|((n, _), arg)| (n.0.clone(), substitute(arg, types)))
+                .collect();
+            hints = f
+                .params
+                .iter()
+                .map(|(_, t)| substitute(&t.name.0, &map))
+                .collect();
+        } else if let Some((receiver, method)) = n.0.rsplit_once('.')
+            && let Some(owner) = self.place(receiver, locals)
+            && let Some(f) = self
+                .out
+                .functions
+                .iter()
+                .find(|f| f.name.0 == format!("{owner}.{method}"))
+        {
+            hints = f
+                .params
+                .iter()
+                .skip(1)
+                .map(|(_, t)| t.name.0.clone())
+                .collect();
+        } else if let Some(owner) =
+            n.0.split_once('.')
+                .map(|(p, _)| substitute(p, types))
+                .filter(|p| p.contains('<'))
+                .or_else(|| hint.map(str::to_owned))
+        {
+            let (kind, params) = parts(&owner);
+            match (kind, n.0.rsplit('.').next(), params.as_slice()) {
+                ("Option", Some("Some"), [t])
+                | ("Result", Some("Ok"), [t, _])
+                | ("Result", Some("Err"), [_, t]) => hints.push((*t).to_owned()),
+                _ => {}
+            }
+        }
         let actual = args
             .iter_mut()
-            .map(|a| self.expr(a, locals, types, None))
+            .enumerate()
+            .map(|(i, a)| self.expr(a, locals, types, hints.get(i).map(String::as_str)))
             .collect::<Result<Vec<_>>>()?;
         if let Some((prefix, method)) = n.0.rsplit_once('.') {
             if let Some(ty) = self.place(prefix, locals) {
@@ -571,11 +676,27 @@ impl Expansion<'_> {
         actual: &[Option<String>],
         hint: Option<&str>,
     ) -> Result<Option<String>> {
-        let mut matches = self
+        let candidates = self
             .source
             .records
             .iter()
-            .filter_map(|r| r.variants.iter().find(|v| v.name.0 == n.0).map(|v| (r, v)));
+            .filter(|r| !r.name.0.starts_with('#'))
+            .filter_map(|r| r.variants.iter().find(|v| v.name.0 == n.0).map(|v| (r, v)))
+            .collect::<Vec<_>>();
+        let expected = hint.map(|h| parts(h).0);
+        let preferred = candidates
+            .iter()
+            .any(|(r, _)| Some(r.name.0.as_str()) == expected);
+        let user_defined = candidates
+            .iter()
+            .any(|(r, _)| !matches!(r.name.0.as_str(), "Option" | "Result"));
+        let mut matches = candidates.into_iter().filter(|(r, _)| {
+            if preferred {
+                Some(r.name.0.as_str()) == expected
+            } else {
+                !user_defined || !matches!(r.name.0.as_str(), "Option" | "Result")
+            }
+        });
         let Some((r, v)) = matches.next() else {
             return Ok(None);
         };
@@ -617,6 +738,62 @@ impl Expansion<'_> {
             Expr::Local(n) | Expr::Move(n) | Expr::Clone(n) | Expr::Borrow(n, _) => {
                 return Ok(self.place(&n.0, locals));
             }
+            Expr::Project(base, path, indices) => {
+                let ty = self.expr(base, locals, types, None)?;
+                for index in indices {
+                    self.expr(index, locals, types, None)?;
+                }
+                return Ok(ty.and_then(|ty| self.project(ty, path.0.split('.').skip(1))));
+            }
+            Expr::Indexed(place, indices) => {
+                for index in indices {
+                    self.expr(index, locals, types, None)?;
+                }
+                return self.expr(place, locals, types, hint);
+            }
+            Expr::Try(inner, span) => {
+                // Constructors immediately under ? have an expected error
+                // type from the enclosing function, even in a local binding.
+                if hint.is_none()
+                    && let Expr::Call((name, site), args) = &mut **inner
+                    && matches!(name.as_str(), "Ok" | "Result.Ok")
+                    && let [arg] = args.as_mut_slice()
+                    && let Some(("Result", outer)) = self.return_type.as_deref().map(parts)
+                {
+                    let error = outer[1].to_owned();
+                    let payload = self
+                        .expr(arg, locals, types, None)?
+                        .ok_or_else(|| (*span, "cannot infer Ok payload".into()))?;
+                    let ty = format!("Result<{payload},{error}>");
+                    self.ensure(&ty, *site)?;
+                    *name = format!("{ty}.Ok");
+                    return Ok(Some(payload));
+                }
+                let outer = self.return_type.as_deref().map(parts);
+                let expected = match (&**inner, outer) {
+                    (Expr::Call((n, _), _), Some(("Result", args)))
+                        if matches!(n.as_str(), "Ok" | "Err" | "Result.Ok" | "Result.Err") =>
+                    {
+                        Some(format!("Result<{},{}>", hint.unwrap_or(args[0]), args[1]))
+                    }
+                    (Expr::Local((n, _)), Some(("Option", args)))
+                        if matches!(
+                            n.as_str(),
+                            "none" | "None" | "Option.None" | "Option.none"
+                        ) =>
+                    {
+                        Some(format!("Option<{}>", hint.unwrap_or(args[0])))
+                    }
+                    _ => None,
+                };
+                let actual = self
+                    .expr(inner, locals, types, expected.as_deref())?
+                    .ok_or_else(|| (*span, "? expects Option or Result".into()))?;
+                match parts(&actual) {
+                    ("Option" | "Result", args) if !args.is_empty() => args[0].to_owned(),
+                    _ => return Err((*span, "? expects Option or Result".into())),
+                }
+            }
             Expr::Boolean(_) => "boolean".into(),
             Expr::Number(_) => "int".into(),
             Expr::Decimal(_) => "f64".into(),
@@ -640,11 +817,77 @@ impl Expansion<'_> {
                 }
             }
             Expr::Call(n, args) => return self.call(n, args, locals, types, hint),
+            Expr::Record(n, fields) if n.0 == "$tuple" || n.0.starts_with("$array") => {
+                let tuple = n.0 == "$tuple";
+                let expected = hint.map(parts).filter(|(base, _)| *base == n.0);
+                if let Some((base, args)) = hint.map(parts) {
+                    if tuple && base == "$tuple" && args.len() != fields.len() {
+                        return Err((
+                            n.1,
+                            format!(
+                                "expected {} tuple elements, found {}",
+                                args.len(),
+                                fields.len()
+                            ),
+                        ));
+                    }
+                    if !tuple && base.starts_with("$array") && base != n.0 {
+                        return Err((
+                            n.1,
+                            format!(
+                                "expected array length {}, found {}",
+                                &base["$array".len()..],
+                                fields.len()
+                            ),
+                        ));
+                    }
+                }
+                if fields.is_empty() {
+                    return Err((n.1, "empty arrays are unsupported".into()));
+                }
+                let mut args = Vec::new();
+                for (i, (_, value)) in fields.iter_mut().enumerate() {
+                    let target = expected
+                        .as_ref()
+                        .and_then(|(_, args)| args.get(if tuple { i } else { 0 }))
+                        .copied()
+                        .or_else(|| {
+                            if tuple {
+                                None
+                            } else {
+                                args.first().map(String::as_str)
+                            }
+                        });
+                    let actual = self.expr(value, locals, types, target)?;
+                    if tuple || i == 0 {
+                        args.push(
+                            target
+                                .map(str::to_owned)
+                                .or(actual)
+                                .ok_or_else(|| (n.1, "cannot infer element type".to_owned()))?,
+                        );
+                    }
+                }
+                n.0 = apply(&n.0, &args);
+                self.ensure(&n.0, n.1)?;
+                n.0.clone()
+            }
             Expr::Record(n, fields) => {
                 n.0 = substitute(&n.0, types);
                 let mut actual = vec![];
+                let concrete = hint.filter(|h| parts(h).0 == n.0).unwrap_or(&n.0);
+                if concrete.contains('<') {
+                    self.ensure(concrete, n.1)?;
+                }
                 for (field, value) in fields {
-                    if let Some(ty) = self.expr(value, locals, types, None)? {
+                    let expected = self
+                        .out
+                        .records
+                        .iter()
+                        .find(|r| r.name.0 == concrete)
+                        .and_then(|r| r.fields.iter().find(|f| f.name.0 == field.0))
+                        .map(|f| f.annotation.name.0.clone());
+                    if let Some(ty) = self.expr(value, locals, types, expected.as_deref())? {
                         actual.push((&field.0, ty))
                     }
                 }
@@ -709,6 +952,15 @@ impl Expansion<'_> {
                 Return(_, Some(e)) => {
                     self.expr(e, &locals, types, result)?;
                 }
+                IndexedCall(e) => {
+                    self.expr(e, &locals, types, None)?;
+                }
+                IndexedAssign(n, indices, _, e) => {
+                    for index in indices {
+                        self.expr(index, &locals, types, None)?;
+                    }
+                    self.expr(e, &locals, types, self.place(&n.0, &locals).as_deref())?;
+                }
                 Assign(n, _, e) => {
                     self.expr(e, &locals, types, self.place(&n.0, &locals).as_deref())?;
                 }
@@ -754,6 +1006,11 @@ impl Expansion<'_> {
                             .iter()
                             .find(|r| Some(&r.name.0) == ty.as_ref())
                         {
+                            if parts(&r.name.0).0 == "Option"
+                                && matches!(arm.variant.0.as_str(), "none" | "Option.none")
+                            {
+                                arm.variant.0 = "None".into();
+                            }
                             if let Some((prefix, variant)) = arm.variant.0.split_once('.') {
                                 let prefix = substitute(prefix, types);
                                 if prefix == parts(&r.name.0).0 || prefix == r.name.0 {

@@ -20,7 +20,7 @@
           src = pkgs.lib.fileset.toSource {
             root = ../.;
             fileset = pkgs.lib.fileset.unions [
-              ../bento/Cargo.toml ../bento/src
+              ../bento/Cargo.toml ../bento/src ../bento/examples/generics.b
               ../lsp/Cargo.toml ../lsp/Cargo.lock ../lsp/src ../lsp/tests
             ];
           };

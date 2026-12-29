@@ -9,6 +9,8 @@ pub enum Inst {
     Boolean(bool),
     Literal(Ty, u128),
     StringEqual([(Reg, bool); 2]),
+    StringBytes(Reg),
+    StringConcat(Reg, Reg),
     Unary(Op, Ty, Reg),
     Cast(Ty, Ty, Reg),
     Binary(Op, Ty, Reg, Reg),
@@ -128,6 +130,15 @@ impl Builder<'_> {
             }
             Value::InactiveString => self.emit(Inst::InactiveString),
             Value::Boolean(b) => self.emit(Inst::Boolean(*b)),
+            Value::StringBytes(a) => {
+                let r = self.expr(a);
+                self.emit(Inst::StringBytes(r))
+            }
+            Value::StringConcat(a, b) => {
+                let left = self.expr(a);
+                let right = self.expr(b);
+                self.emit(Inst::StringConcat(left, right))
+            }
             Value::StringEqual(a, b) => {
                 let args = [a, b].map(|v| (self.expr(v), matches!(**v, Value::Borrow(..))));
                 let result = self.emit(Inst::StringEqual(args));

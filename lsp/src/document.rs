@@ -7,6 +7,12 @@ pub struct Document {
     text: String,
     pub version: i64,
     symbols: Vec<Symbol>,
+    imports: Vec<Imported>,
+}
+struct Imported {
+    path: String,
+    detail: String,
+    location: Option<Value>,
 }
 struct Symbol {
     name: String,
@@ -51,9 +57,15 @@ fn range(text: &str, s: Span) -> Value {
     json!({"start":position(text,s.start),"end":position(text,s.end)})
 }
 
-const WORDS: &str = "declare pub type class enum trait match case const var return if else for in while loop break continue move ref mut self Self true false proof incorrect result as panic void never number i64";
+const WORDS: &str = "declare pub type class enum trait match case const var return if else for in while loop break continue move ref mut self Self true false proof incorrect result as panic void never number i64 Option Result Some None none Ok Err";
 fn help(name: &str) -> Option<&'static str> {
     Some(match name {
+        "Option" => "Option<T> contains Some(value) or None.",
+        "Result" => "Result<T,E> contains Ok(value) or Err(error).",
+        "Some" => "Construct an Option with a value.",
+        "None" | "none" => "Construct an empty Option.",
+        "Ok" => "Construct a successful Result.",
+        "Err" => "Construct a failed Result.",
         "trait" => "A set of required public methods for implementing types.",
         "enum" => "A type with named variants and optional typed payloads.",
         "match" => "Select an exhaustive set of cases for an enum value.",
@@ -83,6 +95,7 @@ impl Document {
             text,
             version,
             symbols,
+            imports: vec![],
         }
     }
     pub fn change(&mut self, changes: &[Value], version: i64) -> Option<()> {
@@ -103,15 +116,54 @@ impl Document {
         *self = Self::new(text, version);
         Some(())
     }
-    pub fn diagnostics(&self) -> Vec<Value> {
-        let result = bento_parser::parse(&self.text)
-            .and_then(|ast| bento_hir::resolve(&ast))
+    pub fn diagnostics(&mut self, uri: &str) -> Vec<Value> {
+        let path = local_path(uri).unwrap_or_else(|| std::path::PathBuf::from("untitled.b"));
+        let mut sources = bento_hir::modules::Sources::default();
+        let result = sources
+            .load(&path, self.text.clone())
+            .and_then(|ast| bento_hir::resolve_module(&ast, !sources.has_exports))
             .and_then(bento_mir::check);
+        self.imports = sources
+            .imported
+            .iter()
+            .map(|(path, span)| {
+                let (file, local) = sources.locate(*span);
+                let start = file.text[..local.start].rfind('\n').map_or(0, |i| i + 1);
+                let detail = file.text[start..]
+                    .split(['{', '\n'])
+                    .next()
+                    .unwrap_or_default()
+                    .trim()
+                    .to_owned();
+                let location = file
+                    .path
+                    .is_absolute()
+                    .then(|| json!({"uri":file_uri(&file.path),"range":range(&file.text,local)}));
+                Imported {
+                    path: path.clone(),
+                    detail,
+                    location,
+                }
+            })
+            .collect();
         match result {
             Ok(_) => vec![],
-            Err((span, message)) => vec![
-                json!({"range":range(&self.text,span),"message":message,"severity":1,"source":"bento"}),
-            ],
+            Err((span, mut message)) => {
+                message = sources.diagnostic(message);
+                let (file, local) = sources.locate(span);
+                if sources.paths().next() != Some(file.path.as_path()) {
+                    let pos = position(&file.text, local.start);
+                    message = format!(
+                        "{}:{}: {}",
+                        file.path.display(),
+                        pos["line"].as_u64().unwrap() + 1,
+                        message
+                    );
+                }
+                vec![
+                    json!({"range":range(&self.text,sources.entry_span(span)),"message":message,"severity":1,"source":"bento"}),
+                ]
+            }
         }
     }
     fn lookup(&self, name: &str, at: usize, owner: Option<&str>) -> Option<&Symbol> {
@@ -148,6 +200,10 @@ impl Document {
         let end = self.text.len() - self.text[at..].trim_start_matches(ident).len();
         let word = &self.text[start..end];
         let owner = self.receiver(&self.text[..start], at);
+        let prefix = self.text[..start]
+            .rsplit(|c: char| !ident(c) && c != '.')
+            .next()
+            .unwrap_or_default();
         if method == "textDocument/completion" {
             let mut items = vec![];
             if owner.is_none() {
@@ -158,6 +214,15 @@ impl Document {
                     items.push(
                         json!({"label":name,"kind":14,"detail":help(name).unwrap_or("Bento")}),
                     );
+                }
+            } else if matches!(owner.as_deref(), Some("Option" | "Result")) {
+                let variants = if owner.as_deref() == Some("Option") {
+                    ["Some", "None"]
+                } else {
+                    ["Ok", "Err"]
+                };
+                for name in variants {
+                    items.push(json!({"label":name,"kind":20,"detail":help(name)}));
                 }
             } else if owner.as_deref() == Some("io") {
                 items.push(json!({"label":"println","kind":3,"detail":help("println")}));
@@ -181,6 +246,18 @@ impl Document {
                     items.push(json!({"label":s.name,"kind":kind,"detail":s.detail}));
                 }
             }
+            for import in &self.imports {
+                if let Some(rest) = import.path.strip_prefix(prefix) {
+                    let name = rest.split('.').next().unwrap();
+                    if !items.iter().any(|v| v["label"] == name) {
+                        items.push(if rest == name {
+                            json!({"label":name,"kind":3,"detail":import.detail})
+                        } else {
+                            json!({"label":name,"kind":9})
+                        });
+                    }
+                }
+            }
             return Value::Array(items);
         }
         let symbol = self
@@ -196,6 +273,15 @@ impl Document {
                 let first = variants.next()?;
                 (owner.is_none() && variants.next().is_none()).then_some(first)
             });
+        let key = format!("{prefix}{word}");
+        if symbol.is_none()
+            && let Some(import) = self.imports.iter().find(|i| i.path == key)
+        {
+            if method == "textDocument/definition" {
+                return import.location.clone().unwrap_or(Value::Null);
+            }
+            return json!({"contents":{"kind":"plaintext","value":import.detail},"range":range(&self.text,(start..end).into())});
+        }
         if method == "textDocument/definition" {
             return symbol.map_or(
                 Value::Null,
@@ -369,4 +455,32 @@ fn index(text: &str) -> Vec<Symbol> {
         });
     }
     result
+}
+
+fn local_path(uri: &str) -> Option<std::path::PathBuf> {
+    let mut bytes = uri.strip_prefix("file://")?.bytes();
+    let mut result = vec![];
+    while let Some(b) = bytes.next() {
+        if b == b'%' {
+            let hi = (bytes.next()? as char).to_digit(16)?;
+            let lo = (bytes.next()? as char).to_digit(16)?;
+            result.push((hi * 16 + lo) as u8);
+        } else {
+            result.push(b);
+        }
+    }
+    Some(String::from_utf8(result).ok()?.into())
+}
+
+fn file_uri(path: &std::path::Path) -> String {
+    use std::fmt::Write;
+    let mut uri = String::from("file://");
+    for b in path.to_string_lossy().bytes() {
+        if b.is_ascii_alphanumeric() || b"/-_.~".contains(&b) {
+            uri.push(b as char)
+        } else {
+            write!(uri, "%{b:02X}").unwrap();
+        }
+    }
+    uri
 }

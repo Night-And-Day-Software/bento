@@ -72,7 +72,7 @@ impl Server {
                     let doc =
                         Document::new(item["text"].as_str()?.into(), item["version"].as_i64()?);
                     self.documents.insert(uri.into(), doc);
-                    self.documents[uri].diagnostics()
+                    self.documents.get_mut(uri)?.diagnostics(uri)
                 }
                 "textDocument/didChange" => {
                     let doc = self.documents.get_mut(uri)?;
@@ -81,7 +81,7 @@ impl Server {
                         return None;
                     }
                     doc.change(params["contentChanges"].as_array()?, version)?;
-                    doc.diagnostics()
+                    doc.diagnostics(uri)
                 }
                 "textDocument/didClose" => {
                     self.documents.remove(uri);

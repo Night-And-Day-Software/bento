@@ -225,6 +225,8 @@ pub enum Statement {
     For(Name, Expr, Expr, bool, Vec<Statement>),
     Jump(Span, bool),
     Block(Vec<Statement>),
+    IndexedCall(Expr),
+    IndexedAssign(Name, Vec<Expr>, Option<Op>, Expr),
     Assign(Name, Option<Op>, Expr),
     Print(Span, Expr),
     Return(Span, Option<Expr>),
@@ -232,6 +234,9 @@ pub enum Statement {
 }
 #[derive(Clone)]
 pub enum Expr {
+    Project(Box<Expr>, Name, Vec<Expr>),
+    Indexed(Box<Expr>, Vec<Expr>),
+    Try(Box<Expr>, Span),
     Boolean(bool),
     Record(Name, Vec<(Name, Expr)>),
     Binary(Op, Box<Expr>, Box<Expr>),
