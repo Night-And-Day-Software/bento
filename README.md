@@ -56,6 +56,10 @@ nix run ./nix -- run bento/examples/stdlib.b
 
 The [standard library example](bento/examples/stdlib.b) uses math, UTF-8 strings, optional values, typed errors and assertions. See the [implemented functions](bento/docs/SPEC.md#bootstrap-standard-library).
 
+## String interpolation and formatting
+
+Write `"Hello, {name}!"` or `"Total {price * 2:.2}"` directly in a string. Import `@bake(std.fmt)` for positional fields such as `fmt.format("{} = {:04X}", name, count)`. See the [formatting rules](bento/docs/SPEC.md#string-interpolation-and-formatting) and [example](bento/examples/format.b).
+
 ## Boxes and growable lists
 
 Use `Box.new(value)` to own a heap value or `List<int>.new()` to start an empty list. A typed literal such as `var items:List<int> = [1, 2, 3]` also creates a list. See [ownership and access rules](bento/docs/SPEC.md#bootstrap-boxes-and-lists).
@@ -104,6 +108,8 @@ declare test "addition works" {
 Use `declare test { ... }` for an anonymous test. Each test runs in its own process. A failing test leaves later tests free to run and makes the command exit unsuccessfully. The runner discovers tests in the specified file, which can omit `main`. See [§18](bento/docs/SPEC.md#18-testing) for assertion names and production builds.
 
 ## Editor support
+
+The [VS Code extension](editor/README.md) adds syntax highlighting, interpolation, snippets and a language server client.
 
 The [Bento language server](lsp/README.md) runs over stdio. It provides compiler diagnostics, completion, hover, go-to-definition and document symbols for `.b` files.
 

@@ -516,6 +516,12 @@ impl Expansion<'_> {
         types: &Types,
         hint: Option<&str>,
     ) -> Result<Option<String>> {
+        if matches!(n.0.as_str(), "#render" | "#interpolate") {
+            for arg in args {
+                self.expr(arg, locals, types, None)?;
+            }
+            return Ok(Some("string".into()));
+        }
         if n.0 == "none" || n.0 == "Option.none" {
             n.0 = "Option.None".into();
         }
@@ -759,6 +765,11 @@ impl Expansion<'_> {
         types: &Types,
         hint: Option<&str>,
     ) -> Result<Option<String>> {
+        if let Expr::Call(n, args) = e
+            && matches!(n.0.as_str(), "#format" | "#to_string")
+        {
+            *e = super::format::expand(n, args)?;
+        }
         let (place, indices) = match &*e {
             Expr::Indexed(place, indices) => (&**place, indices.as_slice()),
             other => (other, &[][..]),
@@ -1021,6 +1032,18 @@ impl Expansion<'_> {
     ) -> Result<()> {
         use Statement::*;
         for statement in body {
+            if let Call(n, args) = statement
+                && matches!(n.0.as_str(), "#format" | "#to_string")
+            {
+                // Keep side effects and release a discarded formatting result.
+                let value = super::format::expand(n, args)?;
+                *statement = Block(vec![Bind(
+                    false,
+                    ("$discard_format".into(), n.1),
+                    None,
+                    Some(value),
+                )]);
+            }
             let assignment = match &*statement {
                 Assign(n, None, value) => Some((n, &[][..], value)),
                 IndexedAssign(n, indices, None, value) => Some((n, indices.as_slice(), value)),

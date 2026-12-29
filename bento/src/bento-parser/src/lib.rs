@@ -1,3 +1,4 @@
+mod strings;
 use bento_ast::*;
 use bento_lexer::Token;
 use chumsky::{input::ValueInput, prelude::*};
@@ -249,7 +250,7 @@ where
             just(Str)
                 .then(just(Dot))
                 .then(word("new"))
-                .ignore_then(text.delimited_by(just(Open), just(Close))),
+                .ignore_then(expr.clone().filter(|e| matches!(e,Expr::String(_)) || matches!(e,Expr::Call((n,_),_) if n=="#interpolate")).delimited_by(just(Open), just(Close))),
             text,
             just(True).to(Expr::Boolean(true)),
             just(False).to(Expr::Boolean(false)),
@@ -812,12 +813,10 @@ pub fn parse(source: &str) -> Result<Program, Error> {
 }
 
 pub fn parse_at(source: &str, offset: usize) -> Result<Module, Error> {
-    let shift = |s: Span| Span::from(s.start + offset..s.end + offset);
     // A closing angle can touch another closing angle or an assignment.
     // Reassemble adjacent operator tokens only in expression position.
     let mut tokens = vec![];
-    for (token, span) in bento_lexer::lex(source).map_err(|(s, m)| (shift(s), m))? {
-        let span = shift(span);
+    for (token, span) in strings::tokenize(source, offset, 0)? {
         // In a tuple projection chain, .0.1 is two fields, not a decimal.
         if let Token::Decimal(ref digits) = token
             && matches!(tokens.last(), Some((Token::Dot, _)))

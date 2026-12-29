@@ -23,6 +23,7 @@ pub struct Sources {
     pub has_exports: bool,
     pub has_tests: bool,
     pub imported: Vec<Name>,
+    pub builtins: Vec<(String, String)>,
 }
 impl Sources {
     pub fn locate(&self, s: Span) -> (&File, Span) {
@@ -74,6 +75,7 @@ impl Sources {
     fn load_entry(&mut self, path: &Path, text: String, include_tests: bool) -> Result<Program> {
         self.files.clear();
         self.imported.clear();
+        self.builtins.clear();
         self.has_exports = false;
         let mut loader = Loader {
             include_tests,
@@ -176,6 +178,7 @@ impl Loader<'_> {
         }
         if id == 0 {
             self.sources.imported = scope.imported(&self.program);
+            self.sources.builtins = scope.builtins();
         }
         let exports = scope.resolve(&mut program)?;
         if include_tests {
@@ -245,6 +248,9 @@ impl Loader<'_> {
         let s = i.span;
         if !i.literal && i.path.starts_with("std.") {
             let name = i.path.rsplit('.').next().unwrap().to_owned();
+            if i.path == "std.fmt" {
+                return Ok((name, Exports::fmt()));
+            }
             if i.path == "std.io" {
                 return Ok((name, Exports::io()));
             }

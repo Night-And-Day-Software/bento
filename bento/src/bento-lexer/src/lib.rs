@@ -82,7 +82,7 @@ pub enum Token {
     Move,
     #[token("string")]
     Str,
-    #[regex(r#""[^"\\\n\r\x00]*""#, |l| l.slice()[1..l.slice().len()-1].to_owned())]
+    #[token("\"", string_literal)]
     Text(String),
     #[token("int")]
     Int,
@@ -189,4 +189,42 @@ pub fn lex(source: &str) -> Result<Vec<(Token, Span)>, Error> {
             })
         })
         .collect::<Result<Vec<_>, Error>>()
+}
+
+// Skip quoted literals inside a field without treating them as the outer
+// terminator. The parser validates the field delimiters and escape sequences.
+fn string_literal(lexer: &mut logos::Lexer<'_, Token>) -> Option<String> {
+    let raw = lexer.remainder();
+    let mut chars = raw.char_indices().peekable();
+    let mut braces = 0usize;
+    let mut quote = None;
+    while let Some((i, c)) = chars.next() {
+        match c {
+            '\n' | '\r' | '\0' => return None,
+            '\\' => {
+                if matches!(chars.next(), None | Some((_, '\n' | '\r' | '\0'))) {
+                    return None;
+                }
+            }
+            _ if quote.is_some() => {
+                if quote == Some(c) {
+                    quote = None
+                }
+            }
+            '"' if braces == 0 => {
+                lexer.bump(i + 1);
+                return Some(raw[..i].into());
+            }
+            '"' if !raw[i + 1..].split(['\n', '\r']).next()?.contains('"') => {
+                lexer.bump(i + 1);
+                return Some(raw[..i].into());
+            }
+            '"' | '\'' if braces > 0 => quote = Some(c),
+            '{' if braces == 0 && chars.next_if(|&(_, c)| c == '{').is_some() => {}
+            '{' => braces += 1,
+            '}' => braces = braces.saturating_sub(1),
+            _ => {}
+        }
+    }
+    None
 }

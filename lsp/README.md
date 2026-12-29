@@ -1,5 +1,7 @@
 # Bento language server
 
+For VS Code, use the [Bento extension](../editor/README.md).
+
 Configure an LSP client for the language ID `bento`, file pattern `*.b` and stdio transport. The server takes no arguments. From the repository root, build a stable local path for the editor command.
 
 ```sh

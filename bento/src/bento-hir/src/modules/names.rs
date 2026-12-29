@@ -11,6 +11,13 @@ pub(super) struct Exports {
 }
 
 impl Exports {
+    pub fn fmt() -> Self {
+        let mut exports = Self::default();
+        for name in ["format", "to_string"] {
+            exports.public.insert(name.into(), vec![format!("#{name}")]);
+        }
+        exports
+    }
     pub fn io() -> Self {
         let mut e = Self::default();
         e.public.insert("println".into(), vec!["#println".into()]);
@@ -131,6 +138,29 @@ impl Namespace {
             }
         }
         Ok(())
+    }
+
+    // Native modules have no source location. Retain their visible names
+    // for editor queries, including selective imports and aliases.
+    pub fn builtins(&self) -> Vec<(String, String)> {
+        let mut result = vec![];
+        let mut add = |path: String, key: &str| {
+            if matches!(key, "#format" | "#to_string" | "#println") {
+                result.push((path, key[1..].to_owned()));
+            }
+        };
+        for (alias, key) in &self.symbols {
+            add(alias.clone(), key);
+        }
+        for (alias, module) in &self.modules {
+            for (member, keys) in &module.public {
+                if let [key] = keys.as_slice() {
+                    add(format!("{alias}.{member}"), key);
+                }
+            }
+        }
+        result.sort();
+        result
     }
 
     pub fn imported(&self, dependencies: &Program) -> Vec<Name> {

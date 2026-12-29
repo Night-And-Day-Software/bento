@@ -1,3 +1,4 @@
+mod format;
 mod heap;
 mod numeric;
 use anyhow::{Result, anyhow};
@@ -298,6 +299,26 @@ pub fn object(program: &mir::Program) -> Result<Vec<u8>> {
                     }
                     b.ins().store(MemFlags::new(), get(r), target, 0);
                     None
+                }
+                Inst::Format(t, spec, r) => format::render(&mut module, &mut b, t, spec, get(r))?,
+                Inst::JoinStrings(ref parts) => {
+                    let stack = b.create_sized_stack_slot(StackSlotData::new(
+                        StackSlotKind::ExplicitSlot,
+                        u32::try_from(parts.len() * 8)?,
+                        3,
+                    ));
+                    for (i, &r) in parts.iter().enumerate() {
+                        b.ins().stack_store(get(r), stack, (i * 8) as i32);
+                    }
+                    let addr = b.ins().stack_addr(types::I64, stack, 0);
+                    let count = b.ins().iconst(types::I64, parts.len() as i64);
+                    helper(
+                        &mut module,
+                        &mut b,
+                        "bento_join",
+                        &[addr, count],
+                        Some(types::I64),
+                    )?
                 }
                 Inst::StringBytes(a) => {
                     let a = b.ins().load(types::I64, MemFlags::new(), get(a), 0);

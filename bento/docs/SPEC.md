@@ -556,6 +556,7 @@ The [runnable example](../examples/stdlib.b) uses these bundled modules. The lar
 | Module | Available functions |
 |---|---|
 | `std.io` | `println` for scalar values |
+| [std.fmt](#string-interpolation-and-formatting) | `format`, `to_string` |
 | [std.math](../src/bento-hir/src/modules/std/math.b) | `min`, `max`, `clamp`, `abs`, `square`, `sqrt` |
 | [std.string](../src/bento-hir/src/modules/std/string.b) | `len`, `concat`, `copy`, `equals`, `is_empty`, `or_default` |
 | [std.option](../src/bento-hir/src/modules/std/option.b) | `is_some`, `is_none`, `unwrap_or` |
@@ -563,6 +564,38 @@ The [runnable example](../examples/stdlib.b) uses these bundled modules. The lar
 | [std.test](../src/bento-hir/src/modules/std/test.b) | `assert`, `assert_eq`, `assert_ne` |
 
 Use `string.len(ref text)` for the UTF-8 byte count. `string.concat(ref a, ref b)` and `string.copy(ref a)` allocate independent strings. Option and Result predicates borrow their input. Both `unwrap_or` functions consume the enum and evaluate the fallback before the call. `math.sqrt` accepts a `number` and panics for negative inputs. Reversed clamp bounds and failed assertions also panic. Assertions are ordinary calls. See [§18](#18-testing) for their use in test blocks.
+
+### String interpolation and formatting
+
+Double-quoted strings accept scalar expressions inside braces. Expressions run once from left to right. Each field produces text before evaluation advances to the next field. A named string or string field stays available after formatting. Explicit moves and calls that take ownership follow [§9](#9-ownership-and-borrowing). The result is an owned UTF-8 string. Use a scalar field or a function returning a string to display a record.
+
+```bento
+@bake(std.io)
+@bake(std.fmt)
+
+declare main() {
+    const name = "Bento"
+    const count = 7
+    io.println("Hello, {name}! Next is {count + 1}.")
+    io.println(fmt.format("{} = {:04X}", name, count))
+}
+```
+
+Use `{{` and `}}` for literal braces. String escapes include `\n`, `\r`, `\t`, `\"`, `\\`, `\{` and `\}`. The native string ABI uses a NUL terminator, so formatting the character `'\0'` produces the two visible characters `\0`. Quoted import paths and test labels do not interpolate.
+
+Interpolation needs no import. With `@bake(std.fmt)`, `fmt.to_string(value)` formats a scalar with default settings. `fmt.format(template, ...)` requires a string literal. Each empty field in the template takes the next argument. Named expressions may appear between positional fields. The compiler rejects missing or unused arguments, incompatible styles and unbalanced braces.
+
+After a colon, write an optional minimum width, an optional decimal precision preceded by a dot and an optional style letter. Width counts Unicode scalar values and is limited to 4096. Padding goes on the left. A leading zero requests numeric zero padding after any minus sign.
+
+| Field | Meaning |
+|---|---|
+| `{name:12}` | Pad with spaces to at least 12 characters |
+| `{count:04}` | Print 7 as `0007` |
+| `{count:x}`, `{count:X}`, `{count:b}`, `{count:o}` | Hexadecimal, binary or octal with a separate minus sign for negatives |
+| `{price:.2}`, `{price:8.2f}` | Fixed-point with two fractional digits |
+| `{price:.3e}`, `{price:.3E}` | Scientific notation |
+
+Integers default to decimal (`d`). Floats default to the same general format as `io.println`. Explicit `f`, `e` and `E` use six fractional digits unless a precision from 0 through 64 is supplied. See the [formatting example](../examples/format.b) and [test suite](../examples/format_tests.b).
 
 ### Bootstrap boxes and lists
 

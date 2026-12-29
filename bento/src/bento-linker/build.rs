@@ -4,6 +4,7 @@ fn main() {
     let source = "../../runtime/io.rs";
     println!("cargo:rerun-if-changed={source}");
     println!("cargo:rerun-if-changed=../../runtime/heap.rs");
+    println!("cargo:rerun-if-changed=../../runtime/format.rs");
     let object = PathBuf::from(env::var_os("OUT_DIR").unwrap()).join("io.o");
     // Cranelift emits code for the machine running Bento. Build the matching
     // runtime once, without pulling Rust's standard library into each program.

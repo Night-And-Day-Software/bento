@@ -239,3 +239,37 @@ fn test_blocks_are_checked_without_main_or_execution() {
             .contains("unknown binding")
     );
 }
+
+#[test]
+fn formatting_alias_and_interpolation_positions() {
+    let text = "@bake(std.fmt as f)\ndeclare main() {\n    const n = 7\n    const label = f.format(\"{n} {}\", n)\n}";
+    let replies = session(vec![
+        request(1, "initialize", 0, 0),
+        open(text),
+        request(2, "textDocument/completion", 3, 20),
+        request(3, "textDocument/hover", 3, 22),
+        request(4, "textDocument/definition", 3, 29),
+        json!({"jsonrpc":"2.0","method":"textDocument/didChange","params":{"textDocument":{"uri":URI,"version":2},"contentChanges":[{"text":"declare main(){ const s = \"😀 {missing}\" }"}]}}),
+        request(5, "shutdown", 0, 0),
+        exit(),
+    ]);
+    assert_eq!(replies[1]["params"]["diagnostics"], json!([]));
+    assert!(
+        replies[2]["result"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|i| i["label"] == "format")
+    );
+    assert!(
+        replies[3]["result"]["contents"]["value"]
+            .as_str()
+            .unwrap()
+            .contains("fmt.format")
+    );
+    assert_eq!(replies[4]["result"]["range"]["start"]["line"], 2);
+    assert_eq!(
+        replies[5]["params"]["diagnostics"][0]["range"]["start"]["character"],
+        31
+    );
+}

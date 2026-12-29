@@ -562,3 +562,51 @@ fn contract_panic_stops_the_native_program() {
         "{output:?}"
     );
 }
+
+#[test]
+fn interpolation_and_fmt() {
+    runs(
+        include_str!("../../../examples/format.b"),
+        "Hello, Bento! {total} = 24.50\nBento costs 3.50 per item\nHex 07, binary 111, ready true\n7\n",
+    );
+    let out = invoke("test", include_str!("../../../examples/format_tests.b"));
+    assert!(out.status.success(), "{out:?}");
+    assert!(String::from_utf8_lossy(&out.stdout).contains("4 passed, 0 failed"));
+    runs(
+        r#"@bake(std.io)
+@bake(std.fmt.{format as show})
+declare main() {
+    const x = "ok"
+    io.println(show("{{{}}} {x} {:03}", x, 5))
+    io.println(string.new("{x}"))
+    io.println("nested: {show("{}", 8)}")
+}"#,
+        "{ok} ok 005\nok\nnested: 8\n",
+    );
+}
+
+#[test]
+fn invalid_interpolation_and_formats() {
+    for (expr, error) in [
+        (r#""{missing}""#, "unknown binding"),
+        (r#""{x""#, "unclosed interpolation"),
+        (r#""x}""#, "unmatched"),
+        (r#""{}""#, "empty interpolation"),
+        (r#""{true:.2}""#, "invalid for boolean"),
+        (r#""{42:wat}""#, "invalid format specifier"),
+        (r#""{42:99999}""#, "invalid format specifier"),
+        (r#"fmt.format("{}", 1, 2)"#, "unused format argument"),
+        (r#"fmt.format("{}")"#, "missing argument"),
+        (r#"fmt.format(x, 1)"#, "expects a string literal"),
+        (r#""\q""#, "invalid string escape"),
+        (r#""{move x} {x}""#, "use of moved binding"),
+    ] {
+        let source = format!("@bake(std.fmt)\ndeclare main() {{ const x=\"ok\"; const s={expr} }}");
+        let out = invoke("check", &source);
+        let stderr = String::from_utf8_lossy(&out.stderr);
+        assert!(
+            !out.status.success() && stderr.contains(error),
+            "{expr}: {stderr}"
+        );
+    }
+}

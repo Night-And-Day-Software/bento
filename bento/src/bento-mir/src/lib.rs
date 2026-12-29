@@ -8,6 +8,8 @@ pub type Reg = usize;
 pub enum Inst {
     Heap(bento_hir::HeapOp, Vec<Ty>),
     InactiveOwner(Ty),
+    Format(Ty, bento_ast::Format, Reg),
+    JoinStrings(Vec<Reg>),
     Boolean(bool),
     Literal(Ty, u128),
     StringEqual([(Reg, bool); 2]),
@@ -133,6 +135,14 @@ impl Builder<'_> {
             }
             Value::InactiveOwner(t) => self.emit(Inst::InactiveOwner(*t)),
             Value::Boolean(b) => self.emit(Inst::Boolean(*b)),
+            Value::Format(t, spec, v) => {
+                let r = self.expr(v);
+                self.emit(Inst::Format(*t, *spec, r))
+            }
+            Value::JoinStrings(values) => {
+                let regs = self.operands(values);
+                self.emit(Inst::JoinStrings(regs))
+            }
             Value::StringBytes(a) => {
                 let r = self.expr(a);
                 self.emit(Inst::StringBytes(r))

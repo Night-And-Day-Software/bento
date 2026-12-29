@@ -57,7 +57,7 @@ fn range(text: &str, s: Span) -> Value {
     json!({"start":position(text,s.start),"end":position(text,s.end)})
 }
 
-const WORDS: &str = "declare test pub type class enum trait match case const var return if else for in while loop break continue move ref mut self Self true false proof incorrect result as panic void never number i64 Option Result Some None none Ok Err";
+const WORDS: &str = "declare test pub type class enum trait match case const var return if else for in while loop break continue move ref mut self Self true false proof incorrect result as panic void never number i64 Box List Option Result Some None none Ok Err";
 fn help(name: &str) -> Option<&'static str> {
     Some(match name {
         "Option" => "Option<T> contains Some(value) or None.",
@@ -84,6 +84,12 @@ fn help(name: &str) -> Option<&'static str> {
         "var" => "A mutable binding.",
         "int" => "Alias for i64.",
         "number" => "Alias for f64.",
+        "format" => {
+            "fmt.format(template:string, ...values):string fills {} fields in order. Use {:.2} for two decimal places."
+        }
+        "to_string" => "fmt.to_string(value):string formats one scalar value.",
+        "Box" => "Box<T> owns a single heap value.",
+        "List" => "List<T> owns a growable sequence of values.",
         "println" => "io.println(value) prints a scalar followed by a newline.",
         _ => return None,
     })
@@ -148,6 +154,12 @@ impl Document {
                 }
             })
             .collect();
+        self.imports
+            .extend(sources.builtins.iter().map(|(path, name)| Imported {
+                path: path.clone(),
+                detail: help(name).unwrap_or(name).into(),
+                location: None,
+            }));
         match result {
             Ok(_) => vec![],
             Err((span, mut message)) => {
@@ -225,6 +237,12 @@ impl Document {
                 };
                 for name in variants {
                     items.push(json!({"label":name,"kind":20,"detail":help(name)}));
+                }
+            } else if owner.as_deref() == Some("fmt") && self.lookup("fmt", at, None).is_none() {
+                // Completion is commonly requested after a trailing dot, while
+                // the incomplete call still prevents module resolution.
+                for name in ["format", "to_string"] {
+                    items.push(json!({"label":name,"kind":3,"detail":help(name)}));
                 }
             } else if owner.as_deref() == Some("io") {
                 items.push(json!({"label":"println","kind":3,"detail":help("println")}));

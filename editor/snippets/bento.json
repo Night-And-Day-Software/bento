@@ -1,0 +1,8 @@
+{
+  "Main function": {"prefix": "main", "body": ["declare main() {", "\t$0", "}"]},
+  "Function": {"prefix": "fn", "body": ["declare ${1:name}(${2:args}):${3:int} {", "\treturn ${0:0}", "}"]},
+  "Test": {"prefix": "test", "body": ["declare test \"${1:description}\" {", "\tassert(${0:true})", "}"]},
+  "Import": {"prefix": "bake", "body": "@bake(${1:std.io})"},
+  "Print interpolated text": {"prefix": "println", "body": "io.println(\"${1:Value} = {${2:value}}\")$0"},
+  "Format a value": {"prefix": "format", "body": "fmt.format(\"{:${1:.2}}\", ${2:value})$0"}
+}

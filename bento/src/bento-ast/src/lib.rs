@@ -261,3 +261,24 @@ pub enum Expr {
     Cast(Box<Expr>, Name),
     Call(Name, Vec<Expr>),
 }
+
+#[derive(Clone, Copy, Debug)]
+pub struct Format {
+    pub width: u16,
+    pub zero: bool,
+    pub precision: Option<u8>,
+    pub style: u8,
+}
+
+impl Format {
+    pub fn accepts(self, t: Ty) -> bool {
+        t != Ty::Heap
+            && (!self.zero || t.numeric())
+            && match self.style {
+                b'x' | b'X' | b'b' | b'o' | b'd' => t.integer() && self.precision.is_none(),
+                b'f' | b'e' | b'E' => t.float(),
+                0 => self.precision.is_none() || t.float(),
+                _ => false,
+            }
+    }
+}

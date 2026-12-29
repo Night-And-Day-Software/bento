@@ -2,6 +2,7 @@
 //! all its operands before writing any destination field.
 mod contracts;
 mod enums;
+mod format;
 mod generics;
 mod heap;
 pub use heap::HeapOp;
@@ -69,6 +70,8 @@ pub enum Action {
 #[derive(Clone)]
 pub enum Value {
     InactiveOwner(Ty),
+    Format(Ty, syntax::Format, Box<Value>),
+    JoinStrings(Vec<Value>),
     Boolean(bool),
     Literal(Ty, u128),
     StringEqual(Box<Value>, Box<Value>),
@@ -567,6 +570,9 @@ impl Scope<'_> {
                 }
                 Ok((ty, mode, values))
             }
+            Expr::Call(n, args) if matches!(n.0.as_str(), "#render" | "#interpolate") => {
+                Ok(("string".into(), Mode::Owned, vec![self.render(n, args)?]))
+            }
             Expr::Call(n, args) if matches!(n.0.as_str(), "#byte_count" | "#join_strings") => {
                 let loan = |e: &Expr| -> Result<Box<Value>> {
                     let (ty, mode, mut v) = self.pack(e, n.1)?;
@@ -624,6 +630,9 @@ impl Scope<'_> {
     fn known(&self, e: &Expr) -> Option<Ty> {
         match e {
             Expr::Local(n) | Expr::Move(n) | Expr::Clone(n) => Ty::parse(&self.place(n).ok()?.0),
+            Expr::Call(n, _) if matches!(n.0.as_str(), "#render" | "#interpolate") => {
+                Some(Ty::String)
+            }
             Expr::Call(n, _) => self.wrapping(n).map(|(_, ty, _)| ty).or_else(|| {
                 Ty::parse(
                     &self.cx.program.functions[self.target(n).ok()?.0]

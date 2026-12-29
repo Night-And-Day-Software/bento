@@ -284,6 +284,17 @@ fn body(f: &Body, functions: &[Body], at: &mut usize) -> Result<()> {
                     ensure!(t.numeric() || t == Ty::Char, "invalid literal");
                     out = Some(Value(t))
                 }
+                Inst::Format(t, spec, r) => {
+                    ensure!(spec.accepts(t), "invalid scalar format");
+                    consume(&mut regs, r, t)?;
+                    out = Some(Value(Ty::String));
+                }
+                Inst::JoinStrings(ref values) => {
+                    for &r in values {
+                        consume(&mut regs, r, Ty::String)?;
+                    }
+                    out = Some(Value(Ty::String));
+                }
                 Inst::StringBytes(a) | Inst::StringConcat(a, _) => {
                     let check = |loan: Loan| -> Result<()> {
                         ensure!(

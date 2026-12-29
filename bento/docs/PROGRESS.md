@@ -19,3 +19,11 @@
 - Passed workspace formatting, runtime formatting, Clippy with warnings denied, 92 compiler tests and 7 LSP tests. Ran the two Bento suites separately with 5 and 2 passes. The native MVP printed `35`. Checked documentation links and anchors, ran the new spec example and passed `git diff --check` including staged files.
 - On x86-64 Linux, Valgrind found no errors or leaks running the five heap test bodies together as a native program. The independent ownership model matched 522 native traces under Valgrind and rejected 207 invalid sequences.
 - Stored references and custom destructors in heap elements remain unsupported. Use an element reference for compound updates and further projections. The native layout remains private. Other targets were not tested.
+
+## String interpolation, std.fmt and VS Code
+
+- Added [expression interpolation and scalar formatting](SPEC.md#string-interpolation-and-formatting), escapes, positional fields, width, precision and number bases. The compiler checks formats and tracks temporary strings through MIR cleanup. Added a [native example](../examples/format.b) and [tests](../examples/format_tests.b).
+- Added the [VS Code extension](../../editor/README.md) with a TextMate grammar, snippets, language configuration, stdio language client and server restart. Added LSP support for native formatting imports and UTF-16 diagnostic tests.
+- Passed compiler and runtime formatting, Clippy, 94 workspace tests, 8 LSP tests, the three separate Bento suites (4 formatting, 5 heap, 2 original), and the native MVP printing `35`. Valgrind reported no leaks or errors in the combined formatting test bodies or the independent ownership model (522 matched, 207 rejected).
+- Passed the grammar and isolated VS Code extension host tests. Installed the Linux x64 VSIX in a temporary profile and verified its bundled server against the local build. Checked documentation links, the spec example and staged whitespace.
+- Formatting covers scalar values and literal templates. Custom formatters and dynamic templates remain open. The local package uses this machine's Nix runtime. Other platforms need a compatible language server build.
