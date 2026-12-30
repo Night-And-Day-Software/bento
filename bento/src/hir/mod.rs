@@ -11,12 +11,12 @@ mod propagate;
 use crate::ast::{self as syntax, Annotation, Error, Expr, Mode, Name, Op, Span, Statement, Ty};
 use std::collections::{HashMap, HashSet};
 
-#[derive(Clone)]
+#[derive(Clone, Debug)]
 pub enum CType {
     Scalar(Ty),
     Struct(Vec<Ty>),
 }
-#[derive(Clone)]
+#[derive(Clone, Debug)]
 pub struct CImport {
     pub symbol: String,
     pub fixed: Option<usize>,
@@ -33,7 +33,7 @@ impl CImport {
                 .any(|t| matches!(t, CType::Struct(_)))
     }
 }
-#[derive(Clone)]
+#[derive(Clone, Debug)]
 pub struct Function {
     pub name: String,
     pub foreign: Option<CImport>,
@@ -56,7 +56,7 @@ pub struct Destructor {
     pub len: usize,
     pub function: usize,
 }
-#[derive(Clone)]
+#[derive(Clone, Debug)]
 pub struct Slot {
     pub embedded: bool,
     pub rebind: bool,
@@ -65,7 +65,7 @@ pub struct Slot {
     pub mode: Mode,
     pub mutable: bool,
 }
-#[derive(Clone)]
+#[derive(Clone, Debug)]
 pub enum Action {
     RawStore(Ty, Value, Value),
     Heap(HeapOp, Vec<Ty>),
@@ -94,7 +94,7 @@ pub enum Action {
     Jump(bool, Span),
     Block(Vec<Action>),
 }
-#[derive(Clone)]
+#[derive(Clone, Debug)]
 pub enum Value {
     Callback(usize),
     RawLoad(Ty, Box<Value>),
@@ -588,6 +588,16 @@ impl<'a> Scope<'a> {
                             continue;
                         }
                         if n.0 == *path || path.starts_with(&format!("{}.", n.0)) {
+                            if matches!(e, Expr::Clone(_))
+                                && self
+                                    .cx
+                                    .program
+                                    .records
+                                    .iter()
+                                    .any(|r| r.move_only && r.destructor == Some(d.function))
+                            {
+                                return Err((n.1, "cannot clone a socket owner".into()));
+                            }
                             whole = true
                         } else {
                             protected = true

@@ -73,6 +73,7 @@ impl Expansion<'_> {
             variants: vec![],
             class: false,
             lifetimes: vec![],
+            move_only: false,
             destructor: None,
         });
         let mut args = vec![(("self".into(), span), annotation(name, span, mode))];

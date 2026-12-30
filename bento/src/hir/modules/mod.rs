@@ -110,6 +110,11 @@ fn standard(name: &str) -> Option<&'static str> {
         "std.collections" => include_str!("../../../libraries/std/collections.b"),
         "std.time" => include_str!("../../../libraries/std/time.b"),
         "std.process" => include_str!("../../../libraries/std/process.b"),
+        "std.net" => concat!(
+            include_str!("../../../libraries/std/net.b"),
+            "\n",
+            include_str!("../../../libraries/std/valid_text.b")
+        ),
         "std.env" => concat!(
             include_str!("../../../libraries/std/env.b"),
             "\n",
@@ -193,7 +198,7 @@ impl Loader<'_> {
         } else if id != 0
             && matches!(
                 path.to_str(),
-                Some("<std.fs>" | "<std.path>" | "<std.env>" | "<std.process>")
+                Some("<std.net>" | "<std.fs>" | "<std.path>" | "<std.env>" | "<std.process>")
             )
         {
             scope.native_string_intrinsics();
@@ -241,6 +246,7 @@ impl Loader<'_> {
             }
         }
         self.active.pop();
+        let sockets = path == Path::new("<std.net>");
         self.loaded.insert(path, exports.clone());
         let base = self.program.functions.len();
         for mut r in program.records {
@@ -252,6 +258,9 @@ impl Loader<'_> {
                     .any(|old| old.name.0 == r.name.0)
             {
                 continue;
+            }
+            if sockets && r.destructor.is_some() {
+                r.move_only = true;
             }
             r.destructor = r.destructor.map(|i| i + base);
             self.program.records.push(r);

@@ -27,6 +27,11 @@ pub fn link_with(object: Vec<u8>, output: &Path, libraries: &Libraries) -> Resul
         )
         .args(libraries.names.iter().map(|n| format!("-l{n}")))
         .arg("-lm")
+        .args(if cfg!(windows) {
+            Some("-lws2_32")
+        } else {
+            None
+        })
         .arg("-o")
         .arg(output)
         .status()

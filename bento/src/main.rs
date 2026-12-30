@@ -1,3 +1,4 @@
+mod tooling;
 use anyhow::{Context, Result, ensure};
 use ariadne::{Config, IndexType, Label, Report, ReportKind, Source};
 use bento::driver::Mode;
@@ -42,6 +43,30 @@ enum Action {
     },
     /// Remove generated package binaries.
     Clean,
+    /// Normalize indentation and spacing, or check without writing.
+    Fmt {
+        source: Option<PathBuf>,
+        #[arg(long)]
+        check: bool,
+    },
+    /// Generate HTML documentation for source declarations.
+    Doc {
+        source: Option<PathBuf>,
+        #[arg(short, long)]
+        output: Option<PathBuf>,
+    },
+    /// Print compiler intermediate representations.
+    Emit {
+        source: Option<PathBuf>,
+        #[arg(long, value_enum, default_value = "mir")]
+        kind: tooling::Kind,
+    },
+    /// Time repeated executions of a compiled program, including startup.
+    Bench {
+        source: Option<PathBuf>,
+        #[arg(long, default_value_t=10, value_parser=clap::value_parser!(u32).range(1..))]
+        iterations: u32,
+    },
     /// Analyze a Bento source file without generating code.
     Check {
         source: Option<PathBuf>,
@@ -83,7 +108,11 @@ fn main() -> Result<()> {
             return Project::open(&project::root()?, Some(Edit::Remove(name.clone()))).map(drop);
         }
         Action::Clean => return project::clean(&project::root()?),
-        Action::Check { source }
+        Action::Fmt { source, .. }
+        | Action::Doc { source, .. }
+        | Action::Emit { source, .. }
+        | Action::Bench { source, .. }
+        | Action::Check { source }
         | Action::Test { source }
         | Action::Build { source, .. }
         | Action::Run { source } => source,
@@ -105,14 +134,18 @@ fn main() -> Result<()> {
         );
     }
     let root = project::root()?;
-    let project = Project::open(&root, None)?;
+    let project = if matches!(action, Action::Fmt { .. } | Action::Doc { .. }) {
+        Project::inspect(&root)?
+    } else {
+        Project::open(&root, None)?
+    };
     let optimize = if cli.release {
         project.release
     } else {
         project.dev
     };
     let mut files = vec![project.entry.clone()];
-    if matches!(action, Action::Test { .. }) {
+    if matches!(action, Action::Test { .. } | Action::Fmt { .. }) {
         project::suites(&root.join("src"), &mut files)?;
         project::suites(&root.join("tests"), &mut files)?;
         files.sort();
@@ -136,14 +169,14 @@ fn main() -> Result<()> {
             output,
             &cli.libraries,
         ) {
-            if !matches!(action, Action::Test { .. }) {
+            if !matches!(action, Action::Test { .. } | Action::Fmt { .. }) {
                 return Err(e);
             }
             eprintln!("{}: {e:#}", file.display());
             failures += 1;
         }
     }
-    ensure!(failures == 0, "{failures} failed test suites");
+    ensure!(failures == 0, "{failures} failed files");
     Ok(())
 }
 
@@ -164,9 +197,17 @@ fn execute(
     };
     let source =
         fs::read_to_string(path).with_context(|| format!("cannot read {}", path.display()))?;
+    match action {
+        Action::Fmt { check, .. } => return tooling::format_file(path, &source, *check),
+        Action::Doc { output, .. } => return tooling::document(path, &source, output.as_deref()),
+        _ => {}
+    }
     let mut sources = bento::driver::Sources::default();
     if let Some(p) = project {
         sources.packages = p.packages.clone();
+    }
+    if let Action::Emit { kind, .. } = action {
+        return tooling::emit(*kind, path, source, &mut sources, optimize);
     }
     let functions = bento::driver::check_file(
         path,
@@ -240,7 +281,7 @@ fn execute(
             ensure!(failed == 0, "test suite failed");
             Ok(())
         }
-        Action::Run { .. } => {
+        Action::Run { .. } | Action::Bench { .. } => {
             let dir = tempfile::tempdir()?;
             let output = artifact.unwrap_or_else(|| {
                 dir.path()
@@ -248,6 +289,9 @@ fn execute(
                     .with_extension(std::env::consts::EXE_EXTENSION)
             });
             build(&functions, &output)?;
+            if let Action::Bench { iterations, .. } = action {
+                return tooling::bench(&output, *iterations);
+            }
             let status = Command::new(output).status()?;
             ensure!(status.success(), "program exited with {status}");
             Ok(())

@@ -816,6 +816,7 @@ where
                     fields: vec![],
 
                     lifetimes: lt.into_iter().map(|x| x.0).collect(),
+                    move_only: false,
                     destructor: None,
                 };
                 let mut methods = vec![];
@@ -911,6 +912,7 @@ where
                     trait_blocks: vec![],
                     implements: vec![],
                     lifetimes: lt.into_iter().map(|x| x.0).collect(),
+                    move_only: false,
                     destructor: None,
                 },
                 vec![],

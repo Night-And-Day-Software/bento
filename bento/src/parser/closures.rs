@@ -108,6 +108,7 @@ fn block(
                     variants: vec![],
                     class: false,
                     lifetimes,
+                    move_only: false,
                     destructor: None,
                 });
                 params.insert(

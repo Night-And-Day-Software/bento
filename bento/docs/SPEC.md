@@ -691,6 +691,7 @@ The [runnable example](../examples/stdlib.b) uses these bundled modules. The lar
 | [std.env](../libraries/std/env.b) | `get`, `current_dir` |
 | [std.process](../libraries/std/process.b) | `id`, `parent_id`, `run`, `exit_with` |
 | [std.time](../libraries/std/time.b) | `unix_ms`, `monotonic_ms`, `sleep_ms` |
+| [std.net](#networking) | `resolve`, `TcpListener`, `TcpStream`, `UdpSocket` |
 | [std.fs](../libraries/std/fs.b) | `read_to_string`, `write`, `append`, `exists`, `create_dir`, `remove_dir`, `remove_file`, `move_file` |
 | [std.path](../libraries/std/path.b) | `join`, `is_absolute`, `parent`, `file_name`, `extension` |
 | [std.fmt](#string-interpolation-and-formatting) | `format`, `to_string` |
@@ -751,6 +752,26 @@ The [system tests](../examples/system_tests.b) exercise the [native adapter](../
 - `process.id()` and `process.parent_id()` return integer process IDs. `process.exit_with(status)` calls C exit immediately and skips Bento cleanup.
 - `process.run(ref path, ref args)` waits for an executable at the given path and returns `Result<int,string>`. Supply a `List<string>` without the executable name. Arguments pass literally with inherited environment and standard streams. There is no shell expansion or PATH search. On POSIX, execution failure yields status 127, indistinguishable from a program returning 127. On Windows, creation failure yields `Err` and argument quoting follows Microsoft C runtime rules. Creation or wait failures and signal termination yield `Err`.
 - `time.unix_ms()` returns milliseconds since the Unix epoch. Use differences between `time.monotonic_ms()` readings for elapsed time. Clock failures panic. `time.sleep_ms(ms)` returns false for negative durations, interruption or failure. Windows rejects sleep durations of 4294967295 ms or more.
+
+### Networking
+
+The [socket library](../libraries/std/net.b) uses the [native socket adapter](../libraries/net.c). Run the [loopback tests](../examples/net_tests.b) with `bento test examples/net_tests.b` from the workspace root.
+
+```bento
+@bake(std.net)
+@bake(std.io)
+declare main() {
+    const host = "127.0.0.1"
+    const server = net.TcpListener.bind(ref host, 0)
+    if !server.is_open() { panic("cannot listen") }
+    io.println(server.local_port())
+}
+```
+
+- `net.resolve(ref host)` returns the first numeric address as `Result<string,string>`. Connect and bind also accept hostnames, IPv4 and IPv6 literals. Ports range from 0 through 65535. Bind to 0 to request an available port.
+- `net.TcpListener.bind(ref host, port)`, `listener.accept()`, `net.TcpStream.connect(ref host, port)` and `net.UdpSocket.bind(ref host, port)` return owners. Check `is_open()` before use. Failure produces a closed owner because enum payloads cannot hold custom destructors. `local_port()` returns -1 on failure. Moving transfers responsibility for closing the socket. Cloning a socket or a record containing one is a compile error. The listener's raw handle is borrowed and must never be closed by the caller.
+- `stream.write_all(ref text)` returns a boolean and may send a prefix on failure. `stream.read_exact(bytes)` blocks for the requested byte count, up to 16 MiB. Early EOF is an error. Choose a byte count ending on a UTF-8 boundary.
+- `socket.send_to(ref host, port, ref text)` sends one datagram of at most 65507 bytes and returns a boolean. `socket.recv()` receives one datagram without its sender address. Both read APIs return `Result<string,string>` and reject embedded NUL and invalid UTF-8. Operations are blocking with no application timeout.
 
 ### Files and paths
 
@@ -1040,7 +1061,12 @@ Use `bento add mathkit --path ../mathkit` for a local dependency. The saved path
 
 For `bento add http --version 1.0`, set `BENTO_REGISTRY` to a local directory containing unpacked packages such as `http/1.2.0/bento.toml`. Version strings use Cargo-style SemVer requirements. Each dependency path keeps its compatible locked version or initially selects the highest matching version. A missing pinned version is an error. Local paths track live sources. No network registry, publishing or content verification is defined.
 
-The following table includes planned commands. Benchmarks, source formatting, documentation generation and IR inspection remain proposed.
+The following tools accept a source path or use the nearest package.
+
+- `bento fmt [source.b] [--check]` normalizes brace indentation, selected operator and delimiter spacing, and trailing whitespace. It preserves line breaks between statements, comments and string contents. Package mode visits the entry and sources under `src/` and `tests/`. Check mode reports differences without writing.
+- `bento doc [source.b] [-o api.html]` writes HTML beside the source by default. It lists exported declarations, their public methods and the entry point. Place `---` comment lines immediately above a declaration to document it. Package mode documents the entry file.
+- `bento emit [source.b] --kind ast|hir|mir|clif` prints the loaded syntax tree, resolved functions, checked MIR (default), or verified Cranelift IR before machine code generation. These diagnostic formats are unstable.
+- `bento bench [source.b] --release --iterations 10` builds once and times ten independent program runs by default. It reports mean and minimum elapsed milliseconds including process startup. It discards stdout, inherits stderr and stops on a failed run. Each run repeats any program side effects.
 
 | Command | Purpose |
 |---|---|

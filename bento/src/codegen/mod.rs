@@ -33,6 +33,24 @@ pub fn object(program: &mir::Program) -> Result<Vec<u8>> {
     object_with_options(program, false)
 }
 pub fn object_with_options(program: &mir::Program, optimize: bool) -> Result<Vec<u8>> {
+    bridge::combine(
+        emit_object(program, native_isa(optimize)?)?,
+        program.bodies(),
+    )
+}
+
+pub fn cranelift_ir(program: &mir::Program, optimize: bool) -> Result<String> {
+    let mut module = ObjectModule::new(ObjectBuilder::new(
+        native_isa(optimize)?,
+        "bento",
+        default_libcall_names(),
+    )?);
+    let mut text = String::new();
+    emit(&mut module, program, false, Some(&mut text))?;
+    Ok(text)
+}
+
+fn native_isa(optimize: bool) -> Result<cranelift_codegen::isa::OwnedTargetIsa> {
     let mut flags = settings::builder();
     if optimize {
         flags.set("opt_level", "speed")?;
@@ -42,7 +60,7 @@ pub fn object_with_options(program: &mir::Program, optimize: bool) -> Result<Vec
     let isa = cranelift_native::builder()
         .map_err(|e| anyhow!(e))?
         .finish(settings::Flags::new(flags))?;
-    bridge::combine(emit_object(program, isa)?, program.bodies())
+    Ok(isa)
 }
 
 fn emit_object(
@@ -50,7 +68,7 @@ fn emit_object(
     isa: cranelift_codegen::isa::OwnedTargetIsa,
 ) -> Result<Vec<u8>> {
     let mut module = ObjectModule::new(ObjectBuilder::new(isa, "bento", default_libcall_names())?);
-    emit(&mut module, program, false)?;
+    emit(&mut module, program, false, None)?;
     // The runtime has its own function indices and cannot see user declarations.
     let runtime = crate::parser::parse(concat!(
         include_str!("../../libraries/std/io.b"),
@@ -64,11 +82,16 @@ fn emit_object(
     .and_then(|p| crate::hir::resolve_module(&p, false))
     .and_then(mir::check)
     .map_err(|(span, msg)| anyhow!("embedded runtime at {span:?}: {msg}"))?;
-    emit(&mut module, &runtime, true)?;
+    emit(&mut module, &runtime, true, None)?;
     Ok(module.finish().emit()?)
 }
 
-fn emit(module: &mut ObjectModule, program: &mir::Program, runtime: bool) -> Result<()> {
+fn emit(
+    module: &mut ObjectModule,
+    program: &mir::Program,
+    runtime: bool,
+    mut dump: Option<&mut String>,
+) -> Result<()> {
     let functions = program.bodies();
     let int = AbiParam::new(types::I64);
     let mut print_sig = module.make_signature();
@@ -603,7 +626,12 @@ fn emit(module: &mut ObjectModule, program: &mir::Program, runtime: bool) -> Res
         b.finalize();
         ctx.verify(module.isa())
             .map_err(|e| anyhow!("Cranelift verification failed: {e}"))?;
-        module.define_function(*id, &mut ctx)?;
+        if let Some(text) = dump.as_deref_mut() {
+            use std::fmt::Write;
+            writeln!(text, "; {}\n{}", f.name, ctx.func.display())?;
+        } else {
+            module.define_function(*id, &mut ctx)?;
+        }
     }
     let tests: Vec<_> = functions
         .iter()

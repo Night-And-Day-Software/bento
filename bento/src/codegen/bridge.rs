@@ -127,6 +127,13 @@ fn shim(src: &mut String, c: &CImport, id: usize) {
 
 pub(super) fn combine(object: Vec<u8>, functions: &[Body]) -> Result<Vec<u8>> {
     let mut src = String::new();
+    if functions.iter().any(|f| {
+        f.foreign
+            .as_ref()
+            .is_some_and(|c| c.symbol.starts_with("bt_net_"))
+    }) {
+        src.push_str(include_str!("../../libraries/net.c"));
+    }
     for (i, f) in functions.iter().enumerate() {
         if let Some(c) = &f.foreign
             && c.needs_bridge()

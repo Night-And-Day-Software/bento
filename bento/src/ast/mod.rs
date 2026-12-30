@@ -49,38 +49,38 @@ impl Op {
         }
     }
 }
-#[derive(Clone)]
+#[derive(Clone, Debug)]
 pub struct Annotation {
     pub name: Name,
     pub mode: Mode,
     pub lifetime: Option<Name>,
     pub args: Vec<Name>,
 }
-#[derive(Clone)]
+#[derive(Clone, Debug)]
 pub struct Field {
     pub name: Name,
     pub annotation: Annotation,
     pub public: bool,
     pub default: Option<Expr>,
 }
-#[derive(Clone)]
+#[derive(Clone, Debug)]
 pub struct Variant {
     pub name: Name,
     pub fields: std::ops::Range<usize>,
 }
-#[derive(Clone)]
+#[derive(Clone, Debug)]
 pub struct Arm {
     pub variant: Name,
     pub bindings: Vec<Name>,
     pub body: Vec<Statement>,
 }
-#[derive(Clone)]
+#[derive(Clone, Debug)]
 pub struct Trait {
     pub name: Name,
     pub methods: Vec<Function>,
 }
 pub type TypeParam = (Name, Option<Name>);
-#[derive(Clone)]
+#[derive(Clone, Debug)]
 pub struct Record {
     pub generics: Vec<TypeParam>,
     pub trait_blocks: Vec<(Span, Vec<Name>)>,
@@ -88,11 +88,12 @@ pub struct Record {
     pub variants: Vec<Variant>,
     pub class: bool,
     pub lifetimes: Vec<Name>,
+    pub move_only: bool,
     pub destructor: Option<usize>,
     pub name: Name,
     pub fields: Vec<Field>,
 }
-#[derive(Clone)]
+#[derive(Clone, Debug)]
 pub struct Program {
     pub traits: Vec<Trait>,
     pub records: Vec<Record>,
@@ -259,12 +260,12 @@ pub enum Mode {
     Shared,
     Exclusive,
 }
-#[derive(Clone)]
+#[derive(Clone, Debug)]
 pub struct Foreign {
     pub symbol: String,
     pub fixed: Option<u128>,
 }
-#[derive(Clone)]
+#[derive(Clone, Debug)]
 pub struct Function {
     pub foreign: Option<Foreign>,
     /// Parameter-dependent compile.prevent conditions retained for call checking.
@@ -281,7 +282,7 @@ pub struct Function {
     pub result: Option<Annotation>,
     pub body: Vec<Statement>,
 }
-#[derive(Clone)]
+#[derive(Clone, Debug)]
 pub enum Statement {
     Closure(
         bool,
@@ -308,7 +309,7 @@ pub enum Statement {
     Return(Span, Option<Expr>),
     Call(Name, Vec<Expr>),
 }
-#[derive(Clone)]
+#[derive(Clone, Debug)]
 pub enum Expr {
     Project(Box<Expr>, Name, Vec<Expr>),
     Indexed(Box<Expr>, Vec<Expr>),

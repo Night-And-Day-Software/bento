@@ -5,6 +5,7 @@ pub use crate::hir::HeapOp;
 use crate::hir::{Action, Destructor, Function, Slot, Value};
 use std::collections::HashSet;
 pub type Reg = usize;
+#[derive(Debug)]
 pub enum Inst {
     Callback(usize),
     RawLoad(Ty, Reg),

@@ -400,6 +400,7 @@ impl Expansion<'_> {
                 variants: vec![],
                 class: false,
                 lifetimes: vec![],
+                move_only: false,
                 destructor: None,
             });
             return Ok(());
