@@ -120,7 +120,7 @@ pub declare compatible(m:ref semantic.Module, input:ref Leaf, output:ref Leaf):b
         var aggregate = false
         for j in 0..m.nodes.len() {
             const n = m.nodes.borrow(j)
-            if n.kind == "RecordDecl" && n.text == input.ty { aggregate = true; break }
+            if n.kind == "RecordDecl" && (n.text == input.ty || n.text == container.family(input.ty.clone())) { aggregate = true; break }
         }
         if !aggregate { return false }
     }
@@ -145,7 +145,12 @@ pub declare signatures(m:ref semantic.Module):Result<List<Leaf>,parser.Diagnosti
             var spec = id
             var slot = -1
             if n.kind == "Parameter" || n.kind == "Member" {
-                if n.children.len() < 2 { continue }
+                if n.children.len() < 2 {
+                    if n.text == "self" && m.modes.get(id) != "" {
+                        out.push(Leaf { owner:i; slot:id; path:""; life:"#self"; mode:m.modes.get(id); ty:m.types.get(id) })
+                    }
+                    continue
+                }
                 spec = n.children.get(1)
                 slot = id
             } else { if n.kind != "Type" { continue } }
@@ -287,7 +292,7 @@ pub declare outputs(m:ref semantic.Module, leaves:ref List<Leaf>, call:int, site
         const param = m.nodes.borrow(slot)
         if param.kind != "Parameter" { continue }
         var pos = arg
-        if param.children.len() == 1 { pos = 0 } else { arg += 1 }
+        if param.text == "self" { pos = 0 } else { arg += 1 }
         if pos >= n.children.len() || !inside(ref m, n.children.get(pos), site) { continue }
         -- A type variable can stand for an entire borrowed container.
         const vars = semantic.parameters(ref m, target)

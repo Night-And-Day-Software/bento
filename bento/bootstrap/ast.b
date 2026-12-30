@@ -84,6 +84,8 @@ declare build(source:ref string, syntax:ref List<parser.Node>):List<Node> {
         var kind = s.kind.clone()
         var text = ""
         var mode = ""
+        if kind == "PublicMethod" { kind = "Method"; mode = "pub" }
+        if kind == "TraitImpl" { kind = "Impl"; mode = "trait" }
         if kind == "Bound" { kind = "Id"; mode = "bound" }
         if kind == "Lifetime" { kind = "Id"; mode = "lifetime" }
         if kind == "TypeParam" || kind == "Type" {
@@ -101,9 +103,15 @@ declare build(source:ref string, syntax:ref List<parser.Node>):List<Node> {
             text = slice(ref data, s.start, s.end)
         }
         if kind == "Struct" || kind == "Class" { kind = "RecordDecl" }
-        if kind == "Function" || kind == "Method" || kind == "Parameter" || kind == "Const" || kind == "Var" || kind == "Member" || kind == "RecordDecl" || kind == "Enum" || kind == "Variant" || kind == "Impl" {
+        if kind == "Trait" || kind == "TraitBound" || kind == "Function" || kind == "Method" || kind == "Parameter" || kind == "Const" || kind == "Var" || kind == "Member" || kind == "RecordDecl" || kind == "Enum" || kind == "Variant" || kind == "Impl" {
             const id = nodes.borrow(children.get(0))
             text = id.text.clone()
+        }
+        if kind == "Impl" {
+            for pos in 0..children.len() {
+                const part = nodes.borrow(children.get(pos))
+                if part.kind == "Id" { text = part.text.clone() }
+            }
         }
         roots.push(nodes.len())
         nodes.push(Node { kind:kind; text:text; mode:mode; start:s.start; end:s.end; children:children })

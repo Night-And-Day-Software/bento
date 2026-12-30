@@ -1199,7 +1199,27 @@ cargo test --test bootstrap_semantic
 
 [Semantic analysis](../bootstrap/semantic.b) exposes `semantic.check(ref source)`. It registers names and signatures before checking bodies. The returned module indexes `nodes`, `types`, `modes` and `targets` by AST node number. Checked rows contain the node index, kind, start, end, declaration index and type. A target of -1 means no linked source declaration. Statements can have an empty type. Both modes report the first diagnostic as `Error start end message` on standard output.
 
-This stage covers single-module programs including §27, local inference, forward calls, records, methods, enums, arrays, tuples, contextual Option and Result constructors, propagation, contracts and definite initialization. It recognizes std.io and selected built-ins. Expression checking has a depth limit of 128. General monomorphization, trait bounds, closures, FFI, general imports and full standard library resolution remain open. Reference modes are checked here. The standalone MIR pass below handles move and loan analysis.
+This stage covers single-module programs including §27, local inference, forward calls, records, methods, enums, arrays, tuples, contextual Option and Result constructors, propagation, contracts and definite initialization. It recognizes std.io and selected built-ins. Expression checking has a depth limit of 128. Closures, FFI, general imports and full standard library resolution remain open. Reference modes are checked here. The standalone MIR pass below handles move and loan analysis.
+
+### Standalone specialization and trait bounds
+
+The [Bento semantic pass](../bootstrap/semantic.b) implements [§13](#13-traits-and-generics) within the standalone frontend. Run these commands from `bento/` to inspect the [generic example](../examples/generics.b).
+
+```sh
+bento build bootstrap/check.b -o target/bootstrap-check
+BENTO_SOURCE=examples/generics.b target/bootstrap-check
+BENTO_MIR=1 BENTO_SOURCE=examples/generics.b target/bootstrap-check
+bento test bootstrap/semantic_tests.b
+cargo test --test bootstrap_semantic
+```
+
+[Type argument inference](../bootstrap/container.b) combines explicit arguments, parameter and field types, and expected results. It descends into nested applications, tuples and fixed arrays. The checker caches each specialization by source declaration and ordered concrete arguments before checking its body. A recursive call with the same arguments therefore resolves to the same declaration. A reachable record or class also specializes its methods, including separate implementation blocks. Generic enum payloads are substituted before checking matches.
+
+[Traits](../bootstrap/traits.b) require a declared implementation. The checker validates requirements before specializing callers. It checks the receiver, argument and result types, reference modes and required visibility. A same-named inherent method cannot satisfy a missing implementation. Each call in a specialized body links directly to the selected concrete method.
+
+The checked module retains source indices and spans. Generic function and method definitions appear as `Template` nodes. Each specialization has independent declaration links and type slots. When instances are appended the original root becomes `Source` and the final `Module` includes the generated declarations. In the example, the two calls to `identity` resolve to distinct functions for `int` and `string`. Only concrete bodies enter MIR. The checker reports runaway expansion at 64 levels or a specialization key larger than 16 KiB.
+
+This is a single-module pass. The standalone driver ends after MIR and ownership checking. Native execution still uses the Rust compiler. The §13 exclusions for generic traits, independently generic methods, trait objects and default trait bodies apply here too.
 
 ### Standalone MIR and ownership
 
@@ -1223,7 +1243,7 @@ The standalone pass implements the single-module subset of [§9](#9-ownership-an
 
 ### Borrowed containers in the standalone checker
 
-The [Bento checker](../bootstrap/semantic.b) infers type arguments for simple generic functions and records, including a mix of type and lifetime parameters. The [container type helpers](../bootstrap/container.b) distinguish owned, shared and exclusive payloads at each nesting level. The standalone checker also supports the element access operations in [§19](#bootstrap-boxes-and-lists). A reference obtained with `borrow`, `borrow_mut` or a list subscript protects the whole container until its last use.
+The [Bento checker](../bootstrap/semantic.b) infers type arguments for generic functions and records, including a mix of type and lifetime parameters. The [container type helpers](../bootstrap/container.b) distinguish owned, shared and exclusive payloads at each nesting level. The standalone checker also supports the element access operations in [§19](#bootstrap-boxes-and-lists). A reference obtained with `borrow`, `borrow_mut` or a list subscript protects the whole container until its last use.
 
 As a standalone extension, `BENTO_MIR=1` accepts stored references inside `Option`, `Result`, `List` and `Box`. The Rust compiler still rejects these payloads for native execution. To try the extension, save the following as a source file and use the [MIR driver](#standalone-mir-and-ownership).
 

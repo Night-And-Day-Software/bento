@@ -76,3 +76,50 @@ declare test "name errors point to UTF-8 byte offsets" {
         }
     }
 }
+
+declare test "recursive specializations share a target only for identical arguments" {
+    const module = checked("declare repeat<T>(x:T,n:int):T {{ if n == 0 {{ return x }}; return repeat<T>(x,n-1) }}\ndeclare main() {{ const a = repeat(1,2); const b = repeat<int>(2,1); const c = repeat<string>(\"ok\",1) }}")
+    var ints = 0
+    var strings = 0
+    var int_id = -1
+    var string_id = -1
+    for i in 0..module.nodes.len() {
+        const n = module.nodes.borrow(i)
+        if n.kind != "Call" || module.targets.get(i) < 0 { continue }
+        const id = module.targets.get(i)
+        const target = module.nodes.borrow(id)
+        assert_eq(target.kind.clone(), "Function")
+        if module.types.get(i) == "int" {
+            if int_id < 0 { int_id = id }
+            assert_eq(int_id, id)
+            assert_eq(target.text.clone(), "repeat<int>")
+            ints += 1
+        } else {
+            if string_id < 0 { string_id = id }
+            assert_eq(string_id, id)
+            assert_eq(target.text.clone(), "repeat<string>")
+            strings += 1
+        }
+    }
+    assert_eq(ints, 3)
+    assert_eq(strings, 2)
+    assert(int_id != string_id)
+}
+
+declare test "trait dispatch resolves each specialized receiver to its own method" {
+    const module = checked("declare trait Read {{ declare read(ref self):int }}\nstruct A {{ pub x:int }}\nstruct B {{ pub x:int }}\nimpl Read for A {{ declare read(ref self):int {{ return self.x }} }}\nimpl Read for B {{ declare read(ref self):int {{ return self.x }} }}\ndeclare use<T:Read>(x:ref T):int {{ return x.read() }}\ndeclare main() {{ const a = A {{x:1}}; const b = B {{x:2}}; const m = use(ref a); const n = use(ref b) }}")
+    var calls = 0
+    var last = -1
+    for i in 0..module.nodes.len() {
+        const n = module.nodes.borrow(i)
+        const id = module.targets.get(i)
+        if n.kind != "Call" || id < 0 { continue }
+        const target = module.nodes.borrow(id)
+        if target.kind != "Method" { continue }
+        assert(last != id)
+        assert_eq(target.text.clone(), "read")
+        last = id
+        calls += 1
+    }
+    assert_eq(calls, 2)
+}

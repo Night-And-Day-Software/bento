@@ -140,7 +140,12 @@ impl Parser {
                     self.need("Id")
                     const first = self.nodes.len()
                     self.finish("Bound", start, first)
-                } else { self.path() }
+                } else {
+                    const start = self.pos
+                    const first = self.nodes.len()
+                    self.path()
+                    self.finish("TraitBound", start, first)
+                }
             }
             if !self.take("Comma") { break }
         }
@@ -573,11 +578,12 @@ impl Parser {
         while self.error == "" && !self.at("End") {
             const start = self.pos
             const first = self.nodes.len()
-            if self.at("Pub") && self.look(1) == "Declare" { self.pos += 1 }
+            var method = "Method"
+            if self.at("Pub") && self.look(1) == "Declare" { self.pos += 1; method = "PublicMethod" }
             if self.take("Declare") {
-                self.take("Pub")
+                if self.take("Pub") { method = "PublicMethod" }
                 self.function(owner != "Trait" && owner != "Extern")
-                self.finish("Method", start, first)
+                self.finish(method, start, first)
                 self.separator()
                 continue
             }
@@ -633,9 +639,9 @@ impl Parser {
         if self.word("impl") && self.look(1) != "Open" {
             kind = "Impl"
             self.pos += 1
-            self.angles(false)
+            self.angles(true)
             self.path()
-            if self.take("For") { self.name() }
+            if self.take("For") { kind = "TraitImpl"; self.name() }
             self.angles(false)
             self.members("Impl")
             self.finish(kind, start, first)

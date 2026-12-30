@@ -1,3 +1,4 @@
+@bake(traits)
 @bake(container)
 @bake(ast)
 @bake(parser)
@@ -17,7 +18,18 @@ struct Symbol {
     pub node:int
 }
 
+struct Instance {
+    pub template:int
+    pub node:int
+    pub owner:string
+    pub level:int
+}
+
 struct Checker {
+    pub parents:List<int>
+    pub claims:List<traits.Claim>
+    pub instances:List<Instance>
+    pub level:int
     pub nodes:List<ast.Node>
     pub types:List<string>
     pub targets:List<int>
@@ -139,7 +151,7 @@ impl Checker {
             const i = self.child(root, j)
             const k = self.kind(i)
             const name = self.text(i)
-            if k == "Function" || k == "RecordDecl" || k == "Enum" {
+            if k == "Function" || k == "RecordDecl" || k == "Enum" || k == "Trait" {
                 self.define(name, i)
                 continue
             }
@@ -157,9 +169,133 @@ impl Checker {
             if k != "Impl" && k != "Test" { self.fail(i, "unsupported declaration {k}"); return }
         }
     }
-    declare params(ref self, decl:int):List<string> {
+    declare origin(ref self, i:int):int {
+        if i < 0 { return -1 }
+        const parent = self.parents.get(i)
+        if parent >= 0 { return parent }
+        return i
+    }
+    declare bounds(ref mut self, decl:int, args:ref List<string>, site:int) {
+        const root = self.origin(decl)
+        var pos = 0
+        for j in 1..self.count(root) {
+            const id = self.child(root, j)
+            if self.kind(id) != "TypeParam" { continue }
+            if pos >= args.len() { self.fail(site, "missing type arguments"); return }
+            const ty = args.get(pos)
+            pos += 1
+            const bound = self.child(root, j + 1)
+            if self.kind(bound) != "TraitBound" { continue }
+            const name = self.text(bound)
+            if !traits.implements(ref self.nodes, ref self.claims, ty.clone(), name.clone()) {
+                self.fail(site, "'{ty}' does not implement trait '{name}'")
+                return
+            }
+        }
+    }
+    declare explicit_args(ref mut self, apply:int, size:int):List<string> {
+        var args = List<string>.new()
+        for j in 1..self.count(apply) {
+            const spec = self.child(apply, j)
+            if self.kind(spec) != "Type" { continue }
+            const ty = self.annotation(spec)
+            args.push(ty)
+        }
+        if args.len() != size { self.fail(apply, "expected {size} type arguments") }
+        return args
+    }
+    -- Clone a contiguous postorder subtree. Every instance owns its type,
+    -- declaration and readiness slots, but keeps the original byte spans.
+    declare specialize(ref mut self, decl:int, args:ref List<string>, site:int):int {
+        if args.len() == 0 || self.problem >= 0 { return decl }
+        const key = container.apply("#{decl}", ref args)
+        const cached = self.global(key.clone())
+        if cached >= 0 { return cached }
+        self.bounds(decl, ref args, site)
+        if self.problem >= 0 { return decl }
+        const raw_key = bytes.from_utf8(ref key)
+        if raw_key.len() > 16384 { self.fail(site, "generic specialization type too large"); return decl }
+        if self.level >= 64 { self.fail(site, "generic specialization depth exceeded"); return decl }
+        const names = self.params(decl)
+        const parent = self.parents.get(decl)
+        const data = self.kind(decl) == "RecordDecl" || self.kind(decl) == "Enum"
+        var owner = ""
+        if data { owner = container.apply(self.text(decl), ref args) }
+        if parent >= 0 { owner = container.apply(self.text(parent), ref args) }
+        var first = decl
+        while self.count(first) > 0 { first = self.child(first, 0) }
+        const offset = self.nodes.len() - first
+        for j in first..decl + 1 {
+            var node = self.nodes.get(j)
+            for k in 0..node.children.len() {
+                const index = node.children.get(k)
+                node.children.set(k, index + offset)
+            }
+            if data && node.kind == "Method" { node.kind = "Template" }
+            if node.kind == "TypeParam" { node.kind = "InstanceParam" }
+            var marker = -1
+            if node.kind == "Type" {
+                const pos = container.position(ref names, node.text.clone())
+                if pos >= 0 { node.text = args.get(pos); marker = -2 }
+                if pos < 0 { node.text = container.substitute(node.text.clone(), ref names, ref args) }
+            }
+            if j == decl { node.text = container.apply(node.text.clone(), ref args) }
+            self.nodes.push(node)
+            const old = self.types.get(j)
+            var ty = container.substitute(old, ref names, ref args)
+            if parent >= 0 && ty == self.text(parent) { ty = owner.clone() }
+            if data && ty == self.text(decl) { ty = owner.clone() }
+            self.types.push(ty)
+            const mode = self.modes.get(j)
+            self.modes.push(mode)
+            var link = self.targets.get(j)
+            if link >= first && link <= decl { link += offset }
+            self.targets.push(link)
+            self.parents.push(marker)
+            self.ready.push(false)
+        }
+        const id = decl + offset
+        -- Cache before visiting the body so recursive calls reuse this id.
+        self.define(key, id)
+        self.instances.push(Instance { template:decl; node:id; owner:owner; level:self.level + 1 })
+        return id
+    }
+    -- Materialize concrete types reached through signatures as well as
+    -- constructors. Nested fields enqueue further layouts in the same cache.
+    declare layout(ref mut self, spec:int) {
+        const ty = self.types.get(spec)
+        const base = container.family(ty.clone())
+        if base == "" { return }
+        if base == "(" || base == "[" {
+            if self.parents.get(spec) != -2 { self.shape(spec, ty) }
+            return
+        }
+        const decl = self.global(base)
+        if self.kind(decl) != "RecordDecl" && self.kind(decl) != "Enum" { return }
+        const args = container.arguments(ty, self.arity(decl))
+        const concrete = self.specialize(decl, ref args, spec)
+        self.targets.set(spec, concrete)
+    }
+    declare layouts(ref mut self, i:int) {
+        for j in 1..self.count(i) {
+            const node = self.child(i, j)
+            const k = self.kind(node)
+            if k == "Type" { self.layout(node) }
+            if k == "Parameter" || k == "Member" {
+                const spec = self.child(node, 1)
+                if spec >= 0 { self.layout(spec) }
+            }
+            if k == "Variant" { self.layouts(node) }
+        }
+    }
+    declare arity(ref self, item:int):int {
+        const list = self.params(item)
+        return list.len()
+    }
+    declare params(ref self, item:int):List<string> {
+        const decl = self.origin(item)
         var names = List<string>.new()
-        for j in 1..self.count(decl) {
+        for j in 0..self.count(decl) {
             const node = self.child(decl, j)
             if self.kind(node) == "TypeParam" { names.push(self.text(node)) }
         }
@@ -170,7 +306,12 @@ impl Checker {
         var name = self.text(i)
         const node = self.nodes.borrow(i)
         self.modes.set(i, node.mode.clone())
-        const base = self.text(self.child(i, 0))
+        if self.parents.get(i) == -2 { return self.mark(i, name) }
+        var base = self.text(self.child(i, 0))
+        for idx in 0..self.count(i) {
+            const part = self.nodes.borrow(self.child(i, idx))
+            if part.kind == "Id" && part.mode == "" { base = part.text.clone(); break }
+        }
         if base == "Option" || base == "Result" || base == "List" || base == "Box" {
             var arity = 2
             if base == "Result" { arity = 3 }
@@ -194,14 +335,17 @@ impl Checker {
             }
             return self.shape(i, name)
         }
-        if name == "Self" { name = self.owner.clone() }
+        if name == "Self" && self.owner != "" {
+            const concrete = self.owner.clone()
+            return self.mark(i, concrete)
+        }
         if numeric(ref name) || name == "string" || name == "boolean" || name == "char" || name == "void" {
             return self.mark(i, name)
         }
         const parameters = self.params(self.scope)
         if container.position(ref parameters, name.clone()) >= 0 { return self.mark(i, name) }
         const generic = self.global(base.clone())
-        if self.kind(generic) == "RecordDecl" {
+        if self.kind(generic) == "RecordDecl" || self.kind(generic) == "Enum" {
             const formal = self.params(generic)
             var args = List<string>.new()
             for j in 1..self.count(i) {
@@ -212,6 +356,7 @@ impl Checker {
                 }
             }
             if args.len() != formal.len() { self.fail(i, "wrong record type argument count"); return "" }
+            if self.arity(self.scope) == 0 { self.bounds(generic, ref args, i) }
             self.targets.set(i, generic)
             return self.mark(i, container.apply(base, ref args))
         }
@@ -230,6 +375,7 @@ impl Checker {
             const arg = self.child(i, j)
             const k = self.kind(arg)
             if k == "Parameter" {
+                if self.text(arg) == "self" && (self.kind(i) != "Method" || j != 1) { self.fail(arg, "unexpected receiver"); return }
                 if self.count(arg) == 1 {
                     const param = self.nodes.borrow(arg)
                     self.modes.set(arg, param.mode.clone())
@@ -239,6 +385,7 @@ impl Checker {
                 } else {
                     const spec = self.child(arg, 1)
                     const value = self.annotation(spec)
+                    if self.text(arg) == "self" && value != self.owner { self.fail(arg, "receiver must have type Self"); return }
                     if value == "void" { self.fail(spec, "void parameter") }
                     self.mark(arg, value)
                     const saved_modes = self.modes.get(spec)
@@ -247,7 +394,7 @@ impl Checker {
                 continue
             }
             if k == "Type" {
-                if j + 2 != self.count(i) { self.fail(arg, "unexpected signature type"); return }
+                if j + 2 != self.count(i) && j + 1 != self.count(i) { self.fail(arg, "unexpected signature type"); return }
                 ty = self.annotation(arg)
                 const saved_modes = self.modes.get(arg)
                 self.modes.set(i, saved_modes)
@@ -261,6 +408,15 @@ impl Checker {
     -- all parameter types, members and return types have been collected.
     declare declarations(ref mut self, root:int) {
         self.register(root)
+        for id in 0..root {
+            if self.kind(id) != "TypeParam" { continue }
+            const name = self.text(id)
+            const kind = self.kind(self.global(name.clone()))
+            if numeric(ref name) || name == "void" || name == "never" || name == "string" || name == "char" || name == "boolean" || kind == "Trait" || kind == "RecordDecl" || kind == "Enum" {
+                self.fail(id, "duplicate or reserved type parameter")
+                return
+            }
+        }
         for j in 0..self.count(root) {
             if self.problem >= 0 { return }
             const i = self.child(root, j)
@@ -273,9 +429,9 @@ impl Checker {
                 self.signature(i)
                 continue
             }
-            if k != "Impl" && k != "RecordDecl" && k != "Enum" { continue }
+            if k != "Impl" && k != "RecordDecl" && k != "Enum" && k != "Trait" { continue }
             const owner = self.text(i)
-            if self.kind(self.global(owner.clone())) != "RecordDecl" && k != "Enum" {
+            if self.kind(self.global(owner.clone())) != "RecordDecl" && k != "Enum" && k != "Trait" {
                 self.fail(i, "unknown implementation target '{owner}'")
                 return
             }
@@ -283,15 +439,37 @@ impl Checker {
             self.mark(i, owner.clone())
             const id = self.child(i, 0)
             const target = self.global(owner.clone())
-            self.link(id, target)
+            if k == "Impl" {
+                const formal = self.params(target)
+                const given = self.params(i)
+                if given.len() != formal.len() { self.fail(i, "impl must repeat record parameters"); return }
+                var count = 0
+                for idx in 0..self.count(i) {
+                    const part = self.child(i, idx)
+                    if self.kind(part) == "TraitBound" { self.fail(part, "impl cannot add trait bounds"); return }
+                    if self.kind(part) == "Type" {
+                        if count >= formal.len() || self.text(part) != formal.get(count) || given.get(count) != formal.get(count) { self.fail(part, "impl must repeat record parameters"); return }
+                        count += 1
+                    }
+                }
+                if count != formal.len() { self.fail(i, "impl must repeat record parameters"); return }
+            } else { self.link(id, target) }
             for n in 1..self.count(i) {
                 const member = self.child(i, n)
                 const name = self.text(member)
                 const tag = self.kind(member)
                 if tag == "Id" { continue }
-                if tag == "TypeParam" { continue }
+                if tag == "TypeParam" || tag == "TraitBound" || tag == "Type" { continue }
+                if tag == "Method" || tag == "Variant" { self.parents.set(member, target) }
                 self.define("{owner}.{name}", member)
-                if tag == "Method" { self.signature(member); continue }
+                if tag == "Method" {
+                    self.signature(member)
+                    if k == "Trait" {
+                        const recv = self.child(member, 1)
+                        if self.kind(recv) != "Parameter" || self.text(recv) != "self" || self.types.get(recv) != owner { self.fail(member, "trait method requires a Self receiver") }
+                    }
+                    continue
+                }
                 if tag == "Variant" {
                     self.signature(member)
                     self.mark(member, owner.clone())
@@ -469,11 +647,16 @@ impl Checker {
     declare matching(ref mut self, i:int):boolean {
         const subject = self.child(i, 0)
         const ty = self.expr(subject, "")
-        const decl = self.global(ty.clone())
         const family = container.family(ty.clone())
+        var base = ty.clone()
+        if family != "" { base = family.clone() }
+        const decl = self.global(base.clone())
+        const formal = self.params(decl)
+        const args = container.arguments(ty.clone(), formal.len())
         const builtin = family == "Option" || family == "Result"
         if !builtin && self.kind(decl) != "Enum" { self.fail(subject, "expected enum"); return false }
-        var variants = self.count(decl) - 1
+        var variants = 0
+        for j in 1..self.count(decl) { if self.kind(self.child(decl, j)) == "Variant" { variants += 1 } }
         if builtin { variants = 2 }
         const saved = self.locals.len()
         const before = self.ready.clone()
@@ -484,14 +667,16 @@ impl Checker {
         var first = true
         for n in 1..self.count(i) {
             const arm = self.child(i, n)
-            const label = self.child(arm, 0)
+            var offset = 0
+            if self.text(self.child(arm, 0)) == base && self.count(arm) > 2 { offset = 1 }
+            const label = self.child(arm, offset)
             const name = self.text(label)
             if wildcard { self.fail(label, "unreachable case"); return false }
             if name == "_" {
                 wildcard = true
                 if self.count(arm) != 2 { self.fail(arm, "wildcard takes no bindings"); return false }
             } else {
-                var target = self.global("{ty}.{name}")
+                var target = self.global("{base}.{name}")
                 if builtin {
                     if (family == "Option" && name == "Some") || (family == "Result" && name == "Ok") { target = 1 }
                     if (family == "Option" && name == "None") || (family == "Result" && name == "Err") { target = 2 }
@@ -505,12 +690,13 @@ impl Checker {
                 if builtin {
                     if name != "None" { fields = 1 }
                 } else {
-                    self.link(label, target)
+                    const layout = self.specialize(decl, ref args, i)
+                    self.link(label, target + layout - decl)
                     fields = self.count(target) - 1
                 }
-                if self.count(arm) != fields + 2 { self.fail(arm, "variant arity mismatch"); return false }
+                if self.count(arm) != fields + 2 + offset { self.fail(arm, "variant arity mismatch"); return false }
                 for j in 1..fields + 1 {
-                    const id = self.child(arm, j)
+                    const id = self.child(arm, j + offset)
                     const key = self.text(id)
                     var value = ""
                     var mode = ""
@@ -519,7 +705,7 @@ impl Checker {
                         value = inner.0
                         mode = inner.1
                     } else {
-                        value = self.types.get(self.child(target, j))
+                        value = container.substitute(self.types.get(self.child(target, j)), ref formal, ref args)
                     }
                     if key != "_" { self.bind(key, id, value, mode, true) }
                 }
@@ -591,22 +777,35 @@ impl Checker {
         if self.kind(decl) != "Member" { self.fail(field, "unknown member '{owner}.{name}'"); return -1 }
         self.link(field, decl)
         self.link(i, decl)
-        const formal = self.params(self.global(owner))
+        const parent = self.global(owner)
+        const formal = self.params(parent)
         const args = container.arguments(full, formal.len())
-        const ty = container.substitute(self.types.get(decl), ref formal, ref args)
-        self.mark(i, ty)
-        return decl
+        const layout = self.specialize(parent, ref args, i)
+        const member = decl + layout - parent
+        self.link(field, member)
+        self.link(i, member)
+        return member
     }
     declare record(ref mut self, i:int, hint:string):string {
         const id = self.child(i, 0)
         var name = self.text(id)
-        if name == "Self" { name = self.owner.clone() }
+        if self.kind(id) == "Apply" { name = self.text(self.child(id, 0)) }
+        var context = hint
+        if name == "Self" {
+            context = self.owner.clone()
+            name = container.family(context.clone())
+            if name == "" { name = context.clone() }
+        }
         const decl = self.global(name.clone())
         if self.kind(decl) != "RecordDecl" { self.fail(id, "unknown record '{name}'"); return "" }
         self.link(id, decl)
         self.link(i, decl)
         const formal = self.params(decl)
-        var args = container.arguments(hint, formal.len())
+        var args = container.arguments(context, formal.len())
+        if self.kind(id) == "Apply" {
+            args = self.explicit_args(id, formal.len())
+            if self.problem >= 0 { return "" }
+        }
         var seen = List<int>.new()
         var j = 1
         while j < self.count(i) {
@@ -621,14 +820,7 @@ impl Checker {
             seen.push(target)
             self.link(field, target)
             const ty = self.types.get(target)
-            const pos = container.position(ref formal, ty.clone())
-            if pos >= 0 && args.get(pos) == "" {
-                const inferred = self.expr(value, "")
-                args.set(pos, inferred)
-            } else {
-                const expected = container.substitute(ty, ref formal, ref args)
-                self.expect(value, expected)
-            }
+            self.infer_arg(value, ty, ref formal, ref mut args)
             if self.modes.get(target) != "" && self.modes.get(target) != self.modes.get(value) { self.fail(value, "reference field mode mismatch") }
             j += 2
         }
@@ -642,6 +834,36 @@ impl Checker {
                 self.fail(i, "missing field '{key}'")
             }
         }
+        for k in 0..args.len() { if args.get(k) == "" { self.fail(i, "cannot infer record type argument"); return "" } }
+        const layout = self.specialize(decl, ref args, i)
+        self.link(id, layout)
+        self.link(i, layout)
+        for field in 0..seen.len() {
+            const site = self.child(i, 1 + field * 2)
+            const concrete = seen.get(field) + layout - decl
+            self.link(site, concrete)
+        }
+        return container.apply(name, ref args)
+    }
+    declare infer_arg(ref mut self, arg:int, pattern:string, formal:ref List<string>, args:ref mut List<string>) {
+        const expected = container.substitute(pattern.clone(), ref formal, ref args)
+        var missing = false
+        for j in 0..args.len() { if args.get(j) == "" { missing = true } }
+        if !missing { self.expect(arg, expected); return }
+        var context = ""
+        if expected == pattern && container.family(pattern.clone()) == "" { context = expected }
+        const actual = self.expr(arg, context)
+        if !container.unify(pattern, actual, ref formal, ref mut args) { self.fail(arg, "conflicting types in generic argument") }
+    }
+    declare unit(ref mut self, i:int, variant:int, apply:int, hint:string):string {
+        const name = self.types.get(variant)
+        const size = self.arity(variant)
+        var args = container.arguments(hint, size)
+        if apply >= 0 { args = self.explicit_args(apply, size) }
+        for j in 0..args.len() { if args.get(j) == "" { self.fail(i, "cannot infer enum type argument"); return "" } }
+        const parent = self.parents.get(variant)
+        const layout = self.specialize(parent, ref args, i)
+        self.link(i, variant + layout - parent)
         return container.apply(name, ref args)
     }
     declare builtin(ref mut self, i:int, name:string):string {
@@ -662,8 +884,14 @@ impl Checker {
         if ty == "void" { self.fail(arg, "cannot print void") }
         return "void"
     }
-    declare call(ref mut self, i:int):string {
-        const callee = self.child(i, 0)
+    declare call(ref mut self, i:int, hint:string):string {
+        var callee = self.child(i, 0)
+        var apply = -1
+        var concrete = ""
+        if self.kind(callee) == "Apply" {
+            apply = callee
+            callee = self.child(callee, 0)
+        }
         var name = self.text(callee)
         var receiver = -1
         if self.kind(callee) == "Id" && self.local(name.clone()) >= 0 {
@@ -674,7 +902,11 @@ impl Checker {
             const base = self.child(callee, 0)
             const field = self.child(callee, 1)
             const method = self.text(field)
-            const prefix = self.text(base)
+            var prefix = self.text(base)
+            if self.kind(base) == "Apply" {
+                apply = base
+                prefix = self.text(self.child(base, 0))
+            }
             const item = self.global(prefix.clone())
             if method == "new" && self.kind(base) == "Apply" {
                 const family = self.text(self.child(base, 0))
@@ -700,7 +932,7 @@ impl Checker {
                 return "Box<{key}>"
             }
             if self.kind(base) == "Str" && method == "new" { return self.builtin(i, "string.new") }
-            if self.kind(base) == "Id" && self.local(prefix) < 0 && item >= 0 {
+            if (self.kind(base) == "Id" || self.kind(base) == "Apply") && self.local(prefix) < 0 && item >= 0 {
                 self.link(base, item)
                 const owner = self.types.get(item)
                 if owner == "std.io" && method == "println" { return self.builtin(i, "println") }
@@ -713,7 +945,9 @@ impl Checker {
                     return ty
                 }
                 if container.heap(ty.clone()) { return self.heap_call(i, base, ty, method) }
+                const family = container.family(ty.clone())
                 name = "{ty}.{method}"
+                if family != "" { concrete = ty; name = "{family}.{method}" }
             }
         }
         var target = self.global(name.clone())
@@ -731,14 +965,25 @@ impl Checker {
             self.link(field, target)
         }
         const formal = self.params(target)
-        var args = container.arguments("", formal.len())
+        var args = container.arguments(concrete, formal.len())
+        const parent = self.parents.get(target)
+        const variant = self.kind(target) == "Variant"
+        if apply >= 0 {
+            args = self.explicit_args(apply, formal.len())
+            if self.problem >= 0 { return "" }
+        }
+        if hint != "" && formal.len() > 0 {
+            var pattern = self.types.get(target)
+            if parent >= 0 && pattern == self.text(parent) { pattern = container.apply(pattern.clone(), ref formal) }
+            if !container.unify(pattern, hint.clone(), ref formal, ref mut args) { self.fail(i, "generic result type mismatch"); return "" }
+        }
         var pos = 1
         for n in 1..self.count(target) {
             const param = self.child(target, n)
             if self.kind(param) != "Parameter" { continue }
             const expected = self.types.get(param)
             const mode = self.modes.get(param)
-            if self.count(param) == 1 {
+            if self.text(param) == "self" && self.kind(target) == "Method" {
                 if receiver < 0 { self.fail(i, "missing receiver"); return "" }
                 if mode == "mut" && !self.writable(receiver) { self.fail(receiver, "mutable receiver required") }
                 receiver = -1
@@ -746,10 +991,7 @@ impl Checker {
             }
             const arg = self.child(i, pos)
             if arg < 0 { self.fail(i, "too few arguments to '{name}'"); return "" }
-            if formal.len() > 0 {
-                const actual = self.expr(arg, "")
-                if !container.unify(expected, actual, ref formal, ref mut args) { self.fail(arg, "generic argument mismatch") }
-            } else { self.expect(arg, expected) }
+            self.infer_arg(arg, expected, ref formal, ref mut args)
             const passed = self.kind(arg)
             if mode == "mut" && passed != "Unary.Mut" { self.fail(arg, "expected ref mut argument") }
             if mode == "ref" && passed != "Unary.Ref" { self.fail(arg, "expected ref argument") }
@@ -758,9 +1000,27 @@ impl Checker {
         }
         if receiver >= 0 { self.fail(i, "unexpected receiver") }
         if pos != self.count(i) { self.fail(i, "too many arguments to '{name}'") }
-        self.link(i, target)
-        for j in 0..args.len() { if args.get(j) == "" { self.fail(i, "cannot infer type argument") } }
-        return container.substitute(self.types.get(target), ref formal, ref args)
+        for j in 0..args.len() { if args.get(j) == "" { self.fail(i, "cannot infer type argument"); return "" } }
+        if variant {
+            const layout = self.specialize(parent, ref args, i)
+            const concrete_variant = target + layout - parent
+            self.link(callee, concrete_variant)
+            self.link(i, concrete_variant)
+            if self.kind(callee) == "Field" {
+                const field = self.child(callee, 1)
+                self.link(field, concrete_variant)
+            }
+            return container.apply(self.types.get(target), ref args)
+        }
+        const instance = self.specialize(target, ref args, i)
+        self.link(i, instance)
+        self.link(callee, instance)
+        if self.kind(callee) == "Field" {
+            const field = self.child(callee, 1)
+            self.link(field, instance)
+        }
+        if apply >= 0 && apply != self.child(callee, 0) { self.link(apply, instance) }
+        return self.types.get(instance)
     }
     declare binary(ref mut self, i:int, op:string, hint:string):string {
         const a = self.child(i, 0)
@@ -836,6 +1096,10 @@ impl Checker {
         if k == "Id" {
             const name = self.text(i)
             if (name == "none" || name == "None") && container.family(hint.clone()) == "Option" { return hint }
+            if self.local(name.clone()) < 0 {
+                const variant = self.variant(name.clone())
+                if variant >= 0 && self.count(variant) == 1 { return self.unit(i, variant, -1, hint) }
+            }
             return self.resolve(i, true)
         }
         if k == "Call" {
@@ -843,12 +1107,21 @@ impl Checker {
             if (name == "Some" || name == "Ok" || name == "Err") && self.global(name.clone()) < 0 && self.variant(name.clone()) < 0 {
                 return self.constructor(i, name, hint)
             }
-            return self.call(i)
+            return self.call(i, hint)
         }
         if k == "Record" { return self.record(i, hint) }
         if k == "Array" || k == "Tuple" { return self.aggregate(i, k == "Array", hint) }
         if k == "Index" { return self.project(i, true) }
         if k == "Field" {
+            var prefix = self.text(a)
+            var apply = -1
+            if self.kind(a) == "Apply" { apply = a; prefix = self.text(self.child(a, 0)) }
+            if self.kind(self.global(prefix.clone())) == "Enum" && self.local(prefix.clone()) < 0 {
+                const label = self.text(self.child(i, 1))
+                const variant = self.global("{prefix}.{label}")
+                if self.kind(variant) != "Variant" || self.count(variant) != 1 { self.fail(i, "expected unit variant"); return "" }
+                return self.unit(i, variant, apply, hint)
+            }
             if self.kind(self.child(i, 1)) == "Number" { return self.project(i, false) }
             const decl = self.member(i)
             if decl < 0 { return "" }
@@ -1011,7 +1284,13 @@ impl Checker {
                 if expected == "void" { self.fail(a, "unexpected return value") }
                 self.expect(a, expected)
                 if self.return_mode != "" || self.kind(a) == "Unary.Ref" || self.kind(a) == "Unary.Mut" {
-                    if self.modes.get(a) != self.return_mode { self.fail(a, "reference return mismatch") }
+                    var actual = self.modes.get(a)
+                    if actual == "" && self.kind(a) == "Field" {
+                        var base = self.child(a, 0)
+                        while self.kind(base) == "Field" { base = self.child(base, 0) }
+                        actual = self.modes.get(base)
+                    }
+                    if actual != self.return_mode { self.fail(a, "reference return mismatch") }
                 }
             }
             return true
@@ -1059,19 +1338,36 @@ impl Checker {
             self.modes.push("")
             self.targets.push(-1)
             self.ready.push(false)
+            self.parents.push(-1)
         }
         self.declarations(root)
+        if self.problem >= 0 { return }
+        match traits.validate(ref self.nodes, ref self.types, ref self.modes, ref self.claims) {
+            case Some(e) {
+                for idx in 0..self.nodes.len() {
+                    const n = self.nodes.borrow(idx)
+                    if n.start == e.start && n.end == e.end { self.problem = idx; break }
+                }
+                self.message = e.message
+                return
+            }
+            case None {}
+        }
         for j in 0..self.count(root) {
             if self.problem >= 0 { return }
             const i = self.child(root, j)
             const k = self.kind(i)
-            if k == "Function" || k == "Test" { self.body(i); continue }
+            if k == "Function" || k == "Test" {
+                if self.arity(i) == 0 { self.layouts(i); self.body(i) }
+                continue
+            }
+            if (k == "RecordDecl" || k == "Enum") && self.arity(i) == 0 { self.layouts(i) }
             if k == "Impl" || k == "RecordDecl" {
                 self.owner = self.text(i)
                 for n in 1..self.count(i) {
                     const member = self.child(i, n)
-                    if self.kind(member) == "Method" { self.body(member) }
-                    if self.kind(member) == "Member" && self.count(member) > 2 {
+                    if self.kind(member) == "Method" && self.arity(member) == 0 { self.body(member) }
+                    if self.kind(member) == "Member" && self.count(member) > 2 && self.arity(i) == 0 {
                         const value = self.child(member, 2)
                         const ty = self.types.get(member)
                         self.expect(value, ty)
@@ -1079,6 +1375,60 @@ impl Checker {
                 }
                 self.owner = ""
             }
+        }
+        var cursor = 0
+        while cursor < self.instances.len() && self.problem < 0 {
+            const job = self.instances.get(cursor)
+            cursor += 1
+            self.owner = job.owner
+            self.level = job.level
+            while self.ready.len() < self.nodes.len() { self.ready.push(false) }
+            self.layouts(job.node)
+            if self.problem >= 0 { return }
+            if self.kind(job.node) == "Function" || self.kind(job.node) == "Method" {
+                self.body(job.node)
+            }
+            if self.kind(job.node) == "RecordDecl" {
+                -- Include every method of a reachable layout, including
+                -- separate impls and implicit destructor calls.
+                const args = container.arguments(self.text(job.node), self.arity(job.template))
+                for j in 0..root {
+                    if self.parents.get(j) == job.template && self.kind(j) == "Method" {
+                        self.specialize(j, ref args, job.node)
+                    }
+                }
+                for j in 1..self.count(job.node) {
+                    const field = self.child(job.node, j)
+                    if self.kind(field) == "Member" && self.count(field) > 2 {
+                        const value = self.child(field, 2)
+                        const ty = self.types.get(field)
+                        self.expect(value, ty)
+                    }
+                }
+            }
+        }
+        -- Only concrete bodies participate in MIR and lifetime analysis.
+        for i in 0..root {
+            const k = self.kind(i)
+            if k != "Function" && k != "Method" { continue }
+            if self.arity(i) == 0 && self.kind(self.parents.get(i)) != "Trait" { continue }
+            var template = self.nodes.get(i)
+            template.kind = "Template"
+            self.nodes.set(i, template)
+        }
+        if self.instances.len() > 0 {
+            var module = self.nodes.get(root)
+            var original = self.nodes.get(root)
+            original.kind = "Source"
+            self.nodes.set(root, original)
+            for j in 0..self.instances.len() {
+                const inst = self.instances.borrow(j)
+                module.children.push(inst.node)
+            }
+            self.nodes.push(module)
+            self.types.push("")
+            self.modes.push("")
+            self.targets.push(-1)
         }
     }
 }
@@ -1088,14 +1438,19 @@ pub declare parameters(m:ref Module, decl:int):List<string> {
     var params = List<string>.new()
     for j in 0..node.children.len() {
         const arg = m.nodes.borrow(node.children.get(j))
-        if arg.kind == "TypeParam" { params.push(arg.text.clone()) }
+        if arg.kind == "TypeParam" || arg.kind == "InstanceParam" { params.push(arg.text.clone()) }
     }
     return params
 }
 
 declare pub check(source:ref string):Result<Module,parser.Diagnostic> {
     const nodes = ast.lower(ref source)?
+    const claims = traits.collect(ref nodes)?
     var c = Checker {
+        parents:List<int>.new()
+        claims:claims
+        instances:List<Instance>.new()
+        level:0
         nodes:nodes
         types:List<string>.new()
         targets:List<int>.new()

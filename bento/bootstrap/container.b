@@ -17,6 +17,8 @@ declare slice(data:ref List<u8>, start:int, end:int):string {
 }
 pub declare family(ty:string):string {
     const raw = bytes.from_utf8(ref ty)
+    if raw.len() > 0 && raw.get(0) == 40 { return "(" }
+    if raw.len() > 0 && raw.get(0) == 91 { return "[" }
     for i in 0..raw.len() {
         if raw.get(i) == 60 { return slice(ref raw, 0, i) }
     }
@@ -33,7 +35,7 @@ pub declare slot(ty:string, pos:int):(string,string) {
     var current = 1
     for i in 0..raw.len() {
         const ch = raw.get(i)
-        if depth == 1 && (ch == 44 || ch == 62) {
+        if depth == 1 && (ch == 44 || ch == 62 || ch == 41 || ch == 59 || ch == 93) {
             if current == pos {
                 if i - start >= 8 && slice(ref raw, start, start + 8) == "ref mut " { return (slice(ref raw, start + 8, i), "mut") }
                 if i - start >= 4 && slice(ref raw, start, start + 4) == "ref " { return (slice(ref raw, start + 4, i), "ref") }
@@ -77,11 +79,21 @@ pub declare arguments(ty:string, count:int):List<string> {
 }
 pub declare apply(base:string, args:ref List<string>):string {
     if args.len() == 0 { return base }
+    if base == "[" && args.len() == 2 {
+        const ty = args.get(0)
+        const size = args.get(1)
+        return "[{ty};{size}]"
+    }
     var name = "{base}<"
+    if base == "(" { name = "(" }
     for j in 0..args.len() {
         const arg = args.get(j)
         if j > 0 { name = "{name}," }
         name = "{name}{arg}"
+    }
+    if base == "(" {
+        if args.len() == 1 { return "{name},)" }
+        return "{name})"
     }
     return "{name}>"
 }

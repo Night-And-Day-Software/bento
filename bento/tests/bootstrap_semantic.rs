@@ -127,6 +127,7 @@ fn compare_bootstrap_semantics() {
     }
     let path = dir.path().join("case.b");
     ownership_cases(&exe, &path);
+    specialization_cases(&exe, &path);
     fs::write(
         &path,
         "declare main() { const n = twice(3) }\ndeclare twice(x:int):int { return x * 2 }",
@@ -426,5 +427,176 @@ declare main() {{ f(true) }}"#
         }
         fs::write(file, program).unwrap();
         compare_mir(exe, file, Some(error));
+    }
+}
+
+fn specialization_cases(exe: &Path, file: &Path) {
+    compare_mir(exe, Path::new("examples/generics.b"), None);
+    for source in [
+        r#"declare first<T>(x:(T,int)):T { return x.0 }
+declare main(){const n=first(("a",1))}
+"#,
+        r#"declare first<T>(x:[T;2]):T { return x[0] }
+declare main(){const n=first([1,2])}
+"#,
+        r#"declare type Wrap<T> { x:T }
+declare get<T>(a:Wrap<T>):T { return a.x }
+declare main(){const n=get(Wrap{x:42})}
+"#,
+        r#"declare missing<T>():Option<T> { return none }
+declare main(){const x:Option<int> = missing()}
+"#,
+        r#"@bake(std.io)
+declare trait Step { declare step(self:ref mut Self, amount:int):int }
+declare type Counter:Step {
+    value:int
+    declare pub step(self:ref mut Self, amount:int):int {
+        self.value += amount
+        return self.value
+    }
+}
+declare apply<T:Step>(obj:ref mut T):int { return obj.step(3) }
+declare repeat<T>(x:T, count:int):T {
+    if count == 0 { return x }
+    return repeat<T>(x, count - 1)
+}
+declare main() {
+    var c = Counter { value: 4 }
+    io.println(apply(ref mut c))
+    io.println(c.value)
+    io.println(repeat("again", 4))
+    io.println(repeat<u8>(16, 1) >> 2)
+}"#,
+        r#"@bake(std.io)
+declare class Cell<T> {
+    value:T
+    declare pub new(value:T):Self { return Self { value: value } }
+    declare pub read(self:ref Self):ref T { return self.value }
+    declare drop(self:ref mut Self) { io.println("drop") }
+}
+declare get<@a,T>(c:ref @a Cell<T>):ref @a T { return c.read() }
+declare main() {
+    const c = Cell<string>.new("hello")
+    const x = get(ref c)
+    io.println(x)
+    const d = Cell.new(12)
+    io.println(get(ref d))
+}"#,
+        r#"declare trait Read { declare read(ref self):int }
+struct C { pub x:int }
+impl Read for C { declare read(ref self):int { return self.x } }
+struct Boxed<T:Read> { pub inner:T }
+impl<T> Boxed<T> { declare pub get(ref self):int { return self.inner.read() } }
+declare main(){const c=C{x:2}; const b=Boxed{inner:c}; const n=b.get()}
+"#,
+    ] {
+        fs::write(file, source).unwrap();
+        compare_mir(exe, file, None);
+    }
+    let requirement = "declare trait Read { declare read(self:ref Self):int }";
+    for (declarations, body, error) in [
+        ("declare class Bad:Read {}", "", Some("missing method")),
+        (
+            "declare class Bad:Read { declare read(self:ref Self):int { return 0 } }",
+            "",
+            Some("public method"),
+        ),
+        (
+            "declare class Bad:Read { declare pub read(self:ref mut Self):int { return 0 } }",
+            "",
+            Some("matching trait"),
+        ),
+        (
+            "declare class Bad:Read { declare pub read(self:ref Self):string { return \"bad\" } }",
+            "",
+            Some("matching trait"),
+        ),
+        ("declare f<T:Unknown>(x:T) {}", "", Some("unknown trait")),
+        ("declare f<T,T>(x:T) {}", "", Some("duplicate or reserved")),
+        (
+            "struct A {}\nimpl Read for A { declare other(ref self) {} }",
+            "",
+            Some("not a member"),
+        ),
+        (
+            "struct A {}\nimpl A { declare pub read(ref self):int {return 1} }\nimpl Read for A {}",
+            "",
+            Some("missing method"),
+        ),
+        (
+            "struct A {}\nimpl Read for A { declare read(ref self):int {return 1} }\nimpl Read for A { declare read(ref self):int {return 2} }",
+            "",
+            Some("duplicate trait implementation"),
+        ),
+        (
+            "declare f<T:Read>(x:T) {}",
+            "f(1)",
+            Some("does not implement trait"),
+        ),
+        (
+            "declare type Holder<T:Read> { item:T }",
+            "const h = Holder {item:1}",
+            Some("does not implement trait"),
+        ),
+        (
+            "declare f<T>(x:T) { const a = x; const b = x }",
+            "f(1)",
+            None,
+        ),
+        (
+            "declare f<T>(x:T) { const a = x; const b = x }",
+            "f(1); f(\"owner\")",
+            Some("moved"),
+        ),
+        (
+            "declare f<T>(x:T):T { return x+x }",
+            "const n = f(true)",
+            Some("invalid operands"),
+        ),
+        ("declare f<T>(x:T) { unresolved(x) }", "", None),
+        (
+            "declare f<T>(x:T) {}",
+            "f<int,string>(1)",
+            Some("expected 1 type arguments"),
+        ),
+        (
+            "declare f<T>(x:T) {}",
+            "f<Unknown>(1)",
+            Some("unknown type"),
+        ),
+        ("declare f<T>(x:T) {}", "f<u8>(256)", Some("out of range")),
+        ("declare f<T>() {}", "f()", Some("cannot infer")),
+        (
+            "declare repeat<T>(x:T,n:int):T { if n == 0 { return x }; return repeat<T>(x,n-1) }",
+            "const a = repeat<u8>(1,2); const b = repeat(\"x\",3)",
+            None,
+        ),
+        (
+            "declare enum E<T> { V(x:T); Empty }",
+            "const s=E.V(\"x\"); const t=s; const u=s",
+            Some("moved"),
+        ),
+        (
+            "declare enum E<T> { V(x:T); Empty }\ndeclare unwrap<T>(e:E<T>,fallback:T):T {match e {case E.V(x) {return x}; case E.Empty {return fallback}}}",
+            "const a:E<string> = Empty; const b = unwrap(a,\"fallback\"); const c = unwrap(E<int>.V(1),2)",
+            None,
+        ),
+        (
+            "struct Holder<T> { pub data:T }\nimpl<T> Holder<T> { declare pub read(ref self):ref T { return ref self.data } }",
+            "var h=Holder{data:1}; const x=h.read(); h.data=2; const y=x",
+            Some("conflicting borrow"),
+        ),
+        (
+            "declare type P<A,B>{a:A; b:B}",
+            "const p=P<u8,string>{a:2;b:\"x\"};const n:u8=p.a",
+            None,
+        ),
+    ] {
+        fs::write(
+            file,
+            format!("{requirement}\n{declarations}\ndeclare main() {{ {body} }}"),
+        )
+        .unwrap();
+        compare_mir(exe, file, error);
     }
 }

@@ -44,6 +44,17 @@ declare owned(m:ref semantic.Module, ty:string):boolean {
         -- Expanding recursive specializations cannot prove copyability.
         if pos > m.nodes.len() + 128 { return true }
         const family = container.family(name.clone())
+        if family == "[" || family == "(" {
+            var index = 1
+            loop {
+                const part = container.slot(name.clone(), index)
+                if part.0 == "" { break }
+                pending.push(part.0)
+                if family == "[" { break }
+                index += 1
+            }
+            continue
+        }
         if family == "Option" || family == "Result" {
             for j in 1..3 {
                 const slot = container.slot(name.clone(), j)
@@ -64,7 +75,8 @@ declare owned(m:ref semantic.Module, ty:string):boolean {
                 }
                 break
             }
-            if family != "" || m.types.get(i) != name { continue }
+            if m.types.get(i) != name { continue }
+            if family != "" && kind(ref m, i) != "Variant" { continue }
             const n = m.nodes.borrow(i)
             const record = n.kind == "RecordDecl"
             const variant = n.kind == "Variant"
@@ -169,7 +181,14 @@ declare expr(m:ref semantic.Module, g:ref mut List<Op>, i:int, action:string, ho
             const base = child(ref m, a, 0)
             var access = "Read"
             const param = child(ref m, m.targets.get(i), 1)
-            if param >= 0 && m.modes.get(param) == "mut" { access = "Exclusive" }
+            if param >= 0 {
+                const recv = m.nodes.borrow(param)
+                if recv.kind == "Parameter" && recv.text == "self" {
+                    access = "Take"
+                    if m.modes.get(param) == "mut" { access = "Exclusive" }
+                    if m.modes.get(param) == "ref" { access = "Shared" }
+                }
+            }
             if heap {
                 if method == "borrow" { access = "Shared" }
                 if method == "borrow_mut" || method == "set" || method == "push" || method == "clear" || method == "pop" { access = "Exclusive" }
