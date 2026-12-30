@@ -1225,23 +1225,49 @@ impl Checker {
         }
         return name
     }
-    declare field_ready(ref self, root:int, name:string):boolean {
-        const key = "{root}.{name}"
+    declare field_base(ref self, site:int):int {
+        var at = site
+        while self.kind(at) == "Field" {
+            if self.kind(self.child(at, 1)) != "Id" { return -1 }
+            at = self.child(at, 0)
+        }
+        if self.kind(at) != "Id" { return -1 }
+        return at
+    }
+    declare field_key(ref self, root:int, site:int):string {
+        var at = site
+        var suffix = ""
+        while self.kind(at) == "Field" {
+            const name = self.text(self.child(at, 1))
+            suffix = ".{name}{suffix}"
+            at = self.child(at, 0)
+        }
+        return "{root}{suffix}"
+    }
+    declare field_ready(ref self, key:string):boolean {
         for j in 0..self.initialized_fields.len() {
-            if self.initialized_fields.get(j) == key { return true }
+            if covers_field(key.clone(), self.initialized_fields.get(j)) { return true }
         }
         return false
     }
-    declare initialize_field(ref mut self, root:int, field:int) {
-        const name = self.text(field)
-        if !self.field_ready(root, name.clone()) { self.initialized_fields.push("{root}.{name}") }
-        const parent = self.parents.get(field)
-        if parent < 0 { return }
-        for j in 1..self.count(parent) {
-            const part = self.child(parent, j)
-            if self.kind(part) == "Member" && !self.field_ready(root, self.text(part)) { return }
+    -- Promote only complete subtrees. A sibling may still be empty.
+    declare initialize_field(ref mut self, root:int, site:int) {
+        var at = site
+        loop {
+            const key = self.field_key(root, at)
+            if !self.field_ready(key.clone()) { self.initialized_fields.push(key) }
+            if self.kind(at) == "Id" { self.ready.set(root, true); return }
+            const parent = self.parents.get(self.targets.get(at))
+            if parent < 0 { return }
+            at = self.child(at, 0)
+            const base = self.field_key(root, at)
+            for j in 1..self.count(parent) {
+                const part = self.child(parent, j)
+                if self.kind(part) != "Member" { continue }
+                const name = self.text(part)
+                if !self.field_ready("{base}.{name}") { return }
+            }
         }
-        self.ready.set(root, true)
     }
     declare member(ref mut self, i:int, writing:boolean):int {
         const base = self.child(i, 0)
@@ -1261,13 +1287,22 @@ impl Checker {
             return target
         }
         var full = ""
-        if self.kind(base) == "Id" && self.local(prefix.clone()) >= 0 {
-            full = self.resolve(base, false)
-            const root = self.targets.get(base)
+        const origin = self.field_base(i)
+        if origin >= 0 && self.local(self.text(origin)) >= 0 {
+            if base == origin { full = self.resolve(base, false) }
+            else {
+                if self.member(base, true) < 0 { return -1 }
+                full = self.types.get(base)
+            }
+            const root = self.targets.get(origin)
             if root < 0 { return -1 }
             if !self.ready.get(root) {
-                if writing && self.global("{full}.drop") >= 0 { self.fail(i, "initialize class with destructor as a whole"); return -1 }
-                if !writing && !self.field_ready(root, name.clone()) { self.fail(base, "uninitialized binding '{prefix}'"); return -1 }
+                const label = self.text(origin)
+                if writing && self.global("{full}.drop") >= 0 && !self.field_ready(self.field_key(root, base)) {
+                    self.fail(i, "initialize class with destructor as a whole")
+                    return -1
+                }
+                if !writing && !self.field_ready(self.field_key(root, i)) { self.fail(origin, "uninitialized binding '{label}'"); return -1 }
             }
         } else { full = self.expr(base, "") }
         var owner = container.family(full.clone())
@@ -1770,9 +1805,9 @@ impl Checker {
         }
         var ty = ""
         var partial = -1
-        const base = self.child(lhs, 0)
+        const base = self.field_base(lhs)
         if self.kind(lhs) == "Id" { ty = self.resolve(lhs, compound) }
-        else { if !compound && self.kind(lhs) == "Field" && self.kind(base) == "Id" && self.kind(self.child(lhs, 1)) == "Id" {
+        else { if !compound && self.kind(lhs) == "Field" && base >= 0 {
             const field = self.member(lhs, true)
             if field < 0 { return }
             ty = self.types.get(lhs)
@@ -1791,10 +1826,10 @@ impl Checker {
         if self.kind(rhs) == "Unary.Ref" || self.kind(rhs) == "Unary.Mut" {
             if compound || self.modes.get(lhs) != self.modes.get(rhs) { self.fail(rhs, "reference assignment mismatch") }
         }
-        if partial >= 0 { const member = self.targets.get(lhs); self.initialize_field(partial, member) }
+        if partial >= 0 { self.initialize_field(partial, lhs) }
         if self.kind(lhs) == "Id" {
             const decl = self.targets.get(lhs)
-            if self.kind(decl) != "Capture" { self.ready.set(decl, true) }
+            if self.kind(decl) != "Capture" && !self.ready.get(decl) { self.initialize_field(decl, lhs) }
         }
     }
     declare block(ref mut self, i:int):boolean {
@@ -2127,12 +2162,23 @@ declare check_nodes(nodes:List<ast.Node>):Result<Module,parser.Diagnostic> {
     return Ok(Module { destructors:destructors; dispatch:c.dispatch; captures:c.captures; nodes:c.nodes; types:c.types; targets:c.targets; modes:c.modes })
 }
 
+-- At a join, intersect parent and child writes at the narrower path.
+declare covers_field(path:string, base:string):boolean {
+    const a = bytes.from_utf8(ref path)
+    const b = bytes.from_utf8(ref base)
+    if b.len() > a.len() { return false }
+    for i in 0..b.len() { if a.get(i) != b.get(i) { return false } }
+    return a.len() == b.len() || a.get(b.len()) == 46
+}
+
 declare common_fields(left:ref List<string>, right:ref List<string>):List<string> {
     var shared = List<string>.new()
     for i in 0..left.len() {
         const key = left.get(i)
         for j in 0..right.len() {
-            if key == right.get(j) { shared.push(key.clone()); break }
+            const other = right.get(j)
+            if covers_field(key.clone(), other.clone()) { shared.push(key.clone()); break }
+            if covers_field(other.clone(), key.clone()) && container.position(ref shared, other.clone()) < 0 { shared.push(other) }
         }
     }
     return shared

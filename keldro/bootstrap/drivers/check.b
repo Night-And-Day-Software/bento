@@ -52,6 +52,16 @@ declare dump_foreign(m:ref semantic.Module) {
 declare dump_cleanup(m:ref semantic.Module, graph:ref List<mir.Op>) {
     for pc in 0..graph.len() {
         const op = graph.borrow(pc)
+        if op.path.len() > 0 {
+            var path = ""
+            var pos = op.path.len()
+            while pos > 0 {
+                pos -= 1
+                const part = op.path.get(pos)
+                path = "{path}.{part}"
+            }
+            io.println("{pc} Projection {path}")
+        }
         if op.kind != "DropLive" && op.kind != "DropTemp" { continue }
         const ty = destruction.type_of(ref m, ref op)
         io.println("{pc} {op.kind} {op.root} {ty}")

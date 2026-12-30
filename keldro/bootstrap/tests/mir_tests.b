@@ -297,3 +297,54 @@ declare test "field initialization intersects continuing paths" {
     rejects("{prefix}if flag {{ p.a = \"a\" }}; const x = p.a }}", "uninitialized binding 'p'")
     rejects("{prefix}while flag {{ p.a = \"a\"; break }}; const x = p.a }}", "uninitialized binding 'p'")
 }
+
+declare test "nested field joins retain only initialized subtrees" {
+    const prefix = "declare type Pair {{ a:string; ab:string }}\ndeclare type Outer {{ left:Pair; right:string }}\ndeclare f(flag:boolean) {{ var p:Outer; "
+    const pair = "Pair {{ a:\"a\"; ab:\"b\" }}"
+    checked("{prefix}if flag {{ p.left = {pair} }} else {{ p.left.a = \"a\" }}; p.left.ab = \"b\"; p.right = \"r\"; const z = p }}")
+    checked("{prefix}if flag {{ p.left.a = \"a\" }} else {{ p = Outer {{ left:{pair}; right:\"r\" }} }}; const z = p.left.a }}")
+    rejects("{prefix}p.left.a = \"a\"; const z = p.left.ab }}", "uninitialized binding 'p'")
+    rejects("{prefix}if flag {{ p.left = {pair} }} else {{ p.left.a = \"a\" }}; const z = p.left }}", "uninitialized binding 'p'")
+}
+
+declare test "closure destruction visits owned captures and skips borrowed slots" {
+    const source = "declare main() {{ const a = \"a\"; const b = \"b\"; const f = [ref b] ():string => {{ const c = b.clone(); return a.clone() }}; f() }}"
+    match semantic.check(ref source) {
+        case Err(e) { panic(e.message) }
+        case Ok(m) {
+            assert_eq(m.captures.len(), 2)
+            const slot = m.nodes.borrow(m.captures.get(0))
+            const env = m.types.get(slot.children.get(0))
+            const actions = destruction.plan(ref m, env, "")
+            assert_eq(actions.len(), 1)
+            const owned = actions.borrow(0)
+            assert_eq(owned.kind.clone(), "Capture")
+            assert_eq(owned.name.clone(), "a")
+        }
+    }
+}
+
+declare test "a nested destructor protects its fields but allows whole transfer" {
+    const prefix = "declare class Item {{ pub name:string; declare drop(ref mut self) {{}} }}\ndeclare type Wrapper {{ item:Item }}\ndeclare main() {{ const w = Wrapper {{ item:Item {{ name:\"name\" }} }}; "
+    checked("{prefix}const x = w.item }}")
+    rejects("{prefix}const x = w.item.name }}", "partial move from class with destructor")
+}
+
+declare test "only a selected match arm initializes its owned payload" {
+    const graph = checked("declare consume(v:Option<string>) {{ match v {{ case Some(s) {{ const n = s.clone() }}; case None {{}} }} }}")
+    var selected = 0
+    for i in 0..graph.len() {
+        const arm = graph.borrow(i)
+        if arm.kind != "Case" || arm.holder < 0 { continue }
+        const start = graph.borrow(arm.next)
+        assert_eq(start.kind.clone(), "Init")
+        assert_eq(start.root, arm.holder)
+        var pc = start.next
+        while pc >= 0 {
+            const step = graph.borrow(pc)
+            if step.kind == "DropLive" && step.root == arm.holder { selected += 1 }
+            pc = step.next
+        }
+    }
+    assert_eq(selected, 1)
+}

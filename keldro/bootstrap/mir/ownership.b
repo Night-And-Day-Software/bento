@@ -240,7 +240,15 @@ declare analyze(m:ref semantic.Module, g:ref List<mir.Op>, leaves:ref List<lifet
         seen.set(pc, true)
         const op = g.borrow(pc)
         if op.kind == "Move" {
-            if op.path.len() > 0 && mir.destructor(ref m, m.types.get(op.root)) >= 0 { return Some(problem(ref m, op.site, "partial move from class with destructor")) }
+            var projection = op.site
+            for depth in 0..op.path.len() {
+                const node = m.nodes.borrow(projection)
+                if node.kind != "Field" && node.kind != "Index" { break }
+                projection = node.children.get(0)
+                if mir.destructor(ref m, m.types.get(projection)) >= 0 {
+                    return Some(problem(ref m, op.site, "partial move from class with destructor"))
+                }
+            }
             if m.modes.get(op.root) != "" { return Some(problem(ref m, op.site, "cannot move through a reference")) }
             for j in 0..op.path.len() {
                 if op.path.get(j) == "*" { return Some(problem(ref m, op.site, "cannot move through a runtime index")) }

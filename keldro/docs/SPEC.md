@@ -1377,10 +1377,21 @@ To inspect statically known actions, build the standalone checker and run
 The extra rows precede the normal graph. Dynamic payload selection needs
 a runtime tag and is omitted from this static listing.
 
-For a reserved record, assigning a direct named field initializes that
+For a reserved record, assigning a named field at any depth initializes that
 field after evaluating the right-hand side. Reading a sibling still requires
 its own initialization. All fields must be initialized before reading the
 whole record. A continuing branch retains only fields initialized on every
 incoming path. Loop-body assignments alone cannot establish initialization
 after a loop that might run zero times. A class with a custom destructor
 requires whole-value initialization.
+
+At a join, a write of the whole record on one path and a write of a
+subtree on the other guarantee initialization of that subtree. Field names
+compare by complete path components. A move cannot cross a custom
+destructor boundary, even when the class is nested in a larger record.
+
+A selected match arm initializes its bound payload slots before entering
+its body. The arm releases owned slots in reverse order after the body's
+locals, including on loop jumps. Borrowed slots require no destruction.
+The optional cleanup dump prints a `Projection` row in source order for
+each projected operation.

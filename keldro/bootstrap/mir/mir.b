@@ -409,10 +409,37 @@ declare stmt(m:ref semantic.Module, g:ref mut List<Op>, i:int, next:int, stop:in
             j -= 1
             const arm = m.nodes.borrow(n.children.get(j))
             const body = arm.children.get(arm.children.len() - 1)
-            const entry = stmt(ref m, ref mut g, body, next, stop, again, fn_id, contract_id, failure)
+            -- Only the selected arm acquires payload slots. A qualified
+            -- variant has an extra name before its label.
+            var offset = 0
+            const qualifier = m.nodes.borrow(arm.children.get(0))
+            const subject = m.types.get(a)
+            const family = container.family(subject.clone())
+            if arm.children.len() > 2 && (qualifier.text == subject || (family != "" && qualifier.text == family)) { offset = 1 }
+            const label = arm.children.get(offset)
             var binding = -1
-            if arm.children.len() == 3 { binding = arm.children.get(1) }
-            g.push(Op { kind:"Case"; site:arm.children.get(0); root:-1; path:List<string>.new(); holder:binding; next:entry; other:at })
+            var done = next
+            var on_break = stop
+            var on_continue = again
+            const count = arm.children.len() - 1
+            for pos in offset + 1..count {
+                const slot = arm.children.get(pos)
+                if m.targets.get(slot) != slot { continue }
+                if binding < 0 { binding = slot }
+                done = dead(ref mut g, slot, done)
+                if stop >= 0 { on_break = dead(ref mut g, slot, on_break) }
+                if again >= 0 { on_continue = dead(ref mut g, slot, on_continue) }
+            }
+            var entry = stmt(ref m, ref mut g, body, done, on_break, on_continue, fn_id, contract_id, failure)
+            var pos = count
+            while pos > offset + 1 {
+                pos -= 1
+                const slot = arm.children.get(pos)
+                if m.targets.get(slot) != slot { continue }
+                g.push(Op { kind:"Init"; site:slot; root:slot; path:List<string>.new(); holder:-1; next:entry; other:-1 })
+                entry = g.len() - 1
+            }
+            g.push(Op { kind:"Case"; site:label; root:-1; path:List<string>.new(); holder:binding; next:entry; other:at })
             at = g.len() - 1
         }
         var access = "Take"
