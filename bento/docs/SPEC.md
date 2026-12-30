@@ -1205,7 +1205,7 @@ cargo test --test bootstrap_semantic
 
 [Semantic analysis](../bootstrap/semantic/semantic.b) exposes `semantic.check(ref source)`. It registers names and signatures before checking bodies. The returned module indexes `nodes`, `types`, `modes` and `targets` by AST node number. Checked rows contain the node index, kind, start, end, declaration index and type. A target of -1 means no linked source declaration. Statements can have an empty type. Both modes report the first diagnostic as `Error start end message` on standard output.
 
-This stage covers §27, local inference, forward calls, records, methods, enums, arrays, tuples, contextual Option and Result constructors, propagation, contracts and definite initialization. It recognizes std.io and selected built-ins. Expression checking has a depth limit of 128. FFI and full standard library resolution remain open. Reference modes are checked here. The standalone MIR pass below handles move and loan analysis.
+This stage covers §27, local inference, forward calls, records, methods, enums, arrays, tuples, contextual Option and Result constructors, propagation, contracts and definite initialization. It recognizes std.io and selected built-ins. Expression checking has a depth limit of 128. Full standard library resolution remains open. Reference modes are checked here. The standalone MIR pass below handles move and loan analysis.
 
 ### Standalone closures and function values
 
@@ -1222,6 +1222,20 @@ BENTO_SOURCE=examples/closure_tests.b BENTO_MIR=1 target/bootstrap-check
 ```
 
 Dispatch rows contain the target index, signature key, body node, body kind and start and end byte offsets. These indices are local to one checked module and have no ABI significance.
+
+### Standalone FFI and raw pointers
+
+The [Bento frontend](../bootstrap/semantic/semantic.b) checks [§20](#20-ffi) through MIR. Grouped and single C declarations lower to individual `Foreign` nodes. Each retains its original C identifier even when the module loader qualifies the declaration or an importer uses an alias. The [ABI checks](../bootstrap/semantic/ffi.b) cover scalar types, flat records with public scalar fields, fixed argument counts for variadic calls and named scalar callbacks.
+
+The checker treats `cstr` and `ptr<const u8>` as the same type. It checks write permissions separately at each pointer level. Copying or comparing addresses for equality is safe. Loads, stores, offsets, address casts, foreign calls and callback conversion require a lexical `unsafe` block. An enclosing block does not authorize operations inside a closure body. Ordinary move and loan checks still run inside unsafe blocks.
+
+```sh
+bento build bootstrap/drivers/check.b -o target/bootstrap-check
+BENTO_FFI=1 BENTO_SOURCE=examples/ffi_out.b target/bootstrap-check
+BENTO_MIR=1 BENTO_SOURCE=examples/pointers.b target/bootstrap-check
+```
+
+The [driver](../bootstrap/drivers/check.b) prints each import's declaration index, original symbol, fixed argument count (`-` for a nonvariadic function) and signature. MIR distinguishes `ForeignCall`, `CString`, `Callback`, `RawCast`, `Offset`, `RawLoad` and `RawStore`. A store evaluates the address once and leaves the pointer binding intact. The standalone checker does not resolve linker symbols, emit C wrappers or verify raw addresses at runtime.
 
 ### Standalone module resolution
 

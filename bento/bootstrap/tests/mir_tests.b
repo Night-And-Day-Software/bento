@@ -145,3 +145,34 @@ declare test "owned captures move at construction and cannot leave a receiver" {
     rejects("declare main() {{ const s = \"a\"; const f = ():string => s; f() }}", "cannot move through a reference")
     rejects("declare main() {{ const s = \"a\"; const f:fn():string = ():string => s.clone(); const g = f; f() }}", "use of moved value")
 }
+
+declare test "raw store evaluates its address once and leaves the pointer live" {
+    const graph = checked("declare extern \"C\" data():ptr<mut i32>\ndeclare main() {{ unsafe {{ const p = data(); *ptr_offset(p, 1) = 42; const x = *p }} }}")
+    var calls = 0
+    var offsets = 0
+    var loads = 0
+    var stores = 0
+    for i in 0..graph.len() {
+        const op = graph.borrow(i)
+        if op.kind == "ForeignCall" { calls += 1 }
+        if op.kind == "Offset" { offsets += 1 }
+        if op.kind == "RawLoad" { loads += 1 }
+        if op.kind == "RawStore" { stores += 1 }
+        assert(op.kind != "Move" && op.kind != "Write")
+    }
+    assert_eq(calls, 1)
+    assert_eq(offsets, 1)
+    assert_eq(loads, 1)
+    assert_eq(stores, 1)
+}
+
+declare test "unsafe does not suspend ordinary ownership or loan checks" {
+    rejects("declare main() {{ const s = \"s\"; unsafe {{ const t = s }}; const u = s }}", "use of moved value")
+    rejects("declare main() {{ var x = 0; const r = ref x; unsafe {{ x = 1 }}; const y = r }}", "conflicting borrow")
+}
+
+declare test "pointer permissions apply separately at each level" {
+    checked("declare main() {{ unsafe {{ const p = 0 as usize as ptr<mut cstr>; *p = c\"abc\"; const x:u8 = **p }} }}")
+    rejects("declare main() {{ unsafe {{ const p = 0 as usize as ptr<mut cstr>; **p = 0 }} }}", "cannot write through a const pointer")
+    rejects("declare main() {{ unsafe {{ const p = 0 as usize as ptr<const ptr<mut u8>>; *p = 0 as usize as ptr<mut u8> }} }}", "cannot write through a const pointer")
+}

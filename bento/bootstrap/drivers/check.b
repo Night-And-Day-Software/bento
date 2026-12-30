@@ -1,3 +1,4 @@
+@bake("../semantic/ffi.b")
 @bake("../mir/mir.b")
 @bake("../syntax/parser.b")
 @bake("../mir/ownership.b")
@@ -21,6 +22,29 @@ declare dump_ast(source:ref string) {
 
 declare emit(item:ref ast.Node, i:int, ty:string, target:int) {
     io.println("{i} {item.kind} {item.start} {item.end} {target} {ty}")
+}
+
+-- The linker needs the original symbol even for renamed imports.
+declare dump_foreign(m:ref semantic.Module) {
+    for j in 0..m.nodes.len() {
+        const decl = m.nodes.borrow(j)
+        if decl.kind != "Foreign" { continue }
+        const symbol = m.nodes.borrow(decl.children.get(0))
+        var fixed = "-"
+        var args = ""
+        for k in 1..decl.children.len() {
+            const id = decl.children.get(k)
+            const part = m.nodes.borrow(id)
+            if part.kind == "Number" { fixed = part.text.clone() }
+            if part.kind == "Parameter" {
+                const ty = ffi.display(m.types.get(id))
+                if args != "" { args = "{args}," }
+                args = "{args}{ty}"
+            }
+        }
+        const output = ffi.display(m.types.get(j))
+        io.println("{j} {symbol.text} {fixed} ({args}):{output}")
+    }
 }
 
 declare check_mir(file:ref string):Result<List<mir.Op>,parser.Diagnostic> {
@@ -65,6 +89,11 @@ declare main() {
             }
             match semantic.check_file(ref path) {
                 case Ok(items) {
+                    const key_ffi = "BENTO_FFI"
+                    match env.get(ref key_ffi) {
+                        case Some(_) { dump_foreign(ref items); return }
+                        case None {}
+                    }
                     const key_dispatch = "BENTO_DISPATCH"
                     match env.get(ref key_dispatch) {
                         case Some(_) {

@@ -1,3 +1,4 @@
+@bake(ffi)
 @bake(modules)
 @bake(traits)
 @bake(container)
@@ -61,6 +62,7 @@ struct Checker {
     pub return_mode:string
     pub depth:int
     pub loops:int
+    pub unsafe_block:boolean
     pub in_contract:boolean
     pub problem:int
     pub message:string
@@ -109,6 +111,85 @@ declare lookup(table:ref List<Symbol>, name:ref string):int {
 }
 
 impl Checker {
+    declare abi_type(ref self, ty:string, records:boolean):boolean {
+        if ffi.scalar(ty.clone()) { return true }
+        if !records { return false }
+        const decl = self.global(ty.clone())
+        if self.kind(decl) != "RecordDecl" || self.global("{ty}.drop") >= 0 { return false }
+        var fields = 0
+        for j in 1..self.count(decl) {
+            const id = self.child(decl, j)
+            const field = self.nodes.borrow(id)
+            if field.kind != "Member" { continue }
+            if field.mode != "pub" || self.modes.get(id) != "" || !ffi.scalar(self.types.get(id)) { return false }
+            fields += 1
+        }
+        return fields > 0
+    }
+
+    declare abi_signature(ref mut self, decl:int, site:int, foreign:boolean) {
+        const symbol = self.text(self.child(decl, 0))
+        var reason = "unsupported C callback signature"
+        if foreign {
+            reason = "unsupported C ABI type"
+            if !ffi.symbol(ref symbol) { self.fail(decl, "invalid C declaration or reserved symbol"); return }
+        }
+        var count = 0
+        for j in 1..self.count(decl) {
+            const id = self.child(decl, j)
+            const k = self.kind(id)
+            if k == "Number" && foreign {
+                const digits = self.text(id)
+                if !ffi.variadic(ref digits, count) { self.fail(id, "variadic requires fixed and trailing arguments") }
+                self.mark(id, "usize")
+                continue
+            }
+            if k != "Parameter" && k != "Type" { continue }
+            if k == "Parameter" {
+                count += 1
+                if foreign {
+                    for n in 1..j {
+                        const prior = self.child(decl, n)
+                        if self.kind(prior) == "Parameter" && self.text(prior) == self.text(id) { self.fail(id, "duplicate C parameter"); return }
+                    }
+                }
+            }
+            const ty = self.types.get(id)
+            if k == "Type" && ty == "void" && self.modes.get(id) == "" { continue }
+            if self.modes.get(id) != "" || !self.abi_type(ty, foreign) {
+                if foreign { self.fail(id, reason) } else { self.fail(site, reason) }
+                return
+            }
+        }
+    }
+
+    declare raw_address(ref mut self, site:int, address:int):string {
+        if !self.unsafe_block { self.fail(site, "raw pointer access requires an unsafe block"); return "" }
+        const ty = self.expr(address, "")
+        if !ffi.pointer(ty.clone()) || self.kind(address) == "Unary.Ref" || self.kind(address) == "Unary.Mut" {
+            self.fail(address, "expected a raw pointer")
+        }
+        return ty
+    }
+
+    declare callback(ref mut self, i:int):string {
+        if !self.unsafe_block { self.fail(i, "C callback requires an unsafe block"); return "" }
+        const arg = self.child(i, 1)
+        if self.count(i) != 2 || self.kind(arg) != "Id" { self.fail(i, "expected a named callback function"); return "" }
+        const name = self.text(arg)
+        const node = self.nodes.borrow(arg)
+        var target = self.global(name.clone())
+        if target < 0 && node.global_name != "" { target = self.global(node.global_name.clone()) }
+        if self.local(name.clone()) >= 0 || self.kind(target) != "Function" || self.arity(target) != 0 || self.text(self.child(target, 0)) == "main" {
+            self.fail(arg, "unsupported C callback signature")
+            return ""
+        }
+        self.abi_signature(target, arg, false)
+        self.link(arg, target)
+        self.targets.set(i, target)
+        return "usize"
+    }
+
     -- Resolve across every intervening receiver. An inner initializer
     -- reads the outer slot, never the original local behind that slot.
     declare capture(ref mut self, site:int, source:int):int {
@@ -190,6 +271,8 @@ impl Checker {
         const returns = self.returns.clone()
         const mode = self.return_mode.clone()
         const loops = self.loops
+        const outer_unsafe = self.unsafe_block
+        self.unsafe_block = false
         self.frames.push(Frame { node:i; first:saved; mutable:mutable })
         self.loops = 0
         for j in 0..self.count(i) - 1 {
@@ -234,6 +317,7 @@ impl Checker {
         self.returns = returns
         self.return_mode = mode
         self.loops = loops
+        self.unsafe_block = outer_unsafe
         var node = self.nodes.get(i)
         node.mode = self.modes.get(i)
         self.modes.set(i, "")
@@ -462,7 +546,12 @@ impl Checker {
             const i = self.child(root, j)
             const k = self.kind(i)
             const name = self.text(i)
-            if k == "Function" || k == "RecordDecl" || k == "Enum" || k == "Trait" {
+            if k == "Function" || k == "Foreign" || k == "RecordDecl" || k == "Enum" || k == "Trait" {
+                const symbol = self.text(self.child(i, 0))
+                if (k == "Function" || k == "Foreign") && (symbol == "ptr_offset" || symbol == "c_callback") {
+                    self.fail(i, "reserved built-in function name")
+                    return
+                }
                 self.define(name, i)
                 continue
             }
@@ -618,7 +707,22 @@ impl Checker {
         const node = self.nodes.borrow(i)
         self.modes.set(i, node.mode.clone())
         if self.parents.get(i) == -2 { return self.mark(i, name) }
+        if name == "cstr" { return self.mark(i, "$ptrconst<u8>") }
         const raw_name = bytes.from_utf8(ref name)
+        if raw_name.len() > 7 && ast.slice(ref raw_name, 0, 4) == "ptr<" {
+            const spec = self.last(i)
+            const inner = self.annotation(spec)
+            if self.modes.get(spec) != "" || (!numeric(ref inner) && !ffi.pointer(inner.clone())) {
+                self.fail(spec, "expected a numeric or pointer element")
+                return ""
+            }
+            if ffi.pointer(inner.clone()) && ffi.pointer(ffi.element(inner.clone())) {
+                self.fail(i, "raw pointers support at most two levels")
+                return ""
+            }
+            if ast.slice(ref raw_name, 4, 7) == "mut" { return self.mark(i, "$ptrmut<{inner}>") }
+            return self.mark(i, "$ptrconst<{inner}>")
+        }
         if raw_name.len() >= 3 && (ast.slice(ref raw_name, 0, 3) == "fn(" || (raw_name.len() >= 6 && ast.slice(ref raw_name, 0, 6) == "fnmut(")) {
             var parts = List<string>.new()
             for j in 0..self.count(i) {
@@ -747,6 +851,15 @@ impl Checker {
             if self.problem >= 0 { return }
             const i = self.child(root, j)
             const k = self.kind(i)
+            if k == "Foreign" {
+                if self.arity(i) != 0 { self.fail(i, "foreign declarations cannot be generic"); return }
+                for n in 1..self.count(i) {
+                    const item = self.nodes.borrow(self.child(i, n))
+                    if item.mode == "lifetime" { self.fail(i, "foreign declarations cannot have lifetimes"); return }
+                }
+                self.signature(i)
+                continue
+            }
             if k == "Function" {
                 if self.text(i) == "main" && self.count(i) != 2 {
                     self.fail(i, "expected declare main()")
@@ -1056,7 +1169,9 @@ impl Checker {
     declare expect(ref mut self, i:int, expected:string):string {
         const actual = self.expr(i, expected.clone())
         if expected != "" && actual != expected && actual != "never" {
-            self.fail(i, "expected {expected}, found {actual}")
+            const want = ffi.display(expected)
+            const got = ffi.display(actual.clone())
+            self.fail(i, "expected {want}, found {got}")
         }
         return actual
     }
@@ -1225,6 +1340,7 @@ impl Checker {
         if name == "panic" { self.expect(arg, "string"); return "never" }
         if name == "string.new" { self.expect(arg, "string"); return "string" }
         const ty = self.expr(arg, "")
+        if ffi.pointer(ty.clone()) { self.fail(arg, "cannot print a raw C pointer") }
         if ty == "void" { self.fail(arg, "cannot print void") }
         return "void"
     }
@@ -1294,6 +1410,16 @@ impl Checker {
                 if family != "" { concrete = ty; name = "{family}.{method}" }
             }
         }
+        if name == "c_callback" { return self.callback(i) }
+        if name == "ptr_offset" {
+            if self.count(i) != 3 { self.fail(i, "ptr_offset expects a pointer and a usize"); return "" }
+            const address = self.child(i, 1)
+            const index = self.child(i, 2)
+            const ty = self.raw_address(i, address)
+            self.expect(index, "usize")
+            if self.kind(index) == "Unary.Ref" || self.kind(index) == "Unary.Mut" { self.fail(index, "expected owned offset") }
+            return ty
+        }
         var target = self.global(name.clone())
         if target < 0 { target = self.variant(name.clone()) }
         if name == "$assert" { return self.builtin(i, "assert") }
@@ -1303,7 +1429,8 @@ impl Checker {
         if target < 0 && (name == "panic" || name == "assert" || name == "assert_eq" || name == "assert_ne") {
             return self.builtin(i, name)
         }
-        if self.kind(target) != "Function" && self.kind(target) != "Method" && self.kind(target) != "Variant" {
+        if self.kind(target) == "Foreign" && !self.unsafe_block { self.fail(callee, "foreign call requires an unsafe block"); return "" }
+        if self.kind(target) != "Foreign" && self.kind(target) != "Function" && self.kind(target) != "Method" && self.kind(target) != "Variant" {
             self.fail(callee, "unknown function '{name}'")
             return ""
         }
@@ -1377,6 +1504,13 @@ impl Checker {
         if op == "Binary.As" {
             const from = self.expr(a, "")
             const to = self.annotation(b)
+            if ffi.pointer(from.clone()) || ffi.pointer(to.clone()) {
+                if !self.unsafe_block { self.fail(i, "raw pointer cast requires an unsafe block") }
+                if (!ffi.pointer(from.clone()) && from != "usize") || (!ffi.pointer(to.clone()) && to != "usize") || self.modes.get(b) != "" || self.kind(a) == "Unary.Ref" || self.kind(a) == "Unary.Mut" {
+                    self.fail(i, "invalid pointer conversion")
+                }
+                return to
+            }
             if (!numeric(ref from) && from != "char") || (!numeric(ref to) && to != "char") {
                 self.fail(i, "invalid scalar cast")
             }
@@ -1399,7 +1533,7 @@ impl Checker {
             left = self.expr(a, context)
             self.expect(b, left.clone())
         }
-        if equal && (numeric(ref left) || left == "string" || left == "char" || left == "boolean") { return "boolean" }
+        if equal && (ffi.pointer(left.clone()) || numeric(ref left) || left == "string" || left == "char" || left == "boolean") { return "boolean" }
         if order && (numeric(ref left) || left == "char") { return "boolean" }
         const arithmetic = op == "Binary.Plus" || op == "Binary.Minus" || op == "Binary.Star" || op == "Binary.Slash" || op == "Binary.Percent"
         if !integer(ref left) && !(arithmetic && numeric(ref left)) { self.fail(i, "invalid operands for {op}: {left}") }
@@ -1430,6 +1564,11 @@ impl Checker {
         }
         if k == "True" || k == "False" { return "boolean" }
         if k == "Char" { return "char" }
+        if k == "CString" { return "$ptrconst<u8>" }
+        if k == "Unary.Star" {
+            const address = self.raw_address(i, a)
+            return ffi.element(address)
+        }
         if k == "Text" {
             for n in 0..self.count(i) {
                 const field = self.child(i, n)
@@ -1556,6 +1695,17 @@ impl Checker {
         const lhs = self.child(i, 0)
         const rhs = self.child(i, 1)
         const compound = self.kind(i) != "Assign"
+        if self.kind(lhs) == "Unary.Star" {
+            if compound { self.fail(lhs, "expected plain pointer assignment"); return }
+            const address = self.child(lhs, 0)
+            const ptr = self.raw_address(lhs, address)
+            if container.family(ptr.clone()) != "$ptrmut" { self.fail(lhs, "cannot write through a const pointer"); return }
+            const element = ffi.element(ptr)
+            self.mark(lhs, element.clone())
+            self.expect(rhs, element)
+            if self.kind(rhs) == "Unary.Ref" || self.kind(rhs) == "Unary.Mut" { self.fail(rhs, "expected owned stored value") }
+            return
+        }
         var ty = ""
         if self.kind(lhs) == "Id" { ty = self.resolve(lhs, compound) } else { ty = self.expr(lhs, "") }
         if self.problem >= 0 { return }
@@ -1632,6 +1782,13 @@ impl Checker {
         const k = self.kind(i)
         const a = self.child(i, 0)
         if k == "Block" { return self.block(i) }
+        if k == "Unsafe" {
+            const outer = self.unsafe_block
+            self.unsafe_block = true
+            const exits = self.block(a)
+            self.unsafe_block = outer
+            return exits
+        }
         if k == "Const" || k == "Var" { self.binding(i); return false }
         if k == "Assign" || k == "AddAssign" || k == "SubAssign" || k == "MulAssign" || k == "DivAssign" || k == "RemAssign" {
             self.assignment(i)
@@ -1710,6 +1867,12 @@ impl Checker {
         }
         self.declarations(root)
         if self.problem >= 0 { return }
+        -- Validate flat records only after every field and drop method is known.
+        for j in 0..self.count(root) {
+            const id = self.child(root, j)
+            if self.kind(id) == "Foreign" { self.abi_signature(id, id, true) }
+            if self.problem >= 0 { return }
+        }
         match traits.validate(ref self.nodes, ref self.types, ref self.modes, ref self.claims) {
             case Some(e) {
                 for idx in 0..self.nodes.len() {
@@ -1845,6 +2008,7 @@ declare check_nodes(nodes:List<ast.Node>):Result<Module,parser.Diagnostic> {
         return_mode:""
         depth:0
         loops:0
+        unsafe_block:false
         in_contract:false
         problem:-1
         message:""

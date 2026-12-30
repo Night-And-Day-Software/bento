@@ -122,7 +122,7 @@ declare borrowed(m:ref semantic.Module, g:ref List<mir.Op>, origin:ref mir.Op, l
             }
             continue
         }
-        if (op.kind == "Call" || op.kind == "Dispatch") && op.site == h {
+        if (op.kind == "Call" || op.kind == "ForeignCall" || op.kind == "Dispatch") && op.site == h {
             if bad >= 0 { return Some(problem(ref m, bad, "conflicting borrow")) }
             if op.holder >= 0 {
                 const paths = lifetime.outputs(ref m, ref leaves, h, state.site, state.path.clone())

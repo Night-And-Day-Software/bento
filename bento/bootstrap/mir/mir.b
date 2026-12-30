@@ -1,3 +1,4 @@
+@bake("../semantic/ffi.b")
 @bake("../semantic/container.b")
 @bake("../semantic/semantic.b")
 
@@ -163,6 +164,15 @@ declare expr(m:ref semantic.Module, g:ref mut List<Op>, i:int, action:string, ho
         return emit(ref mut g, "FunctionValue", i, next, -1)
     }
     if k == "Id" || k == "Index" || k == "Field" { return place(ref m, ref mut g, i, action, holder, next) }
+    if k == "Binary.As" && (ffi.pointer(m.types.get(a)) || ffi.pointer(m.types.get(i))) {
+        const cast = emit(ref mut g, "RawCast", i, next, -1)
+        return expr(ref m, ref mut g, a, "Read", -1, cast)
+    }
+    if k == "CString" { return emit(ref mut g, "CString", i, next, -1) }
+    if k == "Unary.Star" {
+        const load = emit(ref mut g, "RawLoad", i, next, -1)
+        return expr(ref m, ref mut g, a, "Read", -1, load)
+    }
     if k == "Unary.Move" { return place(ref m, ref mut g, a, "Take", holder, next) }
     if k == "Unary.Ref" { return place(ref m, ref mut g, a, "Shared", holder, next) }
     if k == "Unary.Mut" { return place(ref m, ref mut g, a, "Exclusive", holder, next) }
@@ -186,6 +196,15 @@ declare expr(m:ref semantic.Module, g:ref mut List<Op>, i:int, action:string, ho
         return at
     }
     if k == "Call" {
+        const head = m.nodes.borrow(a)
+        if head.kind == "Id" && head.text == "c_callback" && kind(ref m, m.targets.get(i)) == "Function" {
+            return emit(ref mut g, "Callback", i, next, -1)
+        }
+        if head.kind == "Id" && head.text == "ptr_offset" && m.targets.get(i) < 0 {
+            const offset = emit(ref mut g, "Offset", i, next, -1)
+            const index = expr(ref m, ref mut g, child(ref m, i, 2), "Read", -1, offset)
+            return expr(ref m, ref mut g, child(ref m, i, 1), "Read", -1, index)
+        }
         if m.types.get(i) == "never" { at = -1 }
         const loan = i
         var dest = holder
@@ -204,6 +223,7 @@ declare expr(m:ref semantic.Module, g:ref mut List<Op>, i:int, action:string, ho
         }
         -- The call uses every argument even when its result is dead.
         var operation = "Call"
+        if kind(ref m, m.targets.get(i)) == "Foreign" { operation = "ForeignCall" }
         if n.mode == "fn" || n.mode == "fnmut" { operation = "Dispatch" }
         g.push(Op { kind:operation; site:i; root:-1; path:List<string>.new(); holder:dest; next:at; other:-1 })
         at = g.len() - 1
@@ -303,6 +323,13 @@ declare stmt(m:ref semantic.Module, g:ref mut List<Op>, i:int, next:int, stop:in
     const b = child(ref m, i, 1)
     const last = child(ref m, i, j - 1)
     var at = next
+    if k == "Unsafe" { return stmt(ref m, ref mut g, a, next, stop, again, fn_id, contract_id, failure) }
+    if k == "Assign" && kind(ref m, a) == "Unary.Star" {
+        -- A store reads the pointer binding once. It does not overwrite it.
+        const store = emit(ref mut g, "RawStore", i, next, -1)
+        const value = expr(ref m, ref mut g, b, "Read", -1, store)
+        return expr(ref m, ref mut g, child(ref m, a, 0), "Read", -1, value)
+    }
     if k == "Block" {
         var on_break = stop
         var on_continue = again

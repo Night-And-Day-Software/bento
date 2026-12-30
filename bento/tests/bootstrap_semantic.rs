@@ -131,6 +131,7 @@ fn compare_bootstrap_semantics() {
     module_cases(&exe, dir.path());
     ownership_cases(&exe, &path);
     closure_cases(&exe, &path);
+    ffi_cases(&exe, &path);
     specialization_cases(&exe, &path);
     fs::write(
         &path,
@@ -760,4 +761,159 @@ declare main() {
     fs::write(&a, "@bake(b)\npub declare value():int { return 2 }").unwrap();
     fs::write(&entry, "@bake(tools.a)\ndeclare main() {}").unwrap();
     compare_mir(exe, &entry, Some("import cycle"));
+}
+fn ffi_cases(exe: &Path, file: &Path) {
+    for name in ["ffi", "ffi_out", "pointers"] {
+        let source = format!("examples/{name}.b");
+        analyze(exe, Path::new(&source), None);
+        compare_mir(exe, Path::new(&source), None);
+    }
+    for (source, expected) in [
+        (
+            r#"declare extern "C" printf(fmt:cstr, x:i8, v:f32):i32 variadic(1)
+declare main() { unsafe { printf(c"%d %.1f\n", -42, 1.5) } }"#,
+            None,
+        ),
+        (
+            r#"declare extern "C" update(p:Point):Point
+declare type Point { x:i32; y:f64 }
+declare main() { unsafe { const q = update(Point { x:1; y:2.0 }) } }"#,
+            None,
+        ),
+        (
+            r#"declare adjust(n:i32):i32 { return n + 1 }
+declare main() { unsafe { const address:usize = c_callback(adjust) } }"#,
+            None,
+        ),
+        (
+            r#"declare extern "C" bad(s:string)
+declare main() {}"#,
+            Some("unsupported C ABI"),
+        ),
+        (
+            r#"declare extern "C" bad(s:ref int)
+declare main() {}"#,
+            Some("unsupported C ABI"),
+        ),
+        (
+            r#"declare extern "C" bad(s:i128)
+declare main() {}"#,
+            Some("unsupported C ABI"),
+        ),
+        (
+            r#"struct Hidden { x:i32 }
+declare extern "C" bad(s:Hidden)
+declare main() {}"#,
+            Some("unsupported C ABI"),
+        ),
+        (
+            r#"declare extern "C" bad<T>(s:T)
+declare main() {}"#,
+            Some("cannot be generic"),
+        ),
+        (
+            r#"declare extern "C" bad(n:i32) variadic(1)
+declare main() {}"#,
+            Some("variadic requires"),
+        ),
+        (
+            r#"declare extern "C" bento_bad()
+declare main() {}"#,
+            Some("reserved symbol"),
+        ),
+        (
+            r#"declare extern "C" bad(p:ptr<mut string>)
+declare main() {}"#,
+            Some("pointer element"),
+        ),
+        (
+            r#"declare extern "C" bad(p:ptr<mut ptr<mut cstr>>)
+declare main() {}"#,
+            Some("two levels"),
+        ),
+        (
+            r#"declare bad(s:string) {}
+declare main() { unsafe { const p = c_callback(bad) } }"#,
+            Some("callback signature"),
+        ),
+    ] {
+        fs::write(file, source).unwrap();
+        compare_mir(exe, file, expected);
+    }
+    for (body, expected) in [
+        ("const copy:ptr<const u8> = p; const same = p == copy", None),
+        ("unsafe { unsafe { puts(p) }; const n = *p as int }", None),
+        (
+            "unsafe { const q = 0 as usize as ptr<mut cstr>; *q = p; const n = **q }",
+            None,
+        ),
+        ("unsafe { puts(p) }; puts(p)", Some("unsafe block")),
+        (
+            "unsafe { const f = ():u8 => *p; f() }",
+            Some("unsafe block"),
+        ),
+        ("const n = *p", Some("unsafe block")),
+        ("*p = 1", Some("unsafe block")),
+        ("const q = ptr_offset(p, 1)", Some("unsafe block")),
+        ("const n = p as usize", Some("unsafe block")),
+        ("const n = c_callback(main)", Some("unsafe block")),
+        ("unsafe { *p = 0 }", Some("const pointer")),
+        ("unsafe { const n = *42 }", Some("raw pointer")),
+        (
+            "unsafe { const q = ptr_offset(p, -1) }",
+            Some("out of range"),
+        ),
+        (
+            "unsafe { const q = p as ptr<mut u8>; *q = true }",
+            Some("expected u8"),
+        ),
+        (
+            "unsafe { const q = p as string }",
+            Some("pointer conversion"),
+        ),
+        (r#"unsafe { puts("owned") }"#, Some("expected cstr")),
+        (
+            r#"const s = "x"; unsafe { const t = s }; const u = s"#,
+            Some("moved"),
+        ),
+        (
+            "var x = 0; const r = ref x; unsafe { x = 2 }; const y = r",
+            Some("conflicting"),
+        ),
+    ] {
+        fs::write(file, format!("declare extern \"C\" puts(s:cstr):i32\ndeclare main() {{ const p = c\"abc\"; {body} }}")).unwrap();
+        compare_mir(exe, file, expected);
+    }
+    let native = file.with_file_name("native.b");
+    fs::write(
+        &native,
+        r#"extern "C" { pub declare increment(x:i32):i32; declare hidden() }"#,
+    )
+    .unwrap();
+    fs::write(
+        file,
+        "@bake(native)\ndeclare main() { unsafe { const n = native.increment(1) } }",
+    )
+    .unwrap();
+    compare_mir(exe, file, None);
+    let imports = Command::new(exe)
+        .env("BENTO_SOURCE", file)
+        .env("BENTO_FFI", "1")
+        .env_remove("BENTO_MIR")
+        .env_remove("BENTO_AST_ONLY")
+        .output()
+        .unwrap();
+    assert!(imports.status.success());
+    assert!(
+        String::from_utf8(imports.stdout)
+            .unwrap()
+            .contains(" increment - (i32):i32")
+    );
+
+    fs::write(
+        file,
+        "@bake(native)\ndeclare main() { unsafe { native.hidden() } }",
+    )
+    .unwrap();
+    compare_mir(exe, file, Some("private export"));
 }

@@ -587,6 +587,7 @@ impl Parser {
             if self.take("Declare") {
                 if self.take("Pub") { method = "PublicMethod" }
                 self.function(owner != "Trait" && owner != "Extern")
+                if owner == "Extern" { method = "Foreign" }
                 self.finish(method, start, first)
                 self.separator()
                 continue
@@ -597,12 +598,13 @@ impl Parser {
                 self.finish("Variant", start, first)
             } else {
                 if owner == "Trait" || owner == "Extern" || owner == "Impl" { self.fail("expected declaration"); return }
-                self.take("Pub")
+                var field = "Member"
+                if self.take("Pub") || owner == "RecordDecl" { field = "PublicMember" }
                 self.name()
                 self.need("Colon")
                 self.annotation()
                 if self.take("Assign") { self.expression(1) }
-                self.finish("Member", start, first)
+                self.finish(field, start, first)
             }
             self.separator()
         }
@@ -634,10 +636,11 @@ impl Parser {
         if self.word("extern") && self.look(1) == "Text" {
             self.pos += 1
             if !self.word("\"C\"") { self.fail("expected C ABI"); return }
-            self.leaf("Text")
-            if declared { self.function(false) } else { self.members("Extern") }
-            kind = "Extern"
-            self.finish(kind, start, first)
+            self.pos += 1
+            if declared {
+                self.function(false)
+                self.finish("Foreign", start, first)
+            } else { self.members("Extern") }
             return
         }
         if self.word("impl") && self.look(1) != "Open" {

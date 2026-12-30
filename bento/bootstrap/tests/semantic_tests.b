@@ -147,3 +147,34 @@ declare test "dispatch targets are unique per signature and body" {
     assert_eq(named.kind.clone(), "Function")
     assert_eq(closure.kind.clone(), "Closure")
 }
+
+declare test "foreign names and callbacks retain declaration links" {
+    const m = checked("extern \"C\" {{ declare invoke(cb:usize):i32 }}\ndeclare inc(x:i32):i32 {{ return x + 1 }}\ndeclare main() {{ unsafe {{ const n = invoke(c_callback(inc)) }} }}")
+    var count = 0
+    for j in 0..m.nodes.len() {
+        const node = m.nodes.borrow(j)
+        if node.kind != "Call" { continue }
+        const target = m.nodes.borrow(m.targets.get(j))
+        if target.kind == "Foreign" {
+            assert_eq(target.text.clone(), "invoke")
+            assert_eq(m.types.get(j), "i32")
+        } else {
+            assert_eq(target.text.clone(), "inc")
+            assert_eq(m.types.get(j), "usize")
+        }
+        count += 1
+    }
+    assert_eq(count, 2)
+}
+
+declare test "unsafe scope ends at the closing brace and diagnostics use byte offsets" {
+    const source = "declare main() {{ const p = c\"é\"; unsafe {{ const x = *p }}; const y = *p }}"
+    match semantic.check(ref source) {
+        case Ok(_) { panic("accepted unguarded pointer load") }
+        case Err(e) {
+            assert_eq(e.message, "raw pointer access requires an unsafe block")
+            assert_eq(e.start, 69)
+            assert_eq(e.end, 71)
+        }
+    }
+}

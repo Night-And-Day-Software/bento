@@ -216,24 +216,7 @@ impl Loader {
                 self.bind_import(ref file, ref item, ref mut scope)?
                 continue
             }
-            if item.kind == "RecordDecl" {
-                const header = ast.slice(ref data, item.start, item.end)
-                const tokens = words(ref header)
-                var value_type = false
-                for j in 0..tokens.len() {
-                    if tokens.get(j) == "type" { value_type = true }
-                    if tokens.get(j) == "{{" { break }
-                }
-                for j in 0..item.children.len() {
-                    const index = item.children.get(j)
-                    var field = nodes.get(index)
-                    if field.kind != "Member" { continue }
-                    const raw = ast.slice(ref data, field.start, field.end)
-                    const parts = words(ref raw)
-                    if value_type || parts.get(0) == "pub" { field.mode = "pub"; nodes.set(index, field) }
-                }
-            }
-            if item.kind == "Impl" || item.kind == "Test" || item.kind == "Extern" { continue }
+            if item.kind == "Impl" || item.kind == "Test" { continue }
             const name = item.text.clone()
             if find(ref scope, name.clone()) != "" { return Err(problem(ref item, "duplicate declaration '{name}'")) }
             var target = name.clone()
@@ -328,7 +311,7 @@ declare link(nodes:ref mut List<ast.Node>, scope:ref List<Binding>):Result<boole
         }
         paths.push(key)
         if k == "Type" { node.text = resolve_type(ref node.text, ref scope) }
-        if k == "Function" || k == "RecordDecl" || k == "Enum" || k == "Trait" || k == "Impl" || k == "TraitBound" {
+        if k == "Foreign" || k == "Function" || k == "RecordDecl" || k == "Enum" || k == "Trait" || k == "Impl" || k == "TraitBound" {
             const target = find(ref scope, node.text.clone())
             if target != "" { node.text = target }
         }
