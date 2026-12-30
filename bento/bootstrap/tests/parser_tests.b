@@ -1,4 +1,4 @@
-@bake(parser)
+@bake("../syntax/parser.b")
 
 declare tree(source:string):List<parser.Node> {
     match parser.parse(ref source) {

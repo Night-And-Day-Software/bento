@@ -185,48 +185,54 @@
 
 ## §26 Lexer in Bento
 
-- Added the [Bento lexer](../bootstrap/lexer.b), a [token dumper](../bootstrap/main.b), [native tests](../bootstrap/lexer_tests.b) and [Rust comparison tests](../tests/bootstrap_lexer.rs). Added both test commands to native CI.
+- Added the [Bento lexer](../bootstrap/syntax/lexer.b), a [token dumper](../bootstrap/drivers/main.b), [native tests](../bootstrap/tests/lexer_tests.b) and [Rust comparison tests](../tests/bootstrap_lexer.rs). Added both test commands to native CI.
 - On Linux x86-64, token kinds and byte spans matched Logos across 66 Bento files in the examples, libraries and bootstrap directories plus focused valid and malformed inputs. Passed formatting, Clippy with warnings denied, 136 workspace tests and 73 Bento tests in 13 separate suites. The native MVP printed 35. The ownership model matched 522 traces and rejected 207 invalid sequences.
 - The compiler still uses Logos. The standalone lexer accepts NUL-free UTF-8 strings and leaves literal decoding to a future Bento parser. Native macOS and Windows execution remains unverified locally.
 
 ## §26 Parser in Bento
 
-- Added a [recursive descent parser](../bootstrap/parser.b) using the Bento lexer, a [tree dumper](../bootstrap/parse.b), [native tests](../bootstrap/parser_tests.b) and a [comparison with Rust](../tests/bootstrap_parser.rs). Added both suites to native CI and documented the [postorder tree](SPEC.md#standalone-parser).
+- Added a [recursive descent parser](../bootstrap/syntax/parser.b) using the Bento lexer, a [tree dumper](../bootstrap/drivers/parse.b), [native tests](../bootstrap/tests/parser_tests.b) and a [comparison with Rust](../tests/bootstrap_parser.rs). Added both suites to native CI and documented the [postorder tree](SPEC.md#standalone-parser).
 - On Linux x86-64 both parsers accepted all 69 files under examples, libraries and bootstrap and rejected 17 malformed inputs. Checked subtree boundaries, precedence, interpolation diagnostics and EOF spans. The standalone parser also handled 633 truncated inputs without crashing.
 - Passed workspace formatting, Clippy with warnings denied, 137 Rust tests and 77 Bento tests across 14 separate suites. The MVP printed 35. The independent ownership model matched 522 traces and rejected 207 invalid sequences. Checked the documented dumper command, links and staged whitespace.
 - The Rust compiler still uses Chumsky. The standalone parser keeps source spans for literal spellings and modifiers. Lowering to the compiler AST, complete grammar equivalence and native macOS and Windows verification remain open.
 
 ## §26 AST lowering, name resolution and type checking in Bento
 
-- Added [AST lowering](../bootstrap/ast.b), [semantic analysis](../bootstrap/semantic.b), a [driver](../bootstrap/check.b) and [usage notes](SPEC.md#standalone-semantic-analysis). Distinguished record declarations and mutable borrows in the parser. Added native and Rust comparison tests to CI.
+- Added [AST lowering](../bootstrap/syntax/ast.b), [semantic analysis](../bootstrap/semantic/semantic.b), a [driver](../bootstrap/drivers/check.b) and [usage notes](SPEC.md#standalone-semantic-analysis). Distinguished record declarations and mutable borrows in the parser. Added native and Rust comparison tests to CI.
 - On Linux x86-64, verified AST structure across 73 files. The standalone checker and Rust agreed on 11 shipped examples, seven additional valid programs and 29 invalid inputs. Native tests inspected operand order, declaration links, inferred types and UTF-8 diagnostics.
 - Passed formatting, Clippy with warnings denied, 138 workspace tests and 81 Bento tests across 15 separate suites. Both documented driver modes ran. The MVP printed 35. The ownership model matched 522 traces and rejected 207 invalid sequences. Checked documentation links and staged whitespace.
 - The checker is standalone and single-module. General imports, user generics, traits, closures, FFI, wider library support, ownership analysis and backend integration remain open. macOS and Windows were not run locally.
 
 ## §26 MIR lowering and ownership in Bento
 
-- Added [MIR lowering](../bootstrap/mir.b), [ownership checks](../bootstrap/ownership.b) and a [driver mode](SPEC.md#standalone-mir-and-ownership). The graph preserves declaration links, projections, evaluation order and control flow. The checker follows moves, restoration and live loans across branches and loop back edges. Fixed shared reference rebinding in the semantic pass.
-- Added [native graph and diagnostic tests](../bootstrap/mir_tests.b) to CI, extended the [Rust comparison](../tests/bootstrap_semantic.rs) and added an optional standalone driver to the [independent sequence model](../tests/ownership_sequences.py).
+- Added [MIR lowering](../bootstrap/mir/mir.b), [ownership checks](../bootstrap/mir/ownership.b) and a [driver mode](SPEC.md#standalone-mir-and-ownership). The graph preserves declaration links, projections, evaluation order and control flow. The checker follows moves, restoration and live loans across branches and loop back edges. Fixed shared reference rebinding in the semantic pass.
+- Added [native graph and diagnostic tests](../bootstrap/tests/mir_tests.b) to CI, extended the [Rust comparison](../tests/bootstrap_semantic.rs) and added an optional standalone driver to the [independent sequence model](../tests/ownership_sequences.py).
 - Linux x86-64 checks passed for workspace formatting, 138 Rust tests, 84 Bento tests in 16 separate suites and the native MVP (35). The standalone checker agreed with the model on 522 accepted and 207 rejected sequences. The native output matched all 522 valid traces. Checked new documentation links and staged whitespace.
 - Named lifetime bounds, precise propagation of borrowed aggregate fields, full destruction on early exits and backend integration remain open. Reference-returning calls conservatively retain all borrowed arguments. macOS and Windows were not run locally.
 
 ## §26 Named lifetime bounds and borrowed fields in Bento
 
-- Preserved lifetime names and bounds in the parser and AST. Added [signature analysis](../bootstrap/lifetime.b) for directed, transitive outlives checks and positional lifetime substitution. The [ownership checker](../bootstrap/ownership.b) follows nested field origins through calls, transfers, clones and overwrites. See [standalone MIR](SPEC.md#standalone-mir-and-ownership).
-- Added [native tests](../bootstrap/mir_tests.b) and [Rust comparisons](../tests/bootstrap_semantic.rs) for shortening, mismatched returns, undeclared bounds, independent nested loans and record replacement.
+- Preserved lifetime names and bounds in the parser and AST. Added [signature analysis](../bootstrap/mir/lifetime.b) for directed, transitive outlives checks and positional lifetime substitution. The [ownership checker](../bootstrap/mir/ownership.b) follows nested field origins through calls, transfers, clones and overwrites. See [standalone MIR](SPEC.md#standalone-mir-and-ownership).
+- Added [native tests](../bootstrap/tests/mir_tests.b) and [Rust comparisons](../tests/bootstrap_semantic.rs) for shortening, mismatched returns, undeclared bounds, independent nested loans and record replacement.
 - Linux x86-64 checks passed for formatting, 138 Rust workspace tests, 87 Bento tests across 16 suites, the native MVP (35), documentation links and whitespace. Both checkers agreed with the sequence model on 522 valid and 207 invalid cases. Native output matched all valid traces.
 - Whole-record references remain conservative. Generic containers with borrowed elements, full receiver lifetime inference, executable cleanup and native backend integration remain open. macOS and Windows were not run locally.
 
 ## §26 Borrowed generic containers in Bento
 
-- Added [container type handling](../bootstrap/container.b), type parameter inference for simple functions and records, and [standalone borrowed payloads](SPEC.md#borrowed-containers-in-the-standalone-checker) in Option, Result, Box and List. MIR now distinguishes match arms and propagation paths. Ownership tracks loans through extraction, forwarding, replacement and clearing.
-- Extended the [Rust comparison](../tests/bootstrap_semantic.rs) with the heap example, element borrows and generic views. Added [Bento tests](../bootstrap/mir_tests.b) for nested payloads, local escapes, named lifetimes, access modes and surviving aliases. Verified the documented example and its rejected variant.
+- Added [container type handling](../bootstrap/semantic/container.b), type parameter inference for simple functions and records, and [standalone borrowed payloads](SPEC.md#borrowed-containers-in-the-standalone-checker) in Option, Result, Box and List. MIR now distinguishes match arms and propagation paths. Ownership tracks loans through extraction, forwarding, replacement and clearing.
+- Extended the [Rust comparison](../tests/bootstrap_semantic.rs) with the heap example, element borrows and generic views. Added [Bento tests](../bootstrap/tests/mir_tests.b) for nested payloads, local escapes, named lifetimes, access modes and surviving aliases. Verified the documented example and its rejected variant.
 - Linux x86-64 checks passed for workspace formatting, 138 Rust tests, 92 Bento tests across 16 suites, the native MVP (35), links and whitespace. Both checkers matched 522 valid and 207 invalid model sequences. Native output matched all valid traces.
 - Stored references inside heap and enum payloads are a standalone extension. The Rust backend retains its existing restrictions. List loans remain conservative across individual replacements and pops. Full generic specialization, trait bounds and native execution of the extension remain open. macOS and Windows were not run locally.
 
 ## §26 Generic specialization and trait bounds in Bento
 
-- Added [nominal trait checks](../bootstrap/traits.b), [type inference](../bootstrap/container.b) for nested applications, arrays and tuples, and [cached specialization](../bootstrap/semantic.b) for functions, records, classes, enums and methods. Recursive calls share an instance. MIR checks moves and receiver loans against the concrete types. See [standalone specialization](SPEC.md#standalone-specialization-and-trait-bounds).
-- Added [declaration-link tests](../bootstrap/semantic_tests.b) and [comparisons with Rust](../tests/bootstrap_semantic.rs) covering the shipped generics example, nested inference, explicit arguments, recursive calls, trait implementations, bounds, enum ownership and borrowed method results. Verified that unbounded expansion produces a diagnostic.
+- Added [nominal trait checks](../bootstrap/semantic/traits.b), [type inference](../bootstrap/semantic/container.b) for nested applications, arrays and tuples, and [cached specialization](../bootstrap/semantic/semantic.b) for functions, records, classes, enums and methods. Recursive calls share an instance. MIR checks moves and receiver loans against the concrete types. See [standalone specialization](SPEC.md#standalone-specialization-and-trait-bounds).
+- Added [declaration-link tests](../bootstrap/tests/semantic_tests.b) and [comparisons with Rust](../tests/bootstrap_semantic.rs) covering the shipped generics example, nested inference, explicit arguments, recursive calls, trait implementations, bounds, enum ownership and borrowed method results. Verified that unbounded expansion produces a diagnostic.
 - Linux x86-64 checks passed for workspace formatting, 138 Rust tests, 94 Bento tests across 16 suites, the native MVP (35), documentation links and whitespace. Both checkers agreed with 522 valid and 207 invalid sequences. Native output matched all valid traces.
 - The standalone pipeline still checks one module at a time and ends at MIR. Native generation and cross-module specialization remain in Rust. macOS and Windows were not run locally.
+
+## §26 Bootstrap folder layout
+
+- Grouped the [bootstrap sources](../bootstrap/) into syntax, semantic analysis, MIR, drivers and tests. Updated imports, CI, comparison tests, ownership model help and [documented commands](SPEC.md#26-self-hosting).
+- On Linux x86-64, formatting, 138 Rust tests, 94 Bento tests across 16 suites and whitespace checks passed. Verified all documented bootstrap paths and confirmed that only imports changed inside the moved files. The native MVP printed 35. The ownership model matched 522 valid traces and rejected 207 invalid sequences.
+- No layout work remains. macOS and Windows were not run locally.

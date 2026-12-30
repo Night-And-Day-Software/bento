@@ -1,5 +1,5 @@
-@bake(ast)
-@bake(parser)
+@bake("../syntax/ast.b")
+@bake("../syntax/parser.b")
 @bake(container)
 
 pub struct Claim {

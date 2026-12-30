@@ -101,7 +101,7 @@ fn compare_bootstrap_semantics() {
         .with_extension(std::env::consts::EXE_EXTENSION);
     assert!(
         Command::new(env!("CARGO_BIN_EXE_bento"))
-            .args(["build", "bootstrap/check.b", "-o"])
+            .args(["build", "bootstrap/drivers/check.b", "-o"])
             .arg(&exe)
             .status()
             .unwrap()

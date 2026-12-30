@@ -1,5 +1,5 @@
-@bake(container)
-@bake(semantic)
+@bake("../semantic/container.b")
+@bake("../semantic/semantic.b")
 
 -- One instruction per control-flow vertex. A place is a declaration plus
 -- projections. Holder identifies the binding or call retaining a loan.

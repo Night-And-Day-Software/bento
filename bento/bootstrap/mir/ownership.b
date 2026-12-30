@@ -1,8 +1,8 @@
-@bake(container)
+@bake("../semantic/container.b")
 @bake(lifetime)
 @bake(mir)
-@bake(semantic)
-@bake(parser)
+@bake("../semantic/semantic.b")
+@bake("../syntax/parser.b")
 
 -- Paths are stored leaf first. A dynamic index overlaps every element,
 -- but writing one unknown element cannot restore any specific element.

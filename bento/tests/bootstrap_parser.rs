@@ -73,7 +73,7 @@ fn bootstrap_parser() {
         .with_extension(std::env::consts::EXE_EXTENSION);
     assert!(
         Command::new(env!("CARGO_BIN_EXE_bento"))
-            .args(["build", "bootstrap/parse.b", "-o"])
+            .args(["build", "bootstrap/drivers/parse.b", "-o"])
             .arg(&exe)
             .status()
             .unwrap()

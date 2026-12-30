@@ -1,5 +1,5 @@
-@bake(mir)
-@bake(ownership)
+@bake("../mir/mir.b")
+@bake("../mir/ownership.b")
 
 declare checked(source:string):List<mir.Op> {
     match ownership.check(ref source) {

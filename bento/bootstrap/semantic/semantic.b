@@ -1,7 +1,7 @@
 @bake(traits)
 @bake(container)
-@bake(ast)
-@bake(parser)
+@bake("../syntax/ast.b")
+@bake("../syntax/parser.b")
 @bake(std.bytes)
 
 -- All side tables use the same indices as nodes. A target of -1 means

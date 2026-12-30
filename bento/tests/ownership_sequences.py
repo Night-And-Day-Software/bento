@@ -90,7 +90,7 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("compiler", type=Path)
     parser.add_argument("--valgrind", action="store_true")
-    parser.add_argument("--mir-driver", type=Path, help="compiled bootstrap/check.b")
+    parser.add_argument("--mir-driver", type=Path, help="compiled bootstrap/drivers/check.b")
     args = parser.parse_args()
     with tempfile.TemporaryDirectory() as temp:
         exercise(args.compiler.resolve(), Path(temp), args.valgrind, args.mir_driver)

@@ -1,4 +1,4 @@
-@bake(lexer)
+@bake("../syntax/lexer.b")
 
 declare checked(source:string):List<lexer.Token> {
     match lexer.lex(ref source) {

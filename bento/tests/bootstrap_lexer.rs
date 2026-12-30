@@ -57,7 +57,7 @@ fn bento_matches_logos() {
         .with_extension(std::env::consts::EXE_EXTENSION);
     assert!(
         Command::new(env!("CARGO_BIN_EXE_bento"))
-            .args(["build", "bootstrap/main.b", "-o"])
+            .args(["build", "bootstrap/drivers/main.b", "-o"])
             .arg(&exe)
             .status()
             .unwrap()

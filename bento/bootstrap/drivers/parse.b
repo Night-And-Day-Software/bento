@@ -1,10 +1,10 @@
-@bake(lexer)
+@bake("../syntax/parser.b")
 @bake(std.env)
 @bake(std.fs)
 @bake(std.io)
 
-declare emit(item:ref lexer.Token) {
-    io.println("{item.kind} {item.start} {item.end}")
+declare emit(item:ref parser.Node) {
+    io.println("{item.kind} {item.start} {item.end} {item.first}")
 }
 
 declare main() {
@@ -13,14 +13,14 @@ declare main() {
         case Some(path) {
             match fs.read_to_string(ref path) {
                 case Ok(source) {
-                    match lexer.lex(ref source) {
+                    match parser.parse(ref source) {
                         case Ok(items) {
                             for i in 0..items.len() {
                                 const item = items.borrow(i)
                                 emit(ref item)
                             }
                         }
-                        case Err(problem) { emit(ref problem) }
+                        case Err(problem) { io.println("Error {problem.start} {problem.end} {problem.message}") }
                     }
                 }
                 case Err(message) { panic(message) }

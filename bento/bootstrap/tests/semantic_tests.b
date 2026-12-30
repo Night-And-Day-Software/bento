@@ -1,5 +1,5 @@
-@bake(ast)
-@bake(semantic)
+@bake("../syntax/ast.b")
+@bake("../semantic/semantic.b")
 
 declare checked(source:string):semantic.Module {
     match semantic.check(ref source) {

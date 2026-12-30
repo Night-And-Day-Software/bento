@@ -1,6 +1,6 @@
-@bake(container)
-@bake(semantic)
-@bake(parser)
+@bake("../semantic/container.b")
+@bake("../semantic/semantic.b")
+@bake("../syntax/parser.b")
 @bake(std.bytes)
 
 -- A signature is flattened into borrowed leaves. Paths start with a dot

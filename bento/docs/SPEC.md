@@ -1158,11 +1158,13 @@ The following tools accept a source path or use the nearest package.
 
 Stage 0: Rust compiler. Stage 1: Rust-based Bento compiler. Stage 2: Bento-based compiler. Stage 3: compile Bento with itself. Stage 4: verify bootstrap. Initially retain Cranelift through a custom C ABI bridge rather than rewriting the backend.
 
-The [Bento lexer](../bootstrap/lexer.b) is the first standalone Stage 2 component. The Rust compiler still uses Logos. From `bento/`, run the [token dumper](../bootstrap/main.b) and [lexer tests](../bootstrap/lexer_tests.b) with a built compiler on PATH.
+The [bootstrap sources](../bootstrap/) are grouped by compiler stage in `syntax/`, `semantic/` and `mir/`. The command-line entry points live in `drivers/` and the native Bento suites in `tests/`.
+
+The [Bento lexer](../bootstrap/syntax/lexer.b) is the first standalone Stage 2 component. The Rust compiler still uses Logos. From `bento/`, run the [token dumper](../bootstrap/drivers/main.b) and [lexer tests](../bootstrap/tests/lexer_tests.b) with a built compiler on PATH.
 
 ```sh
-BENTO_SOURCE=examples/mvp.b bento run bootstrap/main.b
-bento test bootstrap/lexer_tests.b
+BENTO_SOURCE=examples/mvp.b bento run bootstrap/drivers/main.b
+bento test bootstrap/tests/lexer_tests.b
 cargo test --test bootstrap_lexer
 ```
 
@@ -1170,11 +1172,11 @@ cargo test --test bootstrap_lexer
 
 ### Standalone parser
 
-The [Bento parser](../bootstrap/parser.b) consumes the Bento lexer output. Run the [tree dumper](../bootstrap/parse.b), [native tests](../bootstrap/parser_tests.b) and [Rust comparison](../tests/bootstrap_parser.rs) from the same directory.
+The [Bento parser](../bootstrap/syntax/parser.b) consumes the Bento lexer output. Run the [tree dumper](../bootstrap/drivers/parse.b), [native tests](../bootstrap/tests/parser_tests.b) and [Rust comparison](../tests/bootstrap_parser.rs) from the same directory.
 
 ```sh
-BENTO_SOURCE=examples/mvp.b bento run bootstrap/parse.b
-bento test bootstrap/parser_tests.b
+BENTO_SOURCE=examples/mvp.b bento run bootstrap/drivers/parse.b
+bento test bootstrap/tests/parser_tests.b
 cargo test --test bootstrap_parser
 ```
 
@@ -1186,36 +1188,36 @@ The parser limits nested blocks, expressions and types to 128 active levels comb
 
 ### Standalone semantic analysis
 
-From `bento/`, use the [frontend driver](../bootstrap/check.b) to inspect the AST or resolve and check a module. The [native tests](../bootstrap/semantic_tests.b) inspect declaration links and inferred types. The [comparison test](../tests/bootstrap_semantic.rs) checks lowering across the source corpus and compares selected programs with the Rust compiler.
+From `bento/`, use the [frontend driver](../bootstrap/drivers/check.b) to inspect the AST or resolve and check a module. The [native tests](../bootstrap/tests/semantic_tests.b) inspect declaration links and inferred types. The [comparison test](../tests/bootstrap_semantic.rs) checks lowering across the source corpus and compares selected programs with the Rust compiler.
 
 ```sh
-BENTO_AST_ONLY=1 BENTO_SOURCE=examples/mvp.b bento run bootstrap/check.b
-BENTO_SOURCE=examples/mvp.b bento run bootstrap/check.b
-bento test bootstrap/semantic_tests.b
+BENTO_AST_ONLY=1 BENTO_SOURCE=examples/mvp.b bento run bootstrap/drivers/check.b
+BENTO_SOURCE=examples/mvp.b bento run bootstrap/drivers/check.b
+bento test bootstrap/tests/semantic_tests.b
 cargo test --test bootstrap_semantic
 ```
 
-[AST lowering](../bootstrap/ast.b) exposes `ast.lower(ref source)`. It removes grouping nodes, preserves child order and byte spans, and records names, literal spellings and normalized annotations. AST-only rows contain the node index, kind, start, end and child count.
+[AST lowering](../bootstrap/syntax/ast.b) exposes `ast.lower(ref source)`. It removes grouping nodes, preserves child order and byte spans, and records names, literal spellings and normalized annotations. AST-only rows contain the node index, kind, start, end and child count.
 
-[Semantic analysis](../bootstrap/semantic.b) exposes `semantic.check(ref source)`. It registers names and signatures before checking bodies. The returned module indexes `nodes`, `types`, `modes` and `targets` by AST node number. Checked rows contain the node index, kind, start, end, declaration index and type. A target of -1 means no linked source declaration. Statements can have an empty type. Both modes report the first diagnostic as `Error start end message` on standard output.
+[Semantic analysis](../bootstrap/semantic/semantic.b) exposes `semantic.check(ref source)`. It registers names and signatures before checking bodies. The returned module indexes `nodes`, `types`, `modes` and `targets` by AST node number. Checked rows contain the node index, kind, start, end, declaration index and type. A target of -1 means no linked source declaration. Statements can have an empty type. Both modes report the first diagnostic as `Error start end message` on standard output.
 
 This stage covers single-module programs including §27, local inference, forward calls, records, methods, enums, arrays, tuples, contextual Option and Result constructors, propagation, contracts and definite initialization. It recognizes std.io and selected built-ins. Expression checking has a depth limit of 128. Closures, FFI, general imports and full standard library resolution remain open. Reference modes are checked here. The standalone MIR pass below handles move and loan analysis.
 
 ### Standalone specialization and trait bounds
 
-The [Bento semantic pass](../bootstrap/semantic.b) implements [§13](#13-traits-and-generics) within the standalone frontend. Run these commands from `bento/` to inspect the [generic example](../examples/generics.b).
+The [Bento semantic pass](../bootstrap/semantic/semantic.b) implements [§13](#13-traits-and-generics) within the standalone frontend. Run these commands from `bento/` to inspect the [generic example](../examples/generics.b).
 
 ```sh
-bento build bootstrap/check.b -o target/bootstrap-check
+bento build bootstrap/drivers/check.b -o target/bootstrap-check
 BENTO_SOURCE=examples/generics.b target/bootstrap-check
 BENTO_MIR=1 BENTO_SOURCE=examples/generics.b target/bootstrap-check
-bento test bootstrap/semantic_tests.b
+bento test bootstrap/tests/semantic_tests.b
 cargo test --test bootstrap_semantic
 ```
 
-[Type argument inference](../bootstrap/container.b) combines explicit arguments, parameter and field types, and expected results. It descends into nested applications, tuples and fixed arrays. The checker caches each specialization by source declaration and ordered concrete arguments before checking its body. A recursive call with the same arguments therefore resolves to the same declaration. A reachable record or class also specializes its methods, including separate implementation blocks. Generic enum payloads are substituted before checking matches.
+[Type argument inference](../bootstrap/semantic/container.b) combines explicit arguments, parameter and field types, and expected results. It descends into nested applications, tuples and fixed arrays. The checker caches each specialization by source declaration and ordered concrete arguments before checking its body. A recursive call with the same arguments therefore resolves to the same declaration. A reachable record or class also specializes its methods, including separate implementation blocks. Generic enum payloads are substituted before checking matches.
 
-[Traits](../bootstrap/traits.b) require a declared implementation. The checker validates requirements before specializing callers. It checks the receiver, argument and result types, reference modes and required visibility. A same-named inherent method cannot satisfy a missing implementation. Each call in a specialized body links directly to the selected concrete method.
+[Traits](../bootstrap/semantic/traits.b) require a declared implementation. The checker validates requirements before specializing callers. It checks the receiver, argument and result types, reference modes and required visibility. A same-named inherent method cannot satisfy a missing implementation. Each call in a specialized body links directly to the selected concrete method.
 
 The checked module retains source indices and spans. Generic function and method definitions appear as `Template` nodes. Each specialization has independent declaration links and type slots. When instances are appended the original root becomes `Source` and the final `Module` includes the generated declarations. In the example, the two calls to `identity` resolve to distinct functions for `int` and `string`. Only concrete bodies enter MIR. The checker reports runaway expansion at 64 levels or a specialization key larger than 16 KiB.
 
@@ -1223,27 +1225,27 @@ This is a single-module pass. The standalone driver ends after MIR and ownership
 
 ### Standalone MIR and ownership
 
-From `bento/`, build the [driver](../bootstrap/check.b) and select MIR output with `BENTO_MIR`. Leave `BENTO_AST_ONLY` unset. The [native tests](../bootstrap/mir_tests.b) inspect graph edges, operand order and byte spans. The [comparison tests](../tests/bootstrap_semantic.rs) check agreement with Rust. The optional Python command also checks each modeled sequence against the standalone driver.
+From `bento/`, build the [driver](../bootstrap/drivers/check.b) and select MIR output with `BENTO_MIR`. Leave `BENTO_AST_ONLY` unset. The [native tests](../bootstrap/tests/mir_tests.b) inspect graph edges, operand order and byte spans. The [comparison tests](../tests/bootstrap_semantic.rs) check agreement with Rust. The optional Python command also checks each modeled sequence against the standalone driver.
 
 ```sh
-bento build bootstrap/check.b -o target/bootstrap-check
+bento build bootstrap/drivers/check.b -o target/bootstrap-check
 BENTO_SOURCE=examples/ownership.b BENTO_MIR=1 target/bootstrap-check
-bento test bootstrap/mir_tests.b
+bento test bootstrap/tests/mir_tests.b
 cargo test --test bootstrap_semantic
 python3 tests/ownership_sequences.py target/debug/bento --mir-driver target/bootstrap-check
 ```
 
-[mir.lower(ref module)](../bootstrap/mir.b) takes a checked semantic module and builds an ownership-oriented control-flow graph. Each row prints `pc kind site root holder next other`. Start at each `Entry` and follow instruction indices, since storage order differs from execution order. Branches have two successors. A missing index is -1. The site is an AST index for recovering types, operands and source spans. The root identifies the declaration being accessed. The in-memory path stores projections leaf first, with `*` for runtime indices. The holder identifies a loan's destination or the call using it.
+[mir.lower(ref module)](../bootstrap/mir/mir.b) takes a checked semantic module and builds an ownership-oriented control-flow graph. Each row prints `pc kind site root holder next other`. Start at each `Entry` and follow instruction indices, since storage order differs from execution order. Branches have two successors. A missing index is -1. The site is an AST index for recovering types, operands and source spans. The root identifies the declaration being accessed. The in-memory path stores projections leaf first, with `*` for runtime indices. The holder identifies a loan's destination or the call using it.
 
-[ownership.check(ref source)](../bootstrap/ownership.b) returns the graph or the first diagnostic. To inspect a graph before checking it, call `mir.lower` and then `ownership.verify(ref module, ref graph)`. Moves invalidate overlapping places along reachable paths until reinitialization. Loan checking follows uses through branches, loop back edges, reborrows and reference rebinding. A later use keeps the loan live across an intervening conflict. The driver reports errors as `Error start end message` using half-open UTF-8 byte offsets.
+[ownership.check(ref source)](../bootstrap/mir/ownership.b) returns the graph or the first diagnostic. To inspect a graph before checking it, call `mir.lower` and then `ownership.verify(ref module, ref graph)`. Moves invalidate overlapping places along reachable paths until reinitialization. Loan checking follows uses through branches, loop back edges, reborrows and reference rebinding. A later use keeps the loan live across an intervening conflict. The driver reports errors as `Error start end message` using half-open UTF-8 byte offsets.
 
-[Lifetime analysis](../bootstrap/lifetime.b) resolves named parameters and follows directional bounds transitively. For example, `@a:@b,@b:@c,@c` lets an input at `@a` supply a result at `@c`. An omitted result lifetime requires one input borrow. Record lifetime arguments substitute positionally through nested fields. Each borrowed result field keeps compatible inputs live through its last use. In [the nested example](../examples/ownership_records.b), updating `other` after reading `pair.right` is valid even though `pair.left.key` remains live. Moving that update before the read causes a conflict.
+[Lifetime analysis](../bootstrap/mir/lifetime.b) resolves named parameters and follows directional bounds transitively. For example, `@a:@b,@b:@c,@c` lets an input at `@a` supply a result at `@c`. An omitted result lifetime requires one input borrow. Record lifetime arguments substitute positionally through nested fields. Each borrowed result field keeps compatible inputs live through its last use. In [the nested example](../examples/ownership_records.b), updating `other` after reading `pair.right` is valid even though `pair.left.key` remains live. Moving that update before the read causes a conflict.
 
 The standalone pass implements the single-module subset of [§9](#9-ownership-and-borrowing). It tracks record fields through construction, assignment, copies, moves, clones and calls. References to whole records are conservative. Full receiver lifetime inference, executable destruction, cleanup on early exits and native code generation remain outside this pass.
 
 ### Borrowed containers in the standalone checker
 
-The [Bento checker](../bootstrap/semantic.b) infers type arguments for generic functions and records, including a mix of type and lifetime parameters. The [container type helpers](../bootstrap/container.b) distinguish owned, shared and exclusive payloads at each nesting level. The standalone checker also supports the element access operations in [§19](#bootstrap-boxes-and-lists). A reference obtained with `borrow`, `borrow_mut` or a list subscript protects the whole container until its last use.
+The [Bento checker](../bootstrap/semantic/semantic.b) infers type arguments for generic functions and records, including a mix of type and lifetime parameters. The [container type helpers](../bootstrap/semantic/container.b) distinguish owned, shared and exclusive payloads at each nesting level. The standalone checker also supports the element access operations in [§19](#bootstrap-boxes-and-lists). A reference obtained with `borrow`, `borrow_mut` or a list subscript protects the whole container until its last use.
 
 As a standalone extension, `BENTO_MIR=1` accepts stored references inside `Option`, `Result`, `List` and `Box`. The Rust compiler still rejects these payloads for native execution. To try the extension, save the following as a source file and use the [MIR driver](#standalone-mir-and-ownership).
 
@@ -1264,7 +1266,7 @@ declare main() {
 }
 ```
 
-Moving `x = 2` before the read of `value` causes a borrow conflict. A match transfers the borrow into the corresponding arm. Propagation with `?` forwards the success payload or returns the error payload. Clearing a list or replacing a box releases stored loans, while previously extracted references retain their own loans. List elements share a conservative origin set, so replacing or popping one element can keep earlier loans live. Reborrow an existing exclusive binding with `ref mut` when storing it. See the [accepted and rejected cases](../bootstrap/mir_tests.b).
+Moving `x = 2` before the read of `value` causes a borrow conflict. A match transfers the borrow into the corresponding arm. Propagation with `?` forwards the success payload or returns the error payload. Clearing a list or replacing a box releases stored loans, while previously extracted references retain their own loans. List elements share a conservative origin set, so replacing or popping one element can keep earlier loans live. Reborrow an existing exclusive binding with `ref mut` when storing it. See the [accepted and rejected cases](../bootstrap/tests/mir_tests.b).
 
 ## 27. MVP
 
