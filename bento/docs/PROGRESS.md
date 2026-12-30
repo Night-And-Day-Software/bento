@@ -188,3 +188,10 @@
 - Added the [Bento lexer](../bootstrap/lexer.b), a [token dumper](../bootstrap/main.b), [native tests](../bootstrap/lexer_tests.b) and [Rust comparison tests](../tests/bootstrap_lexer.rs). Added both test commands to native CI.
 - On Linux x86-64, token kinds and byte spans matched Logos across 66 Bento files in the examples, libraries and bootstrap directories plus focused valid and malformed inputs. Passed formatting, Clippy with warnings denied, 136 workspace tests and 73 Bento tests in 13 separate suites. The native MVP printed 35. The ownership model matched 522 traces and rejected 207 invalid sequences.
 - The compiler still uses Logos. The standalone lexer accepts NUL-free UTF-8 strings and leaves literal decoding to a future Bento parser. Native macOS and Windows execution remains unverified locally.
+
+## §26 Parser in Bento
+
+- Added a [recursive descent parser](../bootstrap/parser.b) using the Bento lexer, a [tree dumper](../bootstrap/parse.b), [native tests](../bootstrap/parser_tests.b) and a [comparison with Rust](../tests/bootstrap_parser.rs). Added both suites to native CI and documented the [postorder tree](SPEC.md#standalone-parser).
+- On Linux x86-64 both parsers accepted all 69 files under examples, libraries and bootstrap and rejected 17 malformed inputs. Checked subtree boundaries, precedence, interpolation diagnostics and EOF spans. The standalone parser also handled 633 truncated inputs without crashing.
+- Passed workspace formatting, Clippy with warnings denied, 137 Rust tests and 77 Bento tests across 14 separate suites. The MVP printed 35. The independent ownership model matched 522 traces and rejected 207 invalid sequences. Checked the documented dumper command, links and staged whitespace.
+- The Rust compiler still uses Chumsky. The standalone parser keeps source spans for literal spellings and modifiers. Lowering to the compiler AST, complete grammar equivalence and native macOS and Windows verification remain open.

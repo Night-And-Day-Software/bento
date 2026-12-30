@@ -1168,6 +1168,22 @@ cargo test --test bootstrap_lexer
 
 `lexer.lex(ref source)` takes a UTF-8 string without NUL and returns `Result<List<Token>,Token>`. Each token carries a kind name and a half-open byte range into the input. The dumper prints one `kind start end` line per token, or a single `Invalid` or `UnterminatedComment` line for the first error. Keep the original source to recover identifier and literal spellings. Contextual words such as `class` and `test` remain identifiers at this stage. The [comparison test](../tests/bootstrap_lexer.rs) checks kinds and byte ranges against the Rust lexer.
 
+### Standalone parser
+
+The [Bento parser](../bootstrap/parser.b) consumes the Bento lexer output. Run the [tree dumper](../bootstrap/parse.b), [native tests](../bootstrap/parser_tests.b) and [Rust comparison](../tests/bootstrap_parser.rs) from the same directory.
+
+```sh
+BENTO_SOURCE=examples/mvp.b bento run bootstrap/parse.b
+bento test bootstrap/parser_tests.b
+cargo test --test bootstrap_parser
+```
+
+`parser.parse(ref source)` returns `Result<List<Node>,Diagnostic>`. The dumper prints each node as `kind start end first`, or reports the first error as `Error start end message`. The offsets select bytes in the original source, including for expressions inside interpolated strings. Retain the source to recover names, literals, modifiers and format specifications.
+
+Nodes appear in postorder with the module last. A subtree rooted at index `i` occupies indices `first` through `i` inclusive. A leaf has `first == i`. To walk children from right to left, start at `i - 1` and step to each child's `first - 1` until outside the subtree. For example, `1 + 2 * 3` emits three number leaves followed by `Binary.Star` and `Binary.Plus`.
+
+The parser limits nested blocks, expressions and types to 128 active levels combined and interpolation to 32 levels. The tree preserves source syntax before closure expansion and semantic checks. The Rust compiler continues to parse with Chumsky. The comparison checks acceptance and tree structure invariants, without requiring identical lowered representations.
+
 ## 27. MVP
 
 ```bento
