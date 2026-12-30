@@ -442,9 +442,9 @@ impl<'a> Scope<'a> {
                 n.1,
                 format!(
                     "'{}' expects {} arguments, got {}",
-                    n.0,
-                    f.params.len(),
-                    args.len()
+                    n.0.strip_suffix(".call").unwrap_or(&n.0),
+                    f.params.len() - receiver.iter().len(),
+                    args.len() - receiver.iter().len()
                 ),
             ));
         }

@@ -117,3 +117,10 @@
 - Nested closure declarations and erased function types remain unsupported.
 - Passed 118 workspace tests including native cleanup, formatting, Clippy with warnings denied, 90 local links and anchors, and staged whitespace checks. Ran the new spec example, the native MVP (35) and all five Bento suites separately (2 original, 5 heap, 4 formatting, 10 view and 6 closure tests).
 - Valgrind found no errors or leaks in the captured list and borrowed string program or the independent ownership model (522 native traces matched, 207 invalid sequences rejected).
+
+## First-class functions and nested closures
+
+- Added [function values](SPEC.md#function-values) for named Bento functions and shared closures. Each signature dispatches through a private enum with inline environments. Nested declarations lift inside out so captures follow lexical scope.
+- Added [native tests](../examples/function_tests.b) for runtime selection, higher-order calls, returned nested closures, shadowing, mutable reborrows, owned strings, multiple arguments and void results. CLI tests cover mismatched signatures, arity, moved values, invalid captures and conflicting borrows.
+- Passed formatting, Clippy with warnings denied, 93 local links and anchors, staged whitespace checks, 119 workspace tests, all six Bento suites separately (34 tests), the new §7 example and the §27 MVP (35). The independent ownership model matched 522 native traces and rejected 207 invalid sequences.
+- Function values require owned inputs and owned or void results. Mutable and borrowed closures remain local. Recursive inline environments and captures with custom destructors remain unsupported.

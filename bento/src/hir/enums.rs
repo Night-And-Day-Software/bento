@@ -38,6 +38,12 @@ pub(super) fn validate(p: &syntax::Program, layouts: &HashMap<String, Layout>) -
             }
         }
         if layouts[&r.name.0].iter().any(|f| f.2 != Mode::Owned) || has_drop(p, &r.name.0) {
+            if r.name.0.starts_with("$fn<") {
+                return Err((
+                    r.name.1,
+                    "fn captures must be owned and cannot contain custom destructors".into(),
+                ));
+            }
             return Err((
                 r.name.1,
                 "enum payloads must be owned and cannot contain custom destructors".into(),

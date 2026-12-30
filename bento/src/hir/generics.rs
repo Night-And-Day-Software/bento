@@ -1,5 +1,6 @@
 //! Specialize source declarations before computing layouts. All concrete bodies
 //! still pass through ordinary HIR checking and the MIR ownership verifier.
+mod callables;
 use super::*;
 use syntax::{Program, TypeParam};
 
@@ -77,6 +78,14 @@ fn check_type(
     has_self: bool,
 ) -> Result<()> {
     let (base, args) = parts(name);
+    if base == "$fn" {
+        for (i, arg) in args.iter().enumerate() {
+            if i + 1 != args.len() || *arg != "void" {
+                check_type(p, arg, span, params, has_self)?;
+            }
+        }
+        return Ok(());
+    }
     let count = if base == "$tuple" {
         args.len()
     } else if base.starts_with("$array") {
@@ -250,6 +259,7 @@ fn validate(p: &Program) -> Result<()> {
 struct Expansion<'a> {
     source: &'a Program,
     out: Program,
+    dispatch: HashMap<String, (usize, Vec<String>)>,
     pending: Vec<Types>,
     instances: HashSet<String>,
     return_type: Option<String>,
@@ -265,6 +275,7 @@ pub(super) fn expand(p: &Program) -> Result<Program> {
             records: vec![],
             functions: vec![],
         },
+        dispatch: HashMap::new(),
         pending: vec![],
         instances: HashSet::new(),
         return_type: None,
@@ -297,6 +308,7 @@ pub(super) fn expand(p: &Program) -> Result<Program> {
         cx.out.functions[i].body = body;
         i += 1;
     }
+    cx.finish_dispatch();
     Ok(cx.out)
 }
 
@@ -337,6 +349,9 @@ impl Expansion<'_> {
             return Err((span, "generic type expansion limit exceeded".into()));
         }
         let (base, args) = parts(name);
+        if base == "$fn" {
+            return self.declare_callable(name, span);
+        }
         if base == "$tuple" || base.starts_with("$array") {
             let tuple = base == "$tuple";
             let len = if tuple {
@@ -536,12 +551,13 @@ impl Expansion<'_> {
         hint: Option<&str>,
     ) -> Result<Option<String>> {
         if self.place(&n.0, locals).is_some_and(|ty| {
-            parts(&ty)
-                .0
-                .rsplit('#')
-                .next()
-                .unwrap()
-                .starts_with("$closure")
+            ty.starts_with("$fn<")
+                || parts(&ty)
+                    .0
+                    .rsplit('#')
+                    .next()
+                    .unwrap()
+                    .starts_with("$closure")
         }) {
             n.0.push_str(".call");
         }
@@ -816,6 +832,43 @@ impl Expansion<'_> {
     }
 
     fn expr(
+        &mut self,
+        e: &mut Expr,
+        locals: &Types,
+        types: &Types,
+        hint: Option<&str>,
+    ) -> Result<Option<String>> {
+        if let Expr::Local(n) = e
+            && !locals.contains_key(n.0.split('.').next().unwrap())
+            && self.source.functions.iter().any(|f| {
+                f.name.0 == n.0 && f.owner.is_none() && f.generics.is_empty() && f.test.is_none()
+            })
+        {
+            let target = n.clone();
+            return self.wrap(e, target, false, hint).map(Some);
+        }
+        let actual = self.expr_inner(e, locals, types, hint)?;
+        if hint.is_some_and(|h| h.starts_with("$fn<"))
+            && let Some(ty) = &actual
+            && parts(ty)
+                .0
+                .rsplit('#')
+                .next()
+                .unwrap()
+                .starts_with("$closure")
+        {
+            let span = match e {
+                Expr::Local(n) | Expr::Move(n) | Expr::Clone(n) | Expr::Record(n, _) => n.1,
+                _ => return Ok(actual),
+            };
+            return self
+                .wrap(e, (format!("{ty}.call"), span), true, hint)
+                .map(Some);
+        }
+        Ok(actual)
+    }
+
+    fn expr_inner(
         &mut self,
         e: &mut Expr,
         locals: &Types,

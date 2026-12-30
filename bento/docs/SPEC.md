@@ -149,7 +149,7 @@ declare main() {
 
 ### Local closures
 
-Local closures have explicit parameter and result types. Use an expression after `=>` or a block with ordinary statements and explicit returns. A `void` block can fall through. Calls evaluate arguments once. Each closure has a distinct inferred record type. Nested closure declarations and erased function types are unsupported.
+Local closures have explicit parameter and result types. Use an expression after `=>` or a block with ordinary statements and explicit returns. A `void` block can fall through. Calls evaluate arguments once. Each unannotated closure has a distinct inferred record type. A closure body can declare another closure. The inner closure captures the nearest visible binding when its declaration runs. If only the inner closure uses a local from outside both closures, the outer closure still captures it. Each level follows its own capture list.
 
 A `const` closure has a shared receiver. A `var` closure has an exclusive receiver and can update captured state across calls. By default, closures copy scalars and move owners at definition time. Updating a captured copy leaves the original binding unchanged. Neither receiver permits moving an owner out of the closure.
 
@@ -177,6 +177,26 @@ declare main() {
 ```
 
 An alternative entry point is `declare main(args:List<string>):int`.
+
+### Function values
+
+Use `fn(int):int` for a callable taking one integer and returning an integer. List parameter types in order, use `fn():int` for no arguments and `fn(int):void` for no result. A bare non-generic Bento function name produces a function value. A shared closure converts to a function value when a binding, argument, assignment or return requires that signature. Calls borrow the value, so it can be called repeatedly.
+
+```bento
+declare apply(f:fn(int):int, x:int):int { return f(x) }
+
+declare main() {
+    const base = 10
+    const make = (offset:int):fn(int):int => {
+        const add = (x:int):int => x + base + offset
+        return add
+    }
+    const plus = make(2)
+    if apply(plus, 30) != 42 { panic("expected 42") }
+}
+```
+
+The bootstrap compiler uses a private tagged representation per signature with inline capture storage. Moving or copying the value follows the ownership rules for that representation. Parameters and non-void results must be owned. Mutable closures, borrowed environments and captures containing custom destructors cannot convert to `fn`. Recursive inline layouts, including a closure capturing a function value of its own signature, are unsupported. The representation has no stable C ABI. See the [function tests](../examples/function_tests.b).
 
 ## 8. Mathematical contracts
 

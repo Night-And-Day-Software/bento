@@ -1121,3 +1121,57 @@ fn mutable_closure_captures() {
         );
     }
 }
+
+#[test]
+fn first_class_functions_and_nested_closures() {
+    let out = invoke("test", include_str!("../examples/function_tests.b"));
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    assert!(String::from_utf8_lossy(&out.stdout).contains("7 passed"));
+    for (body, expected) in [
+        (
+            "const f:fn(int):int = ():int => x",
+            "expected fn(int):int, found fn():int",
+        ),
+        (
+            "const f:fn():boolean = value",
+            "function signature mismatch",
+        ),
+        (
+            "const f:fn():int = [ref x] ():int => x",
+            "fn captures must be owned",
+        ),
+        (
+            "var f = ():int => x; const g:fn():int = f",
+            "mutable closure",
+        ),
+        (
+            "const f:fn():int = value; f(1)",
+            "expects 0 arguments, got 1",
+        ),
+        (
+            "const outer = ():int => { var inner = [ref mut x] ():int => x; return inner() }; outer()",
+            "immutable",
+        ),
+        (
+            "var outer = [ref mut x] ():int => { var inner = [ref mut x] ():int => x; x = 2; return inner() }; outer()",
+            "borrowed",
+        ),
+        (
+            "const text = string.new(\"a\"); const read:fn():string = ():string => text.clone(); const moved = read; read()",
+            "moved",
+        ),
+    ] {
+        let src =
+            format!("declare value():int {{ return 1 }}\ndeclare main() {{ var x = 1; {body} }}");
+        let out = invoke("check", &src);
+        let error = String::from_utf8_lossy(&out.stderr);
+        assert!(
+            !out.status.success() && error.contains(expected),
+            "{src} {error}"
+        );
+    }
+}

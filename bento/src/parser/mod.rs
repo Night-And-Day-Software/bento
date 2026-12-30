@@ -195,7 +195,21 @@ where
                 rest.insert(0, first);
                 application(("$tuple".into(), e.span()), Some(rest))
             });
-        array.or(tuple).or(ty
+        let callable = word("fn")
+            .ignore_then(
+                inner
+                    .clone()
+                    .separated_by(just(Comma))
+                    .collect::<Vec<Name>>()
+                    .delimited_by(just(Open), just(Close)),
+            )
+            .then_ignore(just(Colon))
+            .then(inner.clone())
+            .map_with(|(mut args, result), e| {
+                args.push(result);
+                application(("$fn".into(), e.span()), Some(args))
+            });
+        callable.or(array).or(tuple).or(ty
             .clone()
             .then(
                 inner
@@ -234,7 +248,14 @@ where
         .clone()
         .then(lifetime.clone().or_not())
         .or_not()
-        .then(ty.clone().or(applied))
+        .then(
+            word("fn")
+                .then(just(Open))
+                .rewind()
+                .ignore_then(applied.clone())
+                .or(ty.clone())
+                .or(applied),
+        )
         .then(arguments)
         .map(|((spec, name), arguments)| {
             let (mode, lifetime) = spec.unwrap_or((Mode::Owned, None));
@@ -381,6 +402,7 @@ where
         .to(true)
         .or(just(Const).to(false))
         .then(name)
+        .then(annotation.clone().or_not())
         .then_ignore(just(Assign))
         .then(
             borrow
@@ -455,16 +477,19 @@ where
                         .clone()
                         .map_with(|e, extra| vec![Statement::Return(extra.span(), Some(e))])),
                 )
-                .map(|(((((mutable, n), captures), params), result), body)| {
-                    Statement::Closure(
-                        mutable,
-                        n,
-                        captures.unwrap_or_default(),
-                        params,
-                        result,
-                        body,
-                    )
-                })
+                .map(
+                    |((((((mutable, n), signature), captures), params), result), body)| {
+                        Statement::Closure(
+                            mutable,
+                            n,
+                            signature,
+                            captures.unwrap_or_default(),
+                            params,
+                            result,
+                            body,
+                        )
+                    },
+                )
                 .boxed();
             let pattern = qualified.or(path.clone()).then(
                 name.separated_by(just(Comma))

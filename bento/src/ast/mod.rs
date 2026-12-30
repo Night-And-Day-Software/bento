@@ -286,6 +286,7 @@ pub enum Statement {
     Closure(
         bool,
         Name,
+        Option<Annotation>,
         Vec<(Mode, Name)>,
         Vec<(Name, Annotation)>,
         Annotation,

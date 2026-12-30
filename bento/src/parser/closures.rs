@@ -31,7 +31,7 @@ fn block(
     use Statement::*;
     for stmt in body {
         match stmt {
-            Closure(mutable, name, borrows, params, result, body) => {
+            Closure(mutable, name, signature, borrows, params, result, body) => {
                 let span = name.1;
                 let owner = format!("$closure{}", span.start);
                 let mut visible = locals.clone();
@@ -41,6 +41,10 @@ fn block(
                     }
                     visible.remove(&n.0);
                 }
+                // Lift inside out so inner initializers expose transitive captures.
+                let mut inner = locals.clone();
+                inner.extend(params.iter().map(|(n, _)| n.0.clone()));
+                block(body, inner, out)?;
                 let mut captures = vec![];
                 capture_block(body, visible, &mut captures)?;
                 let mut modes = std::collections::HashMap::new();
@@ -140,7 +144,7 @@ fn block(
                 *stmt = Bind(
                     *mutable,
                     name.clone(),
-                    None,
+                    signature.take(),
                     Some(Expr::Record((owner, span), init)),
                 );
             }
@@ -197,7 +201,7 @@ fn capture_block(
     use Statement::*;
     for stmt in body {
         match stmt {
-            Closure(_, n, ..) => return Err((n.1, "nested closures are not supported".into())),
+            Closure(..) => unreachable!("inner closures already lifted"),
             Bind(_, n, _, init) => {
                 if let Some(e) = init {
                     capture(e, &visible, captures);
