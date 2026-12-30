@@ -1158,6 +1158,8 @@ The following tools accept a source path or use the nearest package.
 
 ## 26. Self-hosting
 
+See the [self-hosting roadmap](SELF_HOSTING.md) for the proposed implementation order and verification steps.
+
 Stage 0: Rust compiler. Stage 1: Rust-based Bento compiler. Stage 2: Bento-based compiler. Stage 3: compile Bento with itself. Stage 4: verify bootstrap. Initially retain Cranelift through a custom C ABI bridge rather than rewriting the backend.
 
 The [bootstrap sources](../bootstrap/) are grouped by compiler stage in `syntax/`, `semantic/` and `mir/`. The command-line entry points live in `drivers/` and the native Bento suites in `tests/`.

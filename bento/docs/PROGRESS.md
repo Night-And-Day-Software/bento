@@ -243,3 +243,9 @@
 - Added filesystem primitives and [Rust comparison cases](../tests/bootstrap_semantic.rs) for both shipped module programs, shared dependencies, generic calls, records, visibility, missing modules, cycles, ambiguous exports and duplicate bindings.
 - On Linux x86-64, workspace formatting, 138 Rust tests, 94 Bento tests in 16 separate suites and the native MVP (35) passed. The ownership model matched 522 native traces and rejected 207 invalid sequences. Checked the documented driver examples, local links and whitespace.
 - Package resolution, full bundled library support and compile-time proof evaluation remain in Rust. Windows path normalization does not resolve junctions. macOS and Windows were not tested locally.
+
+## §26 Self-hosting roadmap
+
+- Added the [self-hosting roadmap](SELF_HOSTING.md) and linked it from [§26](SPEC.md#26-self-hosting). Local module resolution is complete. Checking the compiler's own source tree is the next milestone.
+- Verified links, section references, formatting and whitespace. On Linux x86-64, 138 workspace tests and 94 Bento tests in 16 separate suites passed. The native MVP printed 35.
+- The remaining steps are proposed work. No compiler behavior changed.
