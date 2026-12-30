@@ -107,6 +107,7 @@ struct Loader<'a> {
 
 fn standard(name: &str) -> Option<&'static str> {
     Some(match name {
+        "std.json" => include_str!("../../../libraries/std/json.b"),
         "std.collections" => include_str!("../../../libraries/std/collections.b"),
         "std.time" => include_str!("../../../libraries/std/time.b"),
         "std.process" => include_str!("../../../libraries/std/process.b"),

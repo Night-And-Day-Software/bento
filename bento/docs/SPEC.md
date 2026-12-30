@@ -692,6 +692,7 @@ The [runnable example](../examples/stdlib.b) uses these bundled modules. The lar
 | [std.env](../libraries/std/env.b) | `get`, `current_dir` |
 | [std.process](../libraries/std/process.b) | `id`, `parent_id`, `run`, `exit_with` |
 | [std.time](../libraries/std/time.b) | `unix_ms`, `monotonic_ms`, `sleep_ms` |
+| [std.json](#json) | `Value`, `parse`, `stringify` |
 | [std.bytes](#byte-buffers-and-binary-io) | UTF-8 conversion and unsigned integer encoding |
 | [std.net](#networking) | `resolve`, `TcpListener`, `TcpStream`, `UdpSocket`, `Datagram` |
 | [std.fs](../libraries/std/fs.b) | `read_bytes`, `write_bytes`, `append_bytes`, `read_to_string`, `write`, `append`, `exists`, `create_dir`, `remove_dir`, `remove_file`, `move_file` |
@@ -754,6 +755,31 @@ The [system tests](../examples/system_tests.b) exercise the [native adapter](../
 - `process.id()` and `process.parent_id()` return integer process IDs. `process.exit_with(status)` calls C exit immediately and skips Bento cleanup.
 - `process.run(ref path, ref args)` waits for an executable at the given path and returns `Result<int,string>`. Supply a `List<string>` without the executable name. Arguments pass literally with inherited environment and standard streams. There is no shell expansion or PATH search. On POSIX, execution failure yields status 127, indistinguishable from a program returning 127. On Windows, creation failure yields `Err` and argument quoting follows Microsoft C runtime rules. Creation or wait failures and signal termination yield `Err`.
 - `time.unix_ms()` returns milliseconds since the Unix epoch. Use differences between `time.monotonic_ms()` readings for elapsed time. Clock failures panic. `time.sleep_ms(ms)` returns false for negative durations, interruption or failure. Windows rejects sleep durations of 4294967295 ms or more.
+
+### JSON
+
+The [JSON library](../libraries/std/json.b) reads and writes owned `json.Value` trees. Run the [native tests](../examples/json_tests.b) with `bento test examples/json_tests.b`.
+
+```bento
+@bake(std.json)
+@bake(std.io)
+
+declare main() {
+    var record = json.object()
+    record.insert("answer", json.integer(42))
+    const source = json.stringify(ref record)
+    match json.parse(ref source) {
+        case Ok(value) { io.println(value.stringify()) }
+        case Err(reason) { io.println(reason) }
+    }
+}
+```
+
+- `json.parse(ref source)` returns `Result<json.Value,string>`. It requires one complete JSON value, accepts JSON whitespace and rejects invalid escapes, unpaired UTF-16 surrogates, malformed numbers, trailing input and more than 128 nested containers. Errors report a byte position.
+- `json.stringify(ref value)` and `value.stringify()` produce compact JSON. They preserve numeric spellings, member order and duplicate keys. Whitespace and string escapes can change.
+- Construct values with `json.null()`, `json.bool_value(flag)`, `json.integer(n)`, `json.text(ref text)`, `json.array()` and `json.object()`. For decimals or large numbers, `json.number_value(ref source)` validates JSON number syntax and returns a result. Array `push(value)` and object `insert(key, value)` append owned values and panic on the wrong container kind.
+- `kind()` returns `null`, `boolean`, `number`, `string`, `array` or `object` as a string. `len()` counts elements or members and returns zero for scalars. `at(index)`, `key_at(index)` and `get(ref key)` return optional owned copies. Indices start at zero. Object lookup returns the last matching value.
+- `as_bool()`, `as_int()`, `number_text()`, `as_string()` and `string_bytes()` return results. Integer conversion requires signed 64-bit integer syntax. For an escaped NUL, use `string_bytes()` because Bento strings cannot contain NUL.
 
 ### Byte buffers and binary I/O
 

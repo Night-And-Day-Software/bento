@@ -169,3 +169,9 @@
 - Added [networking APIs](SPEC.md#networking) for per-call read and write timeouts, timed listener acceptance, partial TCP byte reads with explicit EOF, and UDP datagrams with numeric sender addresses and ports. Expanded [loopback tests](../examples/net_tests.b) to cover timeouts, replies, short reads and EOF.
 - On Linux x86-64, formatting, Clippy with warnings denied, 133 Rust tests, all 62 Bento tests across 11 separate suites, the networking snippet, a binary echo variant and whitespace checks passed. The MVP printed 35. The ownership model matched 522 native traces and rejected 207 invalid sequences. Valgrind found no errors or leaks across eight combined network tests and only inherited descriptors remained open.
 - MinGW-w64 compiled the adapter. Native Windows and macOS execution remains unverified locally. DNS and connection establishment still use system defaults. A timeout on one socket call does not impose an overall transfer deadline.
+
+## §19 JSON parsing and serialization
+
+- Added [std.json](SPEC.md#json) in Bento with owned recursive values, strict parsing, compact serialization, checked signed integer conversion, lossless number text, Unicode escape decoding and ordered object members. Added [native tests](../examples/json_tests.b) to CI and a compiler test for reuse after insertion.
+- On Linux x86-64, formatting, Clippy with warnings denied, 134 Rust tests, 70 Bento tests in 12 separate suites, the spec example and whitespace checks passed. The MVP printed 35. The ownership model matched 522 traces and rejected 207 invalid sequences. Valgrind found no leaks or errors across eight combined JSON tests. A Python comparison matched 500 generated values with both ASCII escapes and literal Unicode.
+- The parser buffers the document and accepts up to 128 nested containers. Lookups copy owned values. Automatic record mapping and streaming remain open. Native macOS and Windows runs were not performed locally.

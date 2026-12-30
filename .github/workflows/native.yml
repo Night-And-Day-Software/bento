@@ -27,6 +27,7 @@ jobs:
         run: test "$(target/debug/bento run examples/mvp.b | tr -d '\r')" = 35
       - run: cargo test --locked --test collections_system
       - run: target/debug/bento test examples/files_tests.b
+      - run: target/debug/bento test examples/json_tests.b
       - run: target/debug/bento test examples/net_tests.b
         timeout-minutes: 2
       - run: target/debug/bento test examples/bytes_tests.b
