@@ -57,6 +57,7 @@ struct Checker {
     pub symbols:List<Symbol>
     pub locals:List<Symbol>
     pub ready:List<boolean>
+    pub initialized_fields:List<string>
     pub scope:int
     pub owner:string
     pub returns:string
@@ -900,7 +901,7 @@ impl Checker {
                 const tag = self.kind(member)
                 if tag == "Id" { continue }
                 if tag == "TypeParam" || tag == "TraitBound" || tag == "Type" { continue }
-                if tag == "Method" || tag == "Variant" { self.parents.set(member, target) }
+                if tag == "Method" || tag == "Variant" || tag == "Member" { self.parents.set(member, target) }
                 self.define("{owner}.{name}", member)
                 if tag == "Method" {
                     self.signature(member)
@@ -1108,10 +1109,12 @@ impl Checker {
         for j in 1..self.count(decl) { if self.kind(self.child(decl, j)) == "Variant" { variants += 1 } }
         if builtin { variants = 2 }
         const saved = self.locals.len()
+        const fields_before = self.initialized_fields.clone()
         const before = self.ready.clone()
         var seen = List<int>.new()
         var wildcard = false
         var exits = true
+        var merged_fields = List<string>.new()
         var merged = self.ready.clone()
         var first = true
         for n in 1..self.count(i) {
@@ -1168,12 +1171,16 @@ impl Checker {
                     const ready = self.ready.get(symbol.node) && (first || merged.get(symbol.node))
                     merged.set(symbol.node, ready)
                 }
+                if first { merged_fields = self.initialized_fields.clone() }
+                else { merged_fields = common_fields(ref merged_fields, ref self.initialized_fields) }
                 first = false
             }
             self.leave(saved)
+            self.initialized_fields = fields_before.clone()
             self.ready = before.clone()
         }
         if !wildcard && seen.len() != variants { self.fail(i, "non-exhaustive match") }
+        self.initialized_fields = merged_fields
         self.ready = merged
         return exits
     }
@@ -1218,7 +1225,25 @@ impl Checker {
         }
         return name
     }
-    declare member(ref mut self, i:int):int {
+    declare field_ready(ref self, root:int, name:string):boolean {
+        const key = "{root}.{name}"
+        for j in 0..self.initialized_fields.len() {
+            if self.initialized_fields.get(j) == key { return true }
+        }
+        return false
+    }
+    declare initialize_field(ref mut self, root:int, field:int) {
+        const name = self.text(field)
+        if !self.field_ready(root, name.clone()) { self.initialized_fields.push("{root}.{name}") }
+        const parent = self.parents.get(field)
+        if parent < 0 { return }
+        for j in 1..self.count(parent) {
+            const part = self.child(parent, j)
+            if self.kind(part) == "Member" && !self.field_ready(root, self.text(part)) { return }
+        }
+        self.ready.set(root, true)
+    }
+    declare member(ref mut self, i:int, writing:boolean):int {
         const base = self.child(i, 0)
         const field = self.child(i, 1)
         const name = self.text(field)
@@ -1235,7 +1260,16 @@ impl Checker {
             self.link(i, target)
             return target
         }
-        const full = self.expr(base, "")
+        var full = ""
+        if self.kind(base) == "Id" && self.local(prefix.clone()) >= 0 {
+            full = self.resolve(base, false)
+            const root = self.targets.get(base)
+            if root < 0 { return -1 }
+            if !self.ready.get(root) {
+                if writing && self.global("{full}.drop") >= 0 { self.fail(i, "initialize class with destructor as a whole"); return -1 }
+                if !writing && !self.field_ready(root, name.clone()) { self.fail(base, "uninitialized binding '{prefix}'"); return -1 }
+            }
+        } else { full = self.expr(base, "") }
         var owner = container.family(full.clone())
         if owner == "" { owner = full.clone() }
         const decl = self.global("{owner}.{name}")
@@ -1650,7 +1684,7 @@ impl Checker {
                 return self.unit(i, variant, apply, hint)
             }
             if self.kind(self.child(i, 1)) == "Number" { return self.project(i, false) }
-            const decl = self.member(i)
+            const decl = self.member(i, false)
             if decl < 0 { return "" }
             return self.types.get(i)
         }
@@ -1735,7 +1769,16 @@ impl Checker {
             return
         }
         var ty = ""
-        if self.kind(lhs) == "Id" { ty = self.resolve(lhs, compound) } else { ty = self.expr(lhs, "") }
+        var partial = -1
+        const base = self.child(lhs, 0)
+        if self.kind(lhs) == "Id" { ty = self.resolve(lhs, compound) }
+        else { if !compound && self.kind(lhs) == "Field" && self.kind(base) == "Id" && self.kind(self.child(lhs, 1)) == "Id" {
+            const field = self.member(lhs, true)
+            if field < 0 { return }
+            ty = self.types.get(lhs)
+            const root = self.targets.get(base)
+            if root >= 0 && !self.ready.get(root) { partial = root }
+        } else { ty = self.expr(lhs, "") } }
         if self.problem >= 0 { return }
         const rebinding = self.kind(lhs) == "Id" && (self.kind(rhs) == "Unary.Ref" || self.kind(rhs) == "Unary.Mut")
         if rebinding && self.kind(self.targets.get(lhs)) != "Var" { self.fail(lhs, "assignment to immutable binding"); return }
@@ -1748,6 +1791,7 @@ impl Checker {
         if self.kind(rhs) == "Unary.Ref" || self.kind(rhs) == "Unary.Mut" {
             if compound || self.modes.get(lhs) != self.modes.get(rhs) { self.fail(rhs, "reference assignment mismatch") }
         }
+        if partial >= 0 { const member = self.targets.get(lhs); self.initialize_field(partial, member) }
         if self.kind(lhs) == "Id" {
             const decl = self.targets.get(lhs)
             if self.kind(decl) != "Capture" { self.ready.set(decl, true) }
@@ -1769,14 +1813,19 @@ impl Checker {
         self.expect(condition, "boolean")
         -- A path ending in return does not reach the join. Otherwise every
         -- incoming path must have initialized the binding.
+        const fields_before = self.initialized_fields.clone()
         const before = self.ready.clone()
         const yes = self.child(i, 1)
         const no = self.child(i, 2)
         const yes_exits = self.block(yes)
+        const fields_after = self.initialized_fields.clone()
         const after = self.ready.clone()
+        self.initialized_fields = fields_before
         self.ready = before
         const no_exits = self.block(no)
         if !yes_exits {
+            if no_exits { self.initialized_fields = fields_after }
+            else { self.initialized_fields = common_fields(ref fields_after, ref self.initialized_fields) }
             for j in 0..self.locals.len() {
                 const local = self.locals.borrow(j)
                 const initialized = after.get(local.node) && (no_exits || self.ready.get(local.node))
@@ -1787,6 +1836,7 @@ impl Checker {
     }
     declare repeat(ref mut self, i:int) {
         const saved = self.locals.len()
+        const fields_before = self.initialized_fields.clone()
         const before = self.ready.clone()
         const a = self.child(i, 0)
         if self.kind(i) == "While" { self.expect(a, "boolean") }
@@ -1803,6 +1853,7 @@ impl Checker {
         const body = self.last(i)
         self.block(body)
         self.loops -= 1
+        self.initialized_fields = fields_before
         self.ready = before
         self.leave(saved)
     }
@@ -1866,9 +1917,11 @@ impl Checker {
                 self.expect(condition, "boolean")
             }
             self.in_contract = false
+            const fields_saved = self.initialized_fields.clone()
             const saved = self.ready.clone()
             const handler = self.last(i)
             self.block(handler)
+            self.initialized_fields = fields_saved
             self.ready = saved
             return false
         }
@@ -2048,6 +2101,7 @@ declare check_nodes(nodes:List<ast.Node>):Result<Module,parser.Diagnostic> {
         symbols:List<Symbol>.new()
         locals:List<Symbol>.new()
         ready:List<boolean>.new()
+        initialized_fields:List<string>.new()
         scope:-1
         owner:""
         returns:"void"
@@ -2071,4 +2125,15 @@ declare check_nodes(nodes:List<ast.Node>):Result<Module,parser.Diagnostic> {
         if node.kind == "Method" && node.text == "drop" { destructors.push(j) }
     }
     return Ok(Module { destructors:destructors; dispatch:c.dispatch; captures:c.captures; nodes:c.nodes; types:c.types; targets:c.targets; modes:c.modes })
+}
+
+declare common_fields(left:ref List<string>, right:ref List<string>):List<string> {
+    var shared = List<string>.new()
+    for i in 0..left.len() {
+        const key = left.get(i)
+        for j in 0..right.len() {
+            if key == right.get(j) { shared.push(key.clone()); break }
+        }
+    }
+    return shared
 }

@@ -38,3 +38,8 @@ For step 5, the [cleanup comparison](../tests/cleanup_paths.py) replays two guar
 4. Run the same test suites with B and C. Compare their diagnostics and generated programs. Compare binaries byte for byte where builds are deterministic and investigate any differences.
 
 The Cranelift bridge can remain a dependency throughout. The self-compilation test requires B to build C without invoking the Rust bootstrap compiler.
+
+The step 5 comparison also checks direct field initialization and rejected
+sibling reads. A conditional write followed by an unconditional read yields
+a dead-slot diagnostic in Rust and an uninitialized-binding diagnostic in
+Keldro. Both reject the program.

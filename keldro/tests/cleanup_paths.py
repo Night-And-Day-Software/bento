@@ -53,9 +53,33 @@ def replay(dump, branch):
     return "".join(f"{value}\n" for value in trace)
 
 
+def compare_fields(compiler, driver, path):
+    prefix = "declare type Pair { a:string; b:string }\ndeclare f(flag:boolean) { var p:Pair; "
+    cases = [
+        ('p.a = "a"; const x = p.a', True),
+        ('p.a = "a"; const x = p.b', False),
+        ('if flag { p.a = "a" }; const x = p.a', False),
+        ('if flag { p.a = "a" } else { p.a = "z" }; p.b = "b"; const x = p', True),
+    ]
+    for body, accepted in cases:
+        path.write_text(prefix + body + " }\ndeclare main() { f(true); f(false) }")
+        env = dict(os.environ, KELDRO_MIR="1", KELDRO_SOURCE=str(path))
+        for key in ("KELDRO_AST_ONLY", "KELDRO_CLEANUP"):
+            env.pop(key, None)
+        rust = subprocess.run([compiler, "check", path], capture_output=True, text=True)
+        dump = subprocess.check_output([driver], env=env, text=True)
+        if accepted and (rust.returncode or " Entry " not in dump):
+            raise AssertionError((body, rust.stderr, dump))
+        diagnostic = "dead slot" if body.startswith("if flag") else "uninitialized"
+        if not accepted and (rust.returncode != 1 or diagnostic not in rust.stderr
+                             or not dump.startswith("Error ") or "uninitialized" not in dump):
+            raise AssertionError((body, rust.stderr, dump))
+
+
 def compare(compiler, driver):
     with tempfile.TemporaryDirectory() as tmp:
         path = Path(tmp) / "cleanup.b"
+        compare_fields(compiler, driver, path)
         for branch in (True, False):
             path.write_text(SOURCE.replace("FLAG", str(branch).lower()))
             env = dict(os.environ, KELDRO_MIR="1", KELDRO_SOURCE=str(path))

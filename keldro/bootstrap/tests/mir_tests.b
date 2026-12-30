@@ -287,3 +287,13 @@ declare test "fixed arrays and tuple cleanup preserve element type and order" {
         }
     }
 }
+
+declare test "field initialization intersects continuing paths" {
+    const prefix = "declare type Pair {{ a:string; b:string }}\ndeclare f(flag:boolean) {{ var p:Pair; "
+    checked("{prefix}p.a = \"a\"; const x = p.a }}")
+    checked("{prefix}if flag {{ p.a = \"a\" }} else {{ p.a = \"z\" }}; p.b = \"b\"; const x = p }}")
+    checked("{prefix}if flag {{ return }} else {{ p.a = \"a\" }}; const x = p.a }}")
+    rejects("{prefix}p.a = \"a\"; const x = p.b }}", "uninitialized binding 'p'")
+    rejects("{prefix}if flag {{ p.a = \"a\" }}; const x = p.a }}", "uninitialized binding 'p'")
+    rejects("{prefix}while flag {{ p.a = \"a\"; break }}; const x = p.a }}", "uninitialized binding 'p'")
+}

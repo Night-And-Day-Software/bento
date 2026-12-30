@@ -1376,3 +1376,11 @@ To inspect statically known actions, build the standalone checker and run
 `KELDRO_SOURCE=tests/fixtures/classes.b KELDRO_MIR=1 KELDRO_CLEANUP=1 target/bootstrap-check`.
 The extra rows precede the normal graph. Dynamic payload selection needs
 a runtime tag and is omitted from this static listing.
+
+For a reserved record, assigning a direct named field initializes that
+field after evaluating the right-hand side. Reading a sibling still requires
+its own initialization. All fields must be initialized before reading the
+whole record. A continuing branch retains only fields initialized on every
+incoming path. Loop-body assignments alone cannot establish initialization
+after a loop that might run zero times. A class with a custom destructor
+requires whole-value initialization.
