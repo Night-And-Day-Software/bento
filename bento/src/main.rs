@@ -1,3 +1,4 @@
+mod incremental;
 mod tooling;
 use anyhow::{Context, Result, ensure};
 use ariadne::{Config, IndexType, Label, Report, ReportKind, Source};
@@ -14,6 +15,15 @@ struct Cli {
     command: Action,
     #[arg(long, global = true)]
     release: bool,
+    /// Include DWARF source locations.
+    #[arg(short = 'g', long, global = true)]
+    debug: bool,
+    /// Report incremental compilation statistics.
+    #[arg(short, long, global = true)]
+    verbose: bool,
+    /// Ignore the incremental cache.
+    #[arg(long, global = true)]
+    no_incremental: bool,
     #[command(flatten)]
     libraries: bento::linker::Libraries,
 }
@@ -41,7 +51,7 @@ enum Action {
     Remove {
         name: String,
     },
-    /// Remove generated package binaries.
+    /// Remove generated package binaries and incremental caches.
     Clean,
     /// Normalize indentation and spacing, or check without writing.
     Fmt {
@@ -89,8 +99,8 @@ enum Action {
 
 fn main() -> Result<()> {
     let cli = Cli::parse();
-    let action = cli.command;
-    let source = match &action {
+    let action = &cli.command;
+    let source = match action {
         Action::New { path, lib } => return project::init(path, true, *lib),
         Action::Init { lib } => return project::init(std::path::Path::new("."), false, *lib),
         Action::Add {
@@ -124,14 +134,7 @@ fn main() -> Result<()> {
             .and_then(|p| project::find(&p))
             .map(|root| Project::inspect(&root))
             .transpose()?;
-        return execute(
-            &action,
-            path,
-            project.as_ref(),
-            cli.release,
-            None,
-            &cli.libraries,
-        );
+        return execute(action, path, project.as_ref(), cli.release, None, &cli);
     }
     let root = project::root()?;
     let project = if matches!(action, Action::Fmt { .. } | Action::Doc { .. }) {
@@ -161,14 +164,7 @@ fn main() -> Result<()> {
         } else {
             None
         };
-        if let Err(e) = execute(
-            &action,
-            &file,
-            Some(&project),
-            optimize,
-            output,
-            &cli.libraries,
-        ) {
+        if let Err(e) = execute(action, &file, Some(&project), optimize, output, &cli) {
             if !matches!(action, Action::Test { .. } | Action::Fmt { .. }) {
                 return Err(e);
             }
@@ -186,15 +182,8 @@ fn execute(
     project: Option<&Project>,
     optimize: bool,
     artifact: Option<PathBuf>,
-    libraries: &bento::linker::Libraries,
+    cli: &Cli,
 ) -> Result<()> {
-    let build = |program: &bento::mir::Program, output: &std::path::Path| {
-        bento::linker::link_with(
-            bento::codegen::object_with_options(program, optimize)?,
-            output,
-            libraries,
-        )
-    };
     let source =
         fs::read_to_string(path).with_context(|| format!("cannot read {}", path.display()))?;
     match action {
@@ -209,17 +198,7 @@ fn execute(
     if let Action::Emit { kind, .. } = action {
         return tooling::emit(*kind, path, source, &mut sources, optimize);
     }
-    let functions = bento::driver::check_file(
-        path,
-        source,
-        &mut sources,
-        match action {
-            Action::Check { .. } => Mode::Check,
-            Action::Test { .. } => Mode::Test,
-            _ => Mode::Build,
-        },
-    )
-    .map_err(|(span, message)| {
+    let diagnostic = |sources: &bento::driver::Sources, (span, message): bento::ast::Error| {
         let (source, span) = sources.locate(span);
         let file = source.path.display().to_string();
         let location = (file.as_str(), span.start..span.end);
@@ -230,14 +209,76 @@ fn execute(
             .finish()
             .eprint((file.as_str(), Source::from(&source.text)));
         anyhow::anyhow!("compilation failed")
-    })?;
-    match action {
-        Action::Check { .. } => Ok(()),
-        Action::Build { output, .. } => {
-            let output = output
+    };
+    let debug = cli.debug
+        || (matches!(
+            action,
+            Action::Build { source: None, .. } | Action::Run { source: None }
+        ) && project.is_some_and(|p| p.debug[cli.release as usize]));
+    let artifact = match action {
+        Action::Build { output, .. } => Some(
+            output
                 .clone()
                 .or(artifact)
-                .unwrap_or_else(|| path.with_extension(std::env::consts::EXE_EXTENSION));
+                .unwrap_or_else(|| path.with_extension(std::env::consts::EXE_EXTENSION)),
+        ),
+        _ => artifact,
+    };
+    let mut state = None;
+    let functions = if matches!(action, Action::Build { .. } | Action::Run { .. }) {
+        let ast = sources
+            .load(path, source)
+            .map_err(|e| diagnostic(&sources, e))?;
+        if let Some(output) = artifact.as_deref()
+            && !cli.no_incremental
+            && cli.libraries.is_empty()
+        {
+            state = incremental::Build::new(output, &sources, optimize, debug);
+            if state.as_ref().is_some_and(|s| s.fresh(output)) {
+                if cli.verbose {
+                    eprintln!("fresh {}", output.display());
+                }
+                if matches!(action, Action::Run { .. }) {
+                    let status = Command::new(output).status()?;
+                    ensure!(status.success(), "program exited with {status}");
+                }
+                return Ok(());
+            }
+        }
+        bento::hir::resolve_module(&ast, true).and_then(bento::mir::check)
+    } else {
+        let mode = match action {
+            Action::Check { .. } => Mode::Check,
+            Action::Test { .. } => Mode::Test,
+            _ => Mode::Build,
+        };
+        bento::driver::check_file(path, source, &mut sources, mode)
+    }
+    .map_err(|e| diagnostic(&sources, e))?;
+    let mut build = |program: &bento::mir::Program, output: &std::path::Path| -> Result<()> {
+        let object = bento::codegen::build_object(
+            program,
+            optimize,
+            debug.then_some(&sources),
+            state.as_mut().map(|s| &mut s.cache),
+        )?;
+        bento::linker::link_with(object, output, &cli.libraries)?;
+        if let Some(s) = &state {
+            s.save(output);
+            if cli.verbose {
+                eprintln!(
+                    "compiled {} functions, reused {}",
+                    s.cache.compiled, s.cache.reused
+                );
+            }
+        }
+        Ok(())
+    };
+
+    match action {
+        Action::Check { .. } => Ok(()),
+        Action::Build { .. } => {
+            let output = artifact.context("missing build output")?;
             if output.exists() {
                 ensure!(
                     {

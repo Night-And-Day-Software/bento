@@ -122,6 +122,7 @@ pub struct Project {
     pub entry: PathBuf,
     pub name: String,
     pub packages: Packages,
+    pub debug: [bool; 2],
     pub dev: bool,
     pub release: bool,
 }
@@ -271,6 +272,19 @@ impl Project {
             packages: HashMap::new(),
         };
         let (name, _, entry) = resolver.visit(root, &doc, "root")?;
+        let debug = |name: &str, default| -> Result<bool> {
+            match doc
+                .get("profile")
+                .and_then(|t| t.get(name))
+                .and_then(|p| p.get("debug"))
+            {
+                Some(value) => value
+                    .as_bool()
+                    .context(format!("invalid debug flag in profile.{name}")),
+                None => Ok(default),
+            }
+        };
+        let debug = [debug("dev", true)?, debug("release", false)?];
         let dev = profile(&doc, "dev", false)?;
         let release = profile(&doc, "release", true)?;
         if changed {
@@ -283,6 +297,7 @@ impl Project {
             name,
             entry,
             packages: resolver.packages,
+            debug,
             dev,
             release,
         })
@@ -336,6 +351,10 @@ pub fn clean(root: &Path) -> Result<()> {
     let name = field(doc.get("package").context("missing [package]")?, "name")?;
     for release in [false, true] {
         let file = output(root, name, release, false)?;
+        let cache = file.parent().unwrap().join(".bento-cache");
+        if cache.is_dir() && !cache.is_symlink() {
+            fs::remove_dir_all(cache)?;
+        }
         if file.is_file() {
             fs::remove_file(file)?;
         }

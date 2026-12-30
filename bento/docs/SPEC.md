@@ -1106,9 +1106,15 @@ optimization = 2
 debug = false
 ```
 
-Run `bento new hello` or `bento init` to scaffold an application. Add `--lib` to scaffold a library with a public entry module at `src/lib.b`. Project names are ASCII identifiers. Generated names convert hyphens to underscores. The manifest names an existing entry within the package. Commit the generated `bento.lock`. Build artifacts go under `target/dev/` or `target/release/` with `--release`. Level 0 disables optimization and levels 1–3 select Cranelift speed optimization. Debug metadata remains proposed.
+Run `bento new hello` or `bento init` to scaffold an application. Add `--lib` to scaffold a library with a public entry module at `src/lib.b`. Project names are ASCII identifiers. Generated names convert hyphens to underscores. The manifest names an existing entry within the package. Commit the generated `bento.lock`. Build artifacts go under `target/dev/` or `target/release/` with `--release`. Level 0 disables optimization and levels 1–3 select Cranelift speed optimization. Package builds and runs emit DWARF 4 function names and source lines by default in dev builds. Set `debug = true` or `false` in either profile to override its default. Explicit source builds and release builds default to no debug information. Use `-g` or `--debug` to enable it for an invocation. Optimizations may combine lines. Local variable inspection is still open.
 
-With no source argument, `check`, `build`, `run` and `test` find the nearest manifest from the working directory. Explicit source arguments keep the single-file workflow. `clean` removes the two default package executables. Libraries are checked and compiled through importing applications.
+For example, from the compiler workspace, run `bento build -g examples/mvp.b -o mvp`, then `gdb ./mvp`. In GDB, use `break mvp.b:3`, `run`, `bt` and `continue` to stop in `add`, inspect the call stack and finish with output `35`.
+
+`build` and package `run` store incremental data in `.bento-cache/` beside the executable. The compiler loads and parses the import graph on each invocation. Matching source paths and contents, compiler binary, native target, options, linker environment and executable digest allow it to skip semantic checks, code generation and linking. After an edit it checks the program again and reuses unchanged Cranelift functions, including runtime functions. It rebuilds relocations and debug locations for the current program. Explicit native library options (`-L` or `-l`) disable reuse.
+
+Use `-v` or `--verbose` for reuse counts or a fresh build message on stderr. Use `--no-incremental` to bypass the cache, for example after replacing a system linker or library in place. Remove the adjacent cache directory to clear standalone or custom output caches.
+
+With no source argument, `check`, `build`, `run` and `test` find the nearest manifest from the working directory. Explicit source arguments keep the single-file workflow. `clean` removes the two default package executables and their profile caches. Libraries are checked and compiled through importing applications.
 
 Use `bento add mathkit --path ../mathkit` for a local dependency. The saved path resolves relative to the manifest. A dependency can also use `mathkit = { path = "../mathkit", version = "1" }`. Use `bento remove mathkit` to remove it. The declared name must match the package name. Cycles are errors.
 

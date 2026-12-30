@@ -65,6 +65,9 @@ impl Sources {
         }
         message.replace("#slice#", "std.slice.")
     }
+    pub fn files(&self) -> &[File] {
+        &self.files
+    }
     pub fn paths(&self) -> impl Iterator<Item = &Path> {
         self.files.iter().map(|f| f.path.as_path())
     }

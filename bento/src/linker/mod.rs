@@ -10,6 +10,11 @@ pub struct Libraries {
     names: Vec<String>,
 }
 
+impl Libraries {
+    pub fn is_empty(&self) -> bool {
+        self.paths.is_empty() && self.names.is_empty()
+    }
+}
 pub fn link(object: Vec<u8>, output: &Path) -> Result<()> {
     link_with(object, output, &Libraries::default())
 }

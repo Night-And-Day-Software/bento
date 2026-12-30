@@ -1,4 +1,6 @@
 mod bridge;
+pub mod cache;
+mod debug;
 mod format;
 mod heap;
 mod numeric;
@@ -33,8 +35,16 @@ pub fn object(program: &mir::Program) -> Result<Vec<u8>> {
     object_with_options(program, false)
 }
 pub fn object_with_options(program: &mir::Program, optimize: bool) -> Result<Vec<u8>> {
+    build_object(program, optimize, None, None)
+}
+pub fn build_object(
+    program: &mir::Program,
+    optimize: bool,
+    sources: Option<&crate::driver::Sources>,
+    cache: Option<&mut cache::Cache>,
+) -> Result<Vec<u8>> {
     bridge::combine(
-        emit_object(program, native_isa(optimize)?)?,
+        emit_object(program, native_isa(optimize)?, sources, cache)?,
         program.bodies(),
     )
 }
@@ -46,10 +56,20 @@ pub fn cranelift_ir(program: &mir::Program, optimize: bool) -> Result<String> {
         default_libcall_names(),
     )?);
     let mut text = String::new();
-    emit(&mut module, program, false, Some(&mut text))?;
+    emit(&mut module, program, false, Some(&mut text), None, None)?;
     Ok(text)
 }
 
+pub fn target_fingerprint(optimize: bool) -> Result<String> {
+    let isa = native_isa(optimize)?;
+    let flags = isa
+        .isa_flags()
+        .iter()
+        .map(ToString::to_string)
+        .collect::<Vec<_>>()
+        .join(",");
+    Ok(format!("{} {flags}", isa.triple()))
+}
 fn native_isa(optimize: bool) -> Result<cranelift_codegen::isa::OwnedTargetIsa> {
     let mut flags = settings::builder();
     if optimize {
@@ -66,9 +86,19 @@ fn native_isa(optimize: bool) -> Result<cranelift_codegen::isa::OwnedTargetIsa> 
 fn emit_object(
     program: &mir::Program,
     isa: cranelift_codegen::isa::OwnedTargetIsa,
+    sources: Option<&crate::driver::Sources>,
+    mut cache: Option<&mut cache::Cache>,
 ) -> Result<Vec<u8>> {
     let mut module = ObjectModule::new(ObjectBuilder::new(isa, "bento", default_libcall_names())?);
-    emit(&mut module, program, false, None)?;
+    let mut lines = vec![];
+    emit(
+        &mut module,
+        program,
+        false,
+        None,
+        sources.map(|_| &mut lines),
+        cache.as_deref_mut(),
+    )?;
     // The runtime has its own function indices and cannot see user declarations.
     let runtime = crate::parser::parse(concat!(
         include_str!("../../libraries/std/io.b"),
@@ -82,8 +112,12 @@ fn emit_object(
     .and_then(|p| crate::hir::resolve_module(&p, false))
     .and_then(mir::check)
     .map_err(|(span, msg)| anyhow!("embedded runtime at {span:?}: {msg}"))?;
-    emit(&mut module, &runtime, true, None)?;
-    Ok(module.finish().emit()?)
+    emit(&mut module, &runtime, true, None, None, cache)?;
+    let mut product = module.finish();
+    if let Some(s) = sources {
+        debug::write(&mut product, s, lines)?;
+    }
+    Ok(product.emit()?)
 }
 
 fn emit(
@@ -91,6 +125,8 @@ fn emit(
     program: &mir::Program,
     runtime: bool,
     mut dump: Option<&mut String>,
+    mut lines: Option<&mut Vec<debug::Function>>,
+    mut cache: Option<&mut cache::Cache>,
 ) -> Result<()> {
     let functions = program.bodies();
     let int = AbiParam::new(types::I64);
@@ -161,6 +197,9 @@ fn emit(
         ctx.func.signature = sig.clone();
         let mut builder_ctx = FunctionBuilderContext::new();
         let mut b = FunctionBuilder::new(&mut ctx.func, &mut builder_ctx);
+        if lines.is_some() {
+            b.set_srcloc(cranelift_codegen::ir::SourceLoc::new(0));
+        }
         let entry = b.create_block();
         b.append_block_params_for_function_params(entry);
         b.switch_to_block(entry);
@@ -211,7 +250,10 @@ fn emit(
         let one = b.ins().iconst(types::I64, 1);
         let mut regs: Vec<Option<cranelift_codegen::ir::Value>> = vec![];
         let mut guards = Vec::new();
-        for inst in &f.code {
+        for (i, inst) in f.code.iter().enumerate() {
+            if lines.is_some() {
+                b.set_srcloc(cranelift_codegen::ir::SourceLoc::new(i as u32 + 1));
+            }
             let get = |i: usize| regs[i].expect("MIR used a void instruction as a value");
             let target = match *inst {
                 Inst::Load(i)
@@ -630,7 +672,52 @@ fn emit(
             use std::fmt::Write;
             writeln!(text, "; {}\n{}", f.name, ctx.func.display())?;
         } else {
-            module.define_function(*id, &mut ctx)?;
+            if let Some(cache) = cache.as_deref_mut() {
+                let (_, hit) = ctx
+                    .compile_with_cache(module.isa(), cache, &mut Default::default())
+                    .map_err(|e| anyhow!("{e:?}"))?;
+                if hit {
+                    cache.reused += 1;
+                } else {
+                    cache.compiled += 1;
+                }
+                let buf = &ctx.compiled_code().unwrap().buffer;
+                let relocs = buf
+                    .relocs()
+                    .iter()
+                    .map(|r| cranelift_module::ModuleReloc::from_mach_reloc(r, &ctx.func, *id))
+                    .collect::<Vec<_>>();
+                module.define_function_bytes(*id, buf.alignment as u64, buf.data(), &relocs)?;
+            } else {
+                module.define_function(*id, &mut ctx)?;
+            }
+            if let Some(lines) = lines.as_deref_mut() {
+                let buf = &ctx.compiled_code().unwrap().buffer;
+                let rows = buf
+                    .get_srclocs_sorted()
+                    .iter()
+                    .filter_map(|r| {
+                        let index = r.loc.bits();
+                        if index == u32::MAX {
+                            return None;
+                        }
+                        Some((
+                            r.start,
+                            if index == 0 {
+                                f.span
+                            } else {
+                                f.spans[index as usize - 1]
+                            },
+                        ))
+                    })
+                    .collect();
+                lines.push(debug::Function {
+                    id: *id,
+                    name: f.name.clone(),
+                    size: buf.data().len() as u64,
+                    rows,
+                });
+            }
         }
     }
     let tests: Vec<_> = functions
@@ -792,7 +879,7 @@ mod tests {
                 .unwrap()
                 .finish(settings::Flags::new(flags))
                 .unwrap();
-            let bytes = super::emit_object(&program, isa).unwrap();
+            let bytes = super::emit_object(&program, isa, None, None).unwrap();
             assert!(bytes.starts_with(magic), "{target}");
         }
     }

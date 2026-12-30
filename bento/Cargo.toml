@@ -10,7 +10,10 @@ anyhow = "1"
 ariadne = "0.5"
 chumsky = { version = "0.10", default-features = false, features = ["std"] }
 clap = { version = "4", features = ["derive"] }
-cranelift-codegen = "0.121"
+cranelift-codegen = { version = "0.121", features = ["incremental-cache"] }
+gimli = { version = "0.31", features = ["write"] }
+object = { version = "0.36", features = ["write"] }
+blake3 = "1"
 cranelift-frontend = "0.121"
 cranelift-module = "0.121"
 cranelift-native = "0.121"

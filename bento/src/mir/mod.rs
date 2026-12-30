@@ -71,8 +71,8 @@ pub struct Body {
     pub code: Vec<Inst>,
     pub result: Option<Reg>,
     pub labels: Vec<usize>,
-    spans: Vec<Span>,
-    span: Span,
+    pub(crate) spans: Vec<Span>,
+    pub(crate) span: Span,
 }
 #[derive(Clone, Copy)]
 struct Loop {
