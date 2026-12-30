@@ -1205,7 +1205,23 @@ cargo test --test bootstrap_semantic
 
 [Semantic analysis](../bootstrap/semantic/semantic.b) exposes `semantic.check(ref source)`. It registers names and signatures before checking bodies. The returned module indexes `nodes`, `types`, `modes` and `targets` by AST node number. Checked rows contain the node index, kind, start, end, declaration index and type. A target of -1 means no linked source declaration. Statements can have an empty type. Both modes report the first diagnostic as `Error start end message` on standard output.
 
-This stage covers §27, local inference, forward calls, records, methods, enums, arrays, tuples, contextual Option and Result constructors, propagation, contracts and definite initialization. It recognizes std.io and selected built-ins. Expression checking has a depth limit of 128. Closures, FFI and full standard library resolution remain open. Reference modes are checked here. The standalone MIR pass below handles move and loan analysis.
+This stage covers §27, local inference, forward calls, records, methods, enums, arrays, tuples, contextual Option and Result constructors, propagation, contracts and definite initialization. It recognizes std.io and selected built-ins. Expression checking has a depth limit of 128. FFI and full standard library resolution remain open. Reference modes are checked here. The standalone MIR pass below handles move and loan analysis.
+
+### Standalone closures and function values
+
+The [Bento checker](../bootstrap/semantic/semantic.b) implements the [local closure rules](#local-closures) through checked MIR. The parser retains capture modes and byte spans. Each inferred closure has a distinct type. A capture links its source declaration to a slot in the closure environment. When only an inner closure reads an outer local, each intervening closure gets a slot. A parameter or local inside a closure can shadow an enclosing name.
+
+The [MIR builder](../bootstrap/mir/mir.b) evaluates captures at construction and emits a separate entry for each body. Shared and exclusive captures use the same loan analysis as explicit borrows. A captured owner can be replaced through a mutable receiver but cannot be moved out. A reference returned by a local closure conservatively retains the receiver and borrowed arguments until its last use.
+
+Named functions and converted closures share a table of possible targets per signature. The final component of a signature key is its result, so `fnmut<int,int>` represents `fn mut(int):int`. The checker uses every possible environment of that signature to decide whether a value can be copied. A `Dispatch` instruction borrows the receiver before evaluating arguments. Native tag layout and executable dispatch remain in the Rust backend.
+
+```sh
+bento build bootstrap/drivers/check.b -o target/bootstrap-check
+BENTO_SOURCE=examples/function_tests.b BENTO_DISPATCH=1 target/bootstrap-check
+BENTO_SOURCE=examples/closure_tests.b BENTO_MIR=1 target/bootstrap-check
+```
+
+Dispatch rows contain the target index, signature key, body node, body kind and start and end byte offsets. These indices are local to one checked module and have no ABI significance.
 
 ### Standalone module resolution
 

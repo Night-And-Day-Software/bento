@@ -247,6 +247,12 @@ pub declare outputs(m:ref semantic.Module, leaves:ref List<Leaf>, call:int, site
     var paths = List<string>.new()
     const target = m.targets.get(call)
     const n = m.nodes.borrow(call)
+    if n.mode == "fn" || n.mode == "fnmut" {
+        -- A local receiver or borrowed argument can back a result.
+        -- Erased signatures have only owned inputs and outputs.
+        if m.modes.get(call) != "" { paths.push(path.clone()) }
+        return paths
+    }
     if target < 0 {
         const callee = m.nodes.borrow(n.children.get(0))
         if callee.text == "Some" || callee.text == "Ok" || callee.text == "Err" {

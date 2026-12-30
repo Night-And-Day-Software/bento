@@ -44,6 +44,24 @@ declare owned(m:ref semantic.Module, ty:string):boolean {
         -- Expanding recursive specializations cannot prove copyability.
         if pos > m.nodes.len() + 128 { return true }
         const family = container.family(name.clone())
+        -- Only the environment contributes storage, never the argument
+        -- and result types. Erased signatures share all converted layouts.
+        if family == "fn" || family == "fnmut" || (family == "" && name != "" && semantic.closure_type(ref name)) {
+            for idx in 0..m.dispatch.len() {
+                const target = m.dispatch.borrow(idx)
+                if target.signature == name && kind(ref m, target.body) == "Closure" {
+                    pending.push(m.types.get(target.body))
+                }
+            }
+            for idx in 0..m.captures.len() {
+                const j = m.captures.get(idx)
+                const slot = m.nodes.borrow(j)
+                if m.types.get(slot.children.get(0)) != name { continue }
+                if slot.mode == "mut" { return true }
+                if slot.mode == "" { pending.push(m.types.get(j)) }
+            }
+            continue
+        }
         if family == "[" || family == "(" {
             var index = 1
             loop {
@@ -111,7 +129,7 @@ declare place(m:ref semantic.Module, g:ref mut List<Op>, i:int, action:string, h
     }
     if kind(ref m, p) != "Id" { return expr(ref m, ref mut g, p, "Read", -1, next) }
     const root = m.targets.get(p)
-    if root < 0 || kind(ref m, root) == "Import" || kind(ref m, root) == "Enum" || kind(ref m, root) == "RecordDecl" { return next }
+    if root < 0 || kind(ref m, root) == "Function" || kind(ref m, root) == "Import" || kind(ref m, root) == "Enum" || kind(ref m, root) == "RecordDecl" { return next }
     var k = action
     if k == "Take" {
         k = "Read"
@@ -141,12 +159,32 @@ declare expr(m:ref semantic.Module, g:ref mut List<Op>, i:int, action:string, ho
     const n = m.nodes.borrow(i)
     const k = n.kind.clone()
     const a = child(ref m, i, 0)
+    if k == "Id" && kind(ref m, m.targets.get(i)) == "Function" {
+        return emit(ref mut g, "FunctionValue", i, next, -1)
+    }
     if k == "Id" || k == "Index" || k == "Field" { return place(ref m, ref mut g, i, action, holder, next) }
     if k == "Unary.Move" { return place(ref m, ref mut g, a, "Take", holder, next) }
     if k == "Unary.Ref" { return place(ref m, ref mut g, a, "Shared", holder, next) }
     if k == "Unary.Mut" { return place(ref m, ref mut g, a, "Exclusive", holder, next) }
     var at = next
     var j = n.children.len()
+    if k == "Closure" {
+        at = emit(ref mut g, "Closure", i, at, -1)
+        var pos = m.captures.len()
+        while pos > 0 {
+            pos -= 1
+            const index = m.captures.get(pos)
+            const slot = m.nodes.borrow(index)
+            if slot.children.get(0) != i { continue }
+            var access = "Read"
+            if slot.mode == "ref" { access = "Shared" }
+            if slot.mode == "mut" { access = "Exclusive" }
+            if slot.mode == "" && owned(ref m, m.types.get(index)) { access = "Move" }
+            g.push(Op { kind:access; site:index; root:m.targets.get(index); path:List<string>.new(); holder:holder; next:at; other:-1 })
+            at = g.len() - 1
+        }
+        return at
+    }
     if k == "Call" {
         if m.types.get(i) == "never" { at = -1 }
         const loan = i
@@ -165,7 +203,9 @@ declare expr(m:ref semantic.Module, g:ref mut List<Op>, i:int, action:string, ho
             }
         }
         -- The call uses every argument even when its result is dead.
-        g.push(Op { kind:"Call"; site:i; root:-1; path:List<string>.new(); holder:dest; next:at; other:-1 })
+        var operation = "Call"
+        if n.mode == "fn" || n.mode == "fnmut" { operation = "Dispatch" }
+        g.push(Op { kind:operation; site:i; root:-1; path:List<string>.new(); holder:dest; next:at; other:-1 })
         at = g.len() - 1
         var use = "Take"
         if m.targets.get(i) < 0 {
@@ -176,6 +216,11 @@ declare expr(m:ref semantic.Module, g:ref mut List<Op>, i:int, action:string, ho
         while j > 1 {
             j -= 1
             at = expr(ref m, ref mut g, n.children.get(j), use.clone(), loan, at)
+        }
+        if n.mode == "fn" || n.mode == "fnmut" {
+            var receiver = "Shared"
+            if n.mode == "fnmut" { receiver = "Exclusive" }
+            return place(ref m, ref mut g, a, receiver, loan, at)
         }
         if kind(ref m, a) == "Field" {
             const base = child(ref m, a, 0)
@@ -299,7 +344,8 @@ declare stmt(m:ref semantic.Module, g:ref mut List<Op>, i:int, next:int, stop:in
     if k == "Return" {
         at = emit(ref mut g, "Return", i, -1, -1)
         at = conditions(ref m, ref mut g, contract_id, true, at, failure)
-        if m.modes.get(fn_id) != "" { return expr(ref m, ref mut g, a, "Escape", i, at) }
+        const function = m.nodes.borrow(fn_id)
+        if m.modes.get(fn_id) != "" || (function.kind == "Closure" && function.mode != "") { return expr(ref m, ref mut g, a, "Escape", i, at) }
         return expr(ref m, ref mut g, a, "Take", i, at)
     }
     if k == "Const" || k == "Var" {
@@ -344,6 +390,20 @@ pub declare lower(m:ref semantic.Module):List<Op> {
     var g = List<Op>.new()
     for i in 0..m.nodes.len() {
         const n = m.nodes.borrow(i)
+        if n.kind == "Closure" && n.text != "" {
+            const body = child(ref m, i, n.children.len() - 1)
+            const end = emit(ref mut g, "Return", i, -1, -1)
+            var start = end
+            if kind(ref m, body) == "Block" {
+                start = stmt(ref m, ref mut g, body, end, -1, -1, i, -1, -1)
+            } else {
+                var action = "Take"
+                if n.mode != "" { action = "Escape" }
+                start = expr(ref m, ref mut g, body, action, i, end)
+            }
+            emit(ref mut g, "Entry", i, start, -1)
+            continue
+        }
         if n.kind != "Function" && n.kind != "Method" && n.kind != "Test" { continue }
         const body = child(ref m, i, n.children.len() - 1)
         if kind(ref m, body) != "Block" { continue }

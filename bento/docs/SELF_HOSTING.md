@@ -9,10 +9,12 @@ The [bootstrap stages](SPEC.md#26-self-hosting) define the overall goal. The tab
 | Step | Work | Completion check |
 | --- | --- | --- |
 | 1 | [Local module resolution](SPEC.md#standalone-module-resolution) — complete | The checker resolves local files, folders, aliases and selective imports. It rejects private imports and cycles. |
-| 2 | Closures and function values | Check captures, callable signatures and calls through function values. Reject invalid moves and overlapping borrows of captured data. |
+| 2 | [Closures and function values](SPEC.md#standalone-closures-and-function-values) — checked through MIR | Check captures, callable signatures and calls through function values. Reject invalid moves and overlapping borrows of captured data. |
 | 3 | FFI, pointers and unsafe blocks | Check foreign declarations and pointer operations. Reject unsafe operations outside an allowed block. |
 | 4 | Standard library integration | Resolve and check the [bundled modules](../libraries/std/) the compiler imports. Track package dependency resolution separately. |
 | 5 | Destructors and automatic cleanup | Generate cleanup for normal exits, returns, loop jumps and error propagation. Verify that each live owner is destroyed exactly once, including after partial moves. |
+
+The next implementation step is §20 FFI, pointers and unsafe blocks. The [closure](../examples/closure_tests.b) and [function-value](../examples/function_tests.b) suites exercise step 2. The [comparison test](../tests/bootstrap_semantic.rs) also checks rejected programs against Rust. Native execution still uses Rust.
 
 Use the [checker driver](../bootstrap/drivers/check.b) as the first entry point, then check the remaining drivers and test files separately. Record any unsupported syntax, missing imports or differences from the Rust compiler as regression cases.
 

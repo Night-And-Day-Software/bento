@@ -249,3 +249,10 @@
 - Added the [self-hosting roadmap](SELF_HOSTING.md) and linked it from [§26](SPEC.md#26-self-hosting). Local module resolution is complete. Checking the compiler's own source tree is the next milestone.
 - Verified links, section references, formatting and whitespace. On Linux x86-64, 138 workspace tests and 94 Bento tests in 16 separate suites passed. The native MVP printed 35.
 - The remaining steps are proposed work. No compiler behavior changed.
+
+## §26 Closures and function values in Bento
+
+- Implemented [roadmap step 2](SPEC.md#standalone-closures-and-function-values) through checked MIR. Capture slots link nested receivers to their sources. Construction copies, moves or borrows each source. Separate body entries check captured state and prevent moves out of a receiver.
+- Added callable signature checking, named and imported function values, contextual conversions, a dispatch table and shared or exclusive calls. The [checker driver](../bootstrap/drivers/check.b) exposes targets with `BENTO_DISPATCH=1`. Converted environments reject borrowed fields, custom destructors and recursive inline layouts.
+- On Linux x86-64, formatting, 138 workspace tests and 99 Bento tests across 16 separate suites passed. The [comparison suite](../tests/bootstrap_semantic.rs) checks both shipped suites and accepted and rejected programs against Rust. The independent model matched 522 native traces and both checkers rejected 207 invalid sequences. The native MVP printed 35. Checked local documentation links, dispatch output and whitespace.
+- Local closures returning references conservatively retain their receiver and borrowed inputs. A generic function containing `const f = (y:T):T => y` specialized successfully in Bento while Rust reported an unknown type T. Native dispatch and code generation still use Rust. All three drivers and four bootstrap suites stop at the unsupported `std.bytes` import when checked by the standalone frontend. Step 3 covers FFI, pointers and unsafe blocks. Bundled library integration follows in step 4. macOS and Windows were not run locally.

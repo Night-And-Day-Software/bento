@@ -65,6 +65,18 @@ declare main() {
             }
             match semantic.check_file(ref path) {
                 case Ok(items) {
+                    const key_dispatch = "BENTO_DISPATCH"
+                    match env.get(ref key_dispatch) {
+                        case Some(_) {
+                            for j in 0..items.dispatch.len() {
+                                const t = items.dispatch.borrow(j)
+                                const body = items.nodes.borrow(t.body)
+                                io.println("{j} {t.signature} {t.body} {body.kind} {body.start} {body.end}")
+                            }
+                            return
+                        }
+                        case None {}
+                    }
                     for i in 0..items.nodes.len() {
                         const item = items.nodes.borrow(i)
                         emit(ref item, i, items.types.get(i), items.targets.get(i))

@@ -6,6 +6,7 @@
 pub struct Node {
     pub kind:string
     pub file:string
+    pub global_name:string
     pub text:string
     pub mode:string
     pub start:int
@@ -35,7 +36,7 @@ declare annotation(raw:ref string):(string,string) {
                 const t = tokens.borrow(i)
                 i += 1
                 if t.kind == "Ref" && name == "" { mode = "ref"; continue }
-                if t.kind == "Mut" && mode == "ref" { mode = "mut"; continue }
+                if t.kind == "Mut" && mode == "ref" && name == "" { mode = "mut"; continue }
                 if t.kind == "Less" && i < tokens.len() {
                     const next = tokens.borrow(i)
                     if next.kind == "At" {
@@ -115,7 +116,7 @@ declare build(source:ref string, syntax:ref List<parser.Node>):List<Node> {
             }
         }
         roots.push(nodes.len())
-        nodes.push(Node { file:""; kind:kind; text:text; mode:mode; start:s.start; end:s.end; children:children })
+        nodes.push(Node { global_name:""; file:""; kind:kind; text:text; mode:mode; start:s.start; end:s.end; children:children })
     }
     return nodes
 }

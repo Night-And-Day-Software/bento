@@ -123,3 +123,27 @@ declare test "trait dispatch resolves each specialized receiver to its own metho
     }
     assert_eq(calls, 2)
 }
+
+declare test "transitive captures link to the nearest environment" {
+    const m = checked("declare main() {{ const x = 1; const outer = ():int => {{ const inner = ():int => x; return inner() }}; outer() }}")
+    assert_eq(m.captures.len(), 2)
+    const outer = m.captures.get(0)
+    const inner = m.captures.get(1)
+    assert_eq(m.targets.get(inner), outer)
+    const source = m.nodes.borrow(m.targets.get(outer))
+    assert_eq(source.text.clone(), "x")
+    const slot = m.nodes.borrow(inner)
+    assert_eq(slot.end - slot.start, 1)
+}
+
+declare test "dispatch targets are unique per signature and body" {
+    const m = checked("declare one():int {{ return 1 }}\ndeclare main() {{ var f:fn mut():int = one; f = one; const x = 2; const g = ():int => x; f = g; f() }}")
+    assert_eq(m.dispatch.len(), 2)
+    const first = m.dispatch.borrow(0)
+    const second = m.dispatch.borrow(1)
+    assert_eq(first.signature.clone(), second.signature.clone())
+    const named = m.nodes.borrow(first.body)
+    const closure = m.nodes.borrow(second.body)
+    assert_eq(named.kind.clone(), "Function")
+    assert_eq(closure.kind.clone(), "Closure")
+}

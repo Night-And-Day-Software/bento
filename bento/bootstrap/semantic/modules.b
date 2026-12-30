@@ -296,7 +296,12 @@ declare link(nodes:ref mut List<ast.Node>, scope:ref List<Binding>):Result<boole
         var node = nodes.get(i)
         const k = node.kind.clone()
         var key = ""
-        if k == "Id" { key = node.text.clone() }
+        if k == "Id" {
+            key = node.text.clone()
+            -- Keep the lexical spelling for shadowing. Bare function
+            -- values consult this fallback after local lookup.
+            node.global_name = find(ref scope, key.clone())
+        }
         if k == "Field" {
             const base = paths.get(node.children.get(0))
             const member = paths.get(node.children.get(1))
@@ -342,7 +347,7 @@ declare link(nodes:ref mut List<ast.Node>, scope:ref List<Binding>):Result<boole
 
 pub declare load(file:ref string):Result<List<ast.Node>,parser.Diagnostic> {
     var loader = Loader { units:List<Unit>.new(); nodes:List<ast.Node>.new(); roots:List<int>.new() }
-    const site = ast.Node { file:file.clone(); kind:"Module"; text:""; mode:""; start:0; end:0; children:List<int>.new() }
+    const site = ast.Node { global_name:""; file:file.clone(); kind:"Module"; text:""; mode:""; start:0; end:0; children:List<int>.new() }
     if fs.kind(ref file) != 1 { return Err(problem(ref site, "source file not found")) }
     loader.load(fs.canonical(ref file), ref site)?
     return Ok(loader.nodes)

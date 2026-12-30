@@ -111,6 +111,8 @@ fn compare_bootstrap_semantics() {
         verify_lowering(&exe, Path::new(root));
     }
     for name in [
+        "closure_tests",
+        "function_tests",
         "mvp",
         "ownership",
         "ownership_flow",
@@ -128,6 +130,7 @@ fn compare_bootstrap_semantics() {
     let path = dir.path().join("case.b");
     module_cases(&exe, dir.path());
     ownership_cases(&exe, &path);
+    closure_cases(&exe, &path);
     specialization_cases(&exe, &path);
     fs::write(
         &path,
@@ -267,8 +270,98 @@ fn compare_mir(exe: &Path, file: &Path, expected: Option<&str>) {
     }
 }
 
+fn closure_cases(exe: &Path, file: &Path) {
+    for (source, message) in [
+        (
+            "declare class Item { pub x:int; declare drop(ref mut self) {} }\ndeclare main() { const t = Item { x:3 }; const f:fn():int = ():int => t.x; f() }",
+            "destructor",
+        ),
+        (
+            "declare type R<@a> { x:ref @a int }\ndeclare main() { const n = 1; const t = R { x:ref n }; const f:fn():int = ():int => t.x; f() }",
+            "borrowed callable",
+        ),
+    ] {
+        fs::write(file, source).unwrap();
+        compare_mir(exe, file, Some(message));
+    }
+    for (body, error) in [
+        ("const f = (n:int):int => n + x; f(3); f(4)", None),
+        (
+            "var f = [ref mut x] ():int => { x += 1; return x }; f(); x = 5",
+            None,
+        ),
+        ("const f = (n:ref int):int => n; f(ref x)", None),
+        (
+            "const f = [ref x] ():ref int => ref x; const a = f(); const y = a; x = 3",
+            None,
+        ),
+        (
+            "const f = [ref x] ():ref int => ref x; const a = f(); x = 3; const y = a",
+            Some("conflicting"),
+        ),
+        (
+            "var f = [ref mut x] ():int => x; var g = f; f(); g()",
+            Some("moved"),
+        ),
+        (
+            "var f = [ref mut x] ():int => x; x = 3; f()",
+            Some("conflicting"),
+        ),
+        (
+            "var f = [ref mut x] ():int => x; var g = [ref mut x] ():int => x; f(); g()",
+            Some("conflicting"),
+        ),
+        ("const f = [ref mut x] ():int => x", Some("var closure")),
+        ("const f = [ref x] (x:int):int => x", Some("captured local")),
+        (
+            "const f = [ref x, ref x] ():int => x",
+            Some("duplicate closure capture"),
+        ),
+        (
+            "var outer = [ref mut x] ():int => { var inner = [ref mut x] ():int => x; x = 2; return inner() }; outer()",
+            Some("conflicting"),
+        ),
+        (
+            "const f:fn():int = [ref x] ():int => x",
+            Some("borrowed closure"),
+        ),
+        (
+            "var f = ():int => x; const g:fn():int = f",
+            Some("signature mismatch"),
+        ),
+        ("const f:fn():boolean = value", Some("signature mismatch")),
+        ("const f:fn mut():int = value; f()", Some("mutable binding")),
+        (
+            "var f:fn mut():int = value; var g = ref mut f; f(); g()",
+            Some("conflicting"),
+        ),
+        ("const f = value; f(1)", Some("argument count")),
+        (
+            r#"const s = "a"; const f = ():string => s.clone(); const t = s; f()"#,
+            Some("moved"),
+        ),
+        (
+            r#"const s = "a"; const f = ():string => s; f()"#,
+            Some("move through"),
+        ),
+        (
+            r#"const s = "a"; const f:fn():string = ():string => s.clone(); const g = f; f()"#,
+            Some("moved"),
+        ),
+    ] {
+        fs::write(
+            file,
+            format!("declare value():int {{ return 1 }}\ndeclare main() {{ var x = 1; {body} }}"),
+        )
+        .unwrap();
+        compare_mir(exe, file, error);
+    }
+}
+
 fn ownership_cases(exe: &Path, file: &Path) {
     for name in [
+        "closure_tests",
+        "function_tests",
         "mvp",
         "ownership",
         "ownership_flow",
@@ -628,6 +721,12 @@ declare main() {
     const p:Point = Point { x:copy(t.a.value()) }
     const n = t.b.value() + p.x
 }"#,
+    )
+    .unwrap();
+    compare_mir(exe, &entry, None);
+    fs::write(
+        &entry,
+        "@bake(local.tools.a.{value as read})\ndeclare main() { const f = read; const x = f() }",
     )
     .unwrap();
     compare_mir(exe, &entry, None);

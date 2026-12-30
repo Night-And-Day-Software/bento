@@ -116,3 +116,32 @@ declare test "an existing reference survives packaging and generic forwarding" {
     const pass = "declare pass<T>(x:T):T {{ return x }}\n"
     rejects("{pass}declare main() {{ var x = 1; const r = ref x; const p:Option<ref int> = Some(r); const q = pass(p); x = 2; match q {{ case Some(y) {{ const z = y }} case None {{}} }} }}", "conflicting borrow")
 }
+
+declare test "nested environments have separate entries and exclusive calls" {
+    const graph = checked("declare main() {{ var x = 1; var outer = [ref mut x] ():int => {{ var inner = [ref mut x] ():int => {{ x += 1; return x }}; return inner() }}; outer(); x = 3 }}")
+    var entries = 0
+    var calls = 0
+    var closures = 0
+    for j in 0..graph.len() {
+        const op = graph.borrow(j)
+        if op.kind == "Entry" { entries += 1 }
+        if op.kind == "Closure" { closures += 1 }
+        if op.kind == "Dispatch" { calls += 1 }
+    }
+    assert_eq(entries, 3)
+    assert_eq(closures, 2)
+    assert_eq(calls, 2)
+}
+
+declare test "closure loans follow aliases and returned references" {
+    rejects("declare main() {{ var x = 1; const f = [ref x] ():ref int => ref x; const r = f(); x = 2; const y = r }}", "conflicting borrow")
+    checked("declare main() {{ var x = 1; const f = [ref x] ():ref int => ref x; const r = f(); const y = r; x = 2 }}")
+    rejects("declare main() {{ var x = 1; var f = [ref mut x] ():int => x; var g = f; x = 3; g() }}", "conflicting borrow")
+    rejects("declare main() {{ const f = ():ref int => {{ const x = 1; return ref x }}; const a = f() }}", "escaping local reference")
+}
+
+declare test "owned captures move at construction and cannot leave a receiver" {
+    rejects("declare main() {{ const s = \"a\"; const f = ():string => s.clone(); const t = s }}", "use of moved value")
+    rejects("declare main() {{ const s = \"a\"; const f = ():string => s; f() }}", "cannot move through a reference")
+    rejects("declare main() {{ const s = \"a\"; const f:fn():string = ():string => s.clone(); const g = f; f() }}", "use of moved value")
+}

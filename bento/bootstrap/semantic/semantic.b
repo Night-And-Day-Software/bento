@@ -5,9 +5,17 @@
 @bake("../syntax/parser.b")
 @bake(std.bytes)
 
--- All side tables use the same indices as nodes. A target of -1 means
--- there is no source declaration (including built-in operations).
+-- Each signature selects from its own set of function and closure bodies.
+pub struct Target {
+    pub signature:string
+    pub body:int
+}
+
 pub struct Module {
+    pub dispatch:List<Target>
+    pub captures:List<int>
+    -- types, targets and modes use node indices. A target of -1 means
+    -- there is no source declaration (including built-in operations).
     pub nodes:List<ast.Node>
     pub types:List<string>
     pub targets:List<int>
@@ -26,7 +34,16 @@ struct Instance {
     pub level:int
 }
 
+struct Frame {
+    pub node:int
+    pub first:int
+    pub mutable:boolean
+}
+
 struct Checker {
+    pub dispatch:List<Target>
+    pub captures:List<int>
+    pub frames:List<Frame>
     pub parents:List<int>
     pub claims:List<traits.Claim>
     pub instances:List<Instance>
@@ -47,6 +64,11 @@ struct Checker {
     pub in_contract:boolean
     pub problem:int
     pub message:string
+}
+
+pub declare closure_type(name:ref string):boolean {
+    const raw = bytes.from_utf8(ref name)
+    return raw.len() >= 8 && ast.slice(ref raw, 0, 8) == "$closure"
 }
 
 declare integer(t:ref string):boolean {
@@ -87,6 +109,286 @@ declare lookup(table:ref List<Symbol>, name:ref string):int {
 }
 
 impl Checker {
+    -- Resolve across every intervening receiver. An inner initializer
+    -- reads the outer slot, never the original local behind that slot.
+    declare capture(ref mut self, site:int, source:int):int {
+        var current = source
+        for j in 0..self.frames.len() {
+            const frame = self.frames.get(j)
+            var outside = false
+            for pos in 0..frame.first {
+                const local = self.locals.borrow(pos)
+                if local.node == source { outside = true; break }
+            }
+            if !outside { continue }
+            const owner = frame.node
+            const name = self.text(site)
+            const key = "$slot{owner}.{name}"
+            const known = self.global(key.clone())
+            if known >= 0 { current = known; continue }
+            var mode = ""
+            var origin = site
+            for pos in 0..self.count(owner) {
+                const item = self.child(owner, pos)
+                const k = self.kind(item)
+                if k != "SharedCapture" && k != "ExclusiveCapture" { continue }
+                if self.text(self.child(item, 0)) != name { continue }
+                if mode != "" { self.fail(item, "duplicate closure capture"); return current }
+                origin = item
+                mode = "ref"
+                if k == "ExclusiveCapture" { mode = "mut" }
+                self.link(item, current)
+            }
+            if mode == "mut" && !frame.mutable { self.fail(origin, "mutable capture requires a var closure") }
+            if mode == "mut" && !self.mutable_binding(current) { self.fail(origin, "mutable capture requires a mutable source") }
+            if !self.ready.get(source) { self.fail(site, "uninitialized capture '{name}'") }
+            var slot = self.nodes.get(origin)
+            slot.kind = "Capture"
+            slot.text = name.clone()
+            slot.mode = mode.clone()
+            slot.children = List<int>.new()
+            slot.children.push(owner)
+            const id = self.nodes.len()
+            const ty = self.types.get(current)
+            self.captures.push(id)
+            self.nodes.push(slot)
+            self.types.push(ty)
+            self.targets.push(current)
+            self.parents.push(owner)
+            while self.ready.len() <= id { self.ready.push(true) }
+            var access = "ref"
+            if frame.mutable && mode != "ref" { access = "mut" }
+            self.modes.push(access)
+            self.symbols.push(Symbol { name:key; node:id })
+            current = id
+        }
+        return current
+    }
+
+    declare mutable_binding(ref self, decl:int):boolean {
+        const mode = self.modes.get(decl)
+        return mode == "mut" || (self.kind(decl) == "Var" && mode != "ref")
+    }
+
+    declare callable(ref mut self, i:int, mutable:boolean):string {
+        var parts = List<string>.new()
+        const local = self.kind(i) == "Closure"
+        for j in 0..self.count(i) {
+            const p = self.child(i, j)
+            if self.kind(p) != "Parameter" { continue }
+            if !local && self.modes.get(p) != "" { self.fail(p, "callable parameters must be owned") }
+            parts.push(container.key(self.types.get(p), self.modes.get(p)))
+        }
+        if !local && self.modes.get(i) != "" { self.fail(i, "callable result must be owned") }
+        parts.push(container.key(self.types.get(i), self.modes.get(i)))
+        if mutable { return container.apply("fnmut", ref parts) }
+        return container.apply("fn", ref parts)
+    }
+
+    declare closure(ref mut self, i:int, mutable:boolean):string {
+        const saved = self.locals.len()
+        const returns = self.returns.clone()
+        const mode = self.return_mode.clone()
+        const loops = self.loops
+        self.frames.push(Frame { node:i; first:saved; mutable:mutable })
+        self.loops = 0
+        for j in 0..self.count(i) - 1 {
+            const p = self.child(i, j)
+            if self.kind(p) == "Parameter" {
+                const name = self.text(p)
+                if name == "self" { self.fail(p, "reserved closure parameter"); break }
+                const spec = self.last(p)
+                const ty = self.annotation(spec)
+                if ty == "void" { self.fail(p, "void parameter") }
+                const access = self.modes.get(spec)
+                self.bind(name, p, ty, access, true)
+            }
+            if self.kind(p) == "Type" {
+                const ty = self.annotation(p)
+                self.returns = ty.clone()
+                self.return_mode = self.modes.get(p)
+                const access = self.return_mode.clone()
+                self.modes.set(i, access)
+                self.mark(i, ty)
+            }
+        }
+        const signature = self.callable(i, mutable)
+        const body = self.last(i)
+        if self.kind(body) == "Block" {
+            if !self.block(body) && self.returns != "void" { self.fail(i, "missing closure return") }
+        } else {
+            const expected = self.returns.clone()
+            self.expect(body, expected)
+            if self.return_mode != "" || self.kind(body) == "Unary.Ref" || self.kind(body) == "Unary.Mut" {
+                if self.modes.get(body) != self.return_mode { self.fail(body, "reference return mismatch") }
+            }
+        }
+        for j in 0..self.count(i) {
+            const p = self.child(i, j)
+            if (self.kind(p) == "SharedCapture" || self.kind(p) == "ExclusiveCapture") && self.targets.get(p) < 0 {
+                self.fail(p, "expected a captured local")
+            }
+        }
+        self.frames.pop()
+        self.leave(saved)
+        self.returns = returns
+        self.return_mode = mode
+        self.loops = loops
+        var node = self.nodes.get(i)
+        node.mode = self.modes.get(i)
+        self.modes.set(i, "")
+        node.text = signature
+        self.nodes.set(i, node)
+        self.define("$closure{i}", i)
+        return self.mark(i, "$closure{i}")
+    }
+
+    -- A signature owns a closed set of named bodies and environments.
+    -- Its target index is stable across repeated conversions.
+    declare register_target(ref mut self, signature:string, body:int) {
+        for j in 0..self.dispatch.len() {
+            const t = self.dispatch.borrow(j)
+            if t.body == body && t.signature == signature { return }
+        }
+        self.dispatch.push(Target { signature:signature; body:body })
+    }
+
+    -- Check the completed dispatch table so a later conversion cannot
+    -- introduce an indirect cycle through another inline environment.
+    declare environment(ref mut self, site:int, signature:string) {
+        var pending = List<string>.new()
+        pending.push(self.types.get(site))
+        var pos = 0
+        while pos < pending.len() {
+            const ty = pending.get(pos)
+            var seen = false
+            for j in 0..pos { if pending.get(j) == ty { seen = true; break } }
+            pos += 1
+            if seen { continue }
+            if ty == signature { self.fail(site, "recursive callable layout"); return }
+            if pos > self.nodes.len() + 128 { self.fail(site, "unbounded callable layout"); return }
+            const family = container.family(ty.clone())
+            if family == "fn" || family == "fnmut" {
+                for j in 0..self.dispatch.len() {
+                    const t = self.dispatch.borrow(j)
+                    if t.signature == ty && self.kind(t.body) == "Closure" { pending.push(self.types.get(t.body)) }
+                }
+                continue
+            }
+            var base = family.clone()
+            if base == "" { base = ty.clone() }
+            const decl = self.global(base.clone())
+            if self.kind(decl) == "Closure" {
+                for j in 0..self.captures.len() {
+                    const id = self.captures.get(j)
+                    if self.parents.get(id) != decl { continue }
+                    const slot = self.nodes.borrow(id)
+                    if slot.mode != "" { self.fail(id, "borrowed closure cannot become a function value"); return }
+                    pending.push(self.types.get(id))
+                }
+                continue
+            }
+            if self.kind(decl) == "RecordDecl" {
+                if self.kind(self.global("{base}.drop")) == "Method" { self.fail(site, "callable capture has a destructor"); return }
+                const params = self.params(decl)
+                const args = container.arguments(ty.clone(), params.len())
+                for j in 1..self.count(decl) {
+                    const field = self.child(decl, j)
+                    if self.kind(field) != "Member" { continue }
+                    if self.modes.get(field) != "" { self.fail(site, "borrowed callable environment"); return }
+                    pending.push(container.substitute(self.types.get(field), ref params, ref args))
+                }
+                continue
+            }
+            if family != "" {
+                var j = 1
+                loop {
+                    const item = container.slot(ty.clone(), j)
+                    if item.0 == "" { break }
+                    if item.1 != "" { self.fail(site, "borrowed callable environment"); return }
+                    pending.push(item.0)
+                    j += 1
+                }
+            }
+        }
+    }
+
+    declare validate_dispatch(ref mut self) {
+        for j in 0..self.dispatch.len() {
+            const target = self.dispatch.get(j)
+            if self.kind(target.body) != "Closure" { continue }
+            for k in 0..self.captures.len() {
+                const id = self.captures.get(k)
+                if self.parents.get(id) != target.body { continue }
+                const slot = self.nodes.borrow(id)
+                if slot.mode != "" { self.fail(id, "borrowed closure cannot become a function value"); return }
+                self.environment(id, target.signature.clone())
+                if self.problem >= 0 { return }
+            }
+        }
+    }
+
+    declare coerce(ref mut self, site:int, actual:string, expected:string):string {
+        const family = container.family(expected.clone())
+        const target = self.targets.get(site)
+        const named = self.kind(site) == "Id" && self.kind(target) == "Function"
+        if family != "fn" && family != "fnmut" {
+            if named { self.register_target(actual.clone(), target) }
+            return actual
+        }
+        const decl = self.global(actual.clone())
+        const closure = self.kind(decl) == "Closure"
+        if !closure && !named { return actual }
+        var body = target
+        var sig = actual.clone()
+        if closure {
+            body = decl
+            sig = self.text(decl)
+        }
+        if family == "fnmut" && container.family(sig.clone()) == "fn" {
+            var parts = List<string>.new()
+            loop {
+                const part = container.slot(sig.clone(), parts.len() + 1)
+                if part.0 == "" { break }
+                parts.push(part.0)
+            }
+            sig = container.apply("fnmut", ref parts)
+        }
+        if sig != expected { self.fail(site, "function signature mismatch: expected {expected}, found {sig}") }
+        self.register_target(expected.clone(), body)
+        return expected
+    }
+
+    declare indirect_call(ref mut self, i:int, callee:int):string {
+        var sig = self.resolve(callee, true)
+        const decl = self.global(sig.clone())
+        if self.kind(decl) == "Closure" { sig = self.text(decl) }
+        const family = container.family(sig.clone())
+        if family != "fn" && family != "fnmut" { self.fail(callee, "binding is not callable"); return "" }
+        if family == "fnmut" && !self.writable(callee) { self.fail(callee, "mutable callable requires a mutable binding") }
+        const binding = self.targets.get(callee)
+        self.targets.set(i, binding)
+        var call = self.nodes.get(i)
+        call.mode = family
+        self.nodes.set(i, call)
+        const size = self.count(i)
+        for j in 1..size {
+            const part = container.slot(sig.clone(), j)
+            const arg = self.child(i, j)
+            if part.0 == "" { self.fail(i, "wrong callable argument count"); return "" }
+            self.expect(arg, part.0)
+            var passed = ""
+            if self.kind(arg) == "Unary.Ref" { passed = "ref" }
+            if self.kind(arg) == "Unary.Mut" { passed = "mut" }
+            if passed != part.1 { self.fail(arg, "callable argument reference mismatch") }
+        }
+        const output = container.slot(sig.clone(), size)
+        const extra = container.slot(sig, size + 1)
+        if output.0 == "" || extra.0 != "" { self.fail(i, "wrong callable argument count") }
+        self.modes.set(i, output.1)
+        return output.0
+    }
+
     declare kind(ref self, i:int):string {
         if i < 0 { return "" }
         const node = self.nodes.borrow(i)
@@ -133,7 +435,15 @@ impl Checker {
         self.targets.set(i, i)
     }
     declare bind(ref mut self, name:string, i:int, ty:string, mode:string, initialized:boolean) {
-        if self.local(name.clone()) >= 0 { self.fail(i, "duplicate binding '{name}'"); return }
+        var first = 0
+        if self.frames.len() > 0 {
+            const frame = self.frames.borrow(self.frames.len() - 1)
+            first = frame.first
+        }
+        for pos in first..self.locals.len() {
+            const local = self.locals.borrow(pos)
+            if local.name == name { self.fail(i, "duplicate binding '{name}'"); return }
+        }
         self.locals.push(Symbol { name:name; node:i })
         self.targets.set(i, i)
         self.types.set(i, ty)
@@ -308,6 +618,21 @@ impl Checker {
         const node = self.nodes.borrow(i)
         self.modes.set(i, node.mode.clone())
         if self.parents.get(i) == -2 { return self.mark(i, name) }
+        const raw_name = bytes.from_utf8(ref name)
+        if raw_name.len() >= 3 && (ast.slice(ref raw_name, 0, 3) == "fn(" || (raw_name.len() >= 6 && ast.slice(ref raw_name, 0, 6) == "fnmut(")) {
+            var parts = List<string>.new()
+            for j in 0..self.count(i) {
+                const spec = self.child(i, j)
+                if self.kind(spec) != "Type" { continue }
+                const inner = self.annotation(spec)
+                if self.modes.get(spec) != "" { self.fail(spec, "callable types must be owned") }
+                if inner == "void" && spec != self.last(i) { self.fail(spec, "void parameter") }
+                parts.push(inner)
+            }
+            var family = "fn"
+            if raw_name.get(2) != 40 { family = "fnmut" }
+            return self.mark(i, container.apply(family, ref parts))
+        }
         var base = self.text(self.child(i, 0))
         for idx in 0..self.count(i) {
             const part = self.nodes.borrow(self.child(i, idx))
@@ -743,14 +1068,14 @@ impl Checker {
         if self.kind(i) != "Id" { return false }
         const decl = self.targets.get(i)
         if decl < 0 { return false }
-        const mode = self.modes.get(decl)
-        return mode == "mut" || (self.kind(decl) == "Var" && mode != "ref")
+        return self.mutable_binding(decl)
     }
     declare resolve(ref mut self, i:int, read:boolean):string {
         const name = self.text(i)
-        const decl = self.local(name.clone())
+        var decl = self.local(name.clone())
         if decl < 0 { self.fail(i, "unknown binding '{name}'"); return "" }
-        if read && !self.ready.get(decl) { self.fail(i, "uninitialized binding '{name}'") }
+        if self.frames.len() > 0 { decl = self.capture(i, decl) }
+        if read && self.kind(decl) != "Capture" && !self.ready.get(decl) { self.fail(i, "uninitialized binding '{name}'") }
         self.link(i, decl)
         return self.types.get(decl)
     }
@@ -914,8 +1239,8 @@ impl Checker {
         var name = self.text(callee)
         var receiver = -1
         if self.kind(callee) == "Id" && self.local(name.clone()) >= 0 {
-            self.fail(callee, "binding '{name}' is not callable")
-            return ""
+            if apply >= 0 { self.fail(apply, "callable does not take type arguments"); return "" }
+            return self.indirect_call(i, callee)
         }
         if self.kind(callee) == "Field" {
             const base = self.child(callee, 0)
@@ -1084,7 +1409,8 @@ impl Checker {
         if self.problem >= 0 { return "" }
         if self.depth >= 128 { self.fail(i, "expression nesting limit exceeded"); return "" }
         self.depth += 1
-        const value = self.infer(i, hint)
+        const inferred = self.infer(i, hint.clone())
+        const value = self.coerce(i, inferred, hint)
         self.depth -= 1
         return self.mark(i, value)
     }
@@ -1121,6 +1447,16 @@ impl Checker {
             const name = self.text(i)
             if (name == "none" || name == "None") && container.family(hint.clone()) == "Option" { return hint }
             if self.local(name.clone()) < 0 {
+                var fn_id = self.global(name.clone())
+                if fn_id < 0 {
+                    const id = self.nodes.borrow(i)
+                    if id.global_name != "" { fn_id = self.global(id.global_name.clone()) }
+                }
+                if self.kind(fn_id) == "Function" {
+                    if self.arity(fn_id) != 0 { self.fail(i, "generic function requires specialization"); return "" }
+                    self.targets.set(i, fn_id)
+                    return self.callable(fn_id, false)
+                }
                 const variant = self.variant(name.clone())
                 if variant >= 0 && self.count(variant) == 1 { return self.unit(i, variant, -1, hint) }
             }
@@ -1197,8 +1533,16 @@ impl Checker {
             value = self.child(i, 2)
         }
         if value >= 0 {
-            const actual = self.expect(value, ty.clone())
-            if ty == "" { ty = actual }
+            if self.kind(value) == "Closure" {
+                const mutable = self.kind(i) == "Var"
+                const actual = self.closure(value, mutable)
+                const converted = self.coerce(value, actual, ty.clone())
+                if ty != "" && converted != ty { self.fail(value, "closure signature mismatch") }
+                ty = converted
+            } else {
+                const actual = self.expect(value, ty.clone())
+                if ty == "" { ty = actual }
+            }
             const source_mode = self.modes.get(value)
             if explicit && source_mode != mode && (mode != "" || self.kind(value) == "Unary.Ref" || self.kind(value) == "Unary.Mut") {
                 self.fail(value, "reference mode mismatch")
@@ -1228,7 +1572,7 @@ impl Checker {
         }
         if self.kind(lhs) == "Id" {
             const decl = self.targets.get(lhs)
-            self.ready.set(decl, true)
+            if self.kind(decl) != "Capture" { self.ready.set(decl, true) }
         }
     }
     declare block(ref mut self, i:int):boolean {
@@ -1431,6 +1775,7 @@ impl Checker {
                 }
             }
         }
+        if self.problem < 0 { self.validate_dispatch() }
         -- Only concrete bodies participate in MIR and lifetime analysis.
         for i in 0..root {
             const k = self.kind(i)
@@ -1440,7 +1785,7 @@ impl Checker {
             template.kind = "Template"
             self.nodes.set(i, template)
         }
-        if self.instances.len() > 0 {
+        if self.nodes.len() > root + 1 {
             var module = self.nodes.get(root)
             var original = self.nodes.get(root)
             original.kind = "Source"
@@ -1480,6 +1825,9 @@ declare pub check(source:ref string):Result<Module,parser.Diagnostic> {
 declare check_nodes(nodes:List<ast.Node>):Result<Module,parser.Diagnostic> {
     const claims = traits.collect(ref nodes)?
     var c = Checker {
+        dispatch:List<Target>.new()
+        captures:List<int>.new()
+        frames:List<Frame>.new()
         parents:List<int>.new()
         claims:claims
         instances:List<Instance>.new()
@@ -1507,5 +1855,5 @@ declare check_nodes(nodes:List<ast.Node>):Result<Module,parser.Diagnostic> {
         if site.file != "" { return Err(parser.Diagnostic { message:"{site.file}: {c.message}"; start:site.start; end:site.end }) }
         return Err(parser.Diagnostic { message:c.message; start:site.start; end:site.end })
     }
-    return Ok(Module { nodes:c.nodes; types:c.types; targets:c.targets; modes:c.modes })
+    return Ok(Module { dispatch:c.dispatch; captures:c.captures; nodes:c.nodes; types:c.types; targets:c.targets; modes:c.modes })
 }

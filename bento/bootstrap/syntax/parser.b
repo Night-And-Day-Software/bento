@@ -418,9 +418,13 @@ impl Parser {
         const first = self.nodes.len()
         if self.take("LeftBracket") {
             loop {
+                const pos = self.pos
+                const index = self.nodes.len()
                 self.need("Ref")
-                self.take("Mut")
+                var mode = "SharedCapture"
+                if self.take("Mut") { mode = "ExclusiveCapture" }
                 self.name()
+                self.finish(mode, pos, index)
                 if !self.take("Comma") { break }
             }
             self.need("RightBracket")
