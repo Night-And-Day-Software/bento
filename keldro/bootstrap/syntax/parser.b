@@ -505,7 +505,9 @@ impl Parser {
             self.name()
             self.need("In")
             self.expression(1)
-            if self.take("Range") || self.take("Inclusive") { self.expression(1) }
+            if self.take("Range") { self.expression(1) } else {
+                if self.take("Inclusive") { kind = "ForInclusive"; self.expression(1) }
+            }
             self.block()
             self.finish(kind, start, first)
             return

@@ -86,6 +86,7 @@ declare build(source:ref string, syntax:ref List<parser.Node>):List<Node> {
         var kind = s.kind.clone()
         var text = ""
         var mode = ""
+        if kind == "ForInclusive" { kind = "For"; mode = "inclusive" }
         if kind == "PublicMember" { kind = "Member"; mode = "pub" }
         if kind == "PublicMethod" { kind = "Method"; mode = "pub" }
         if kind == "TraitImpl" { kind = "Impl"; mode = "trait" }

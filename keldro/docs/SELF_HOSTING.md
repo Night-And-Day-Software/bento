@@ -66,3 +66,12 @@ the Rust compiler. This harness still supplies the link step.
 The numeric fixtures cover signed and unsigned widths, shifts, floating
 arithmetic, conversions, booleans and Unicode output. The native harness
 also compares terminating signals for invalid casts, overflow and shifts.
+
+The host backend passes aggregates by address and reserves the first argument
+for caller-owned return storage. [Layout](../bootstrap/codegen/layout.b)
+enumerates members in declaration order. The emitter recursively expands
+them into eight-byte words, including a trailing live flag for each custom
+destructor. Moving a projection clears its entire range. Reverse cleanup
+visits an enclosing flag before its members. A zero string pointer is empty.
+These layouts are internal to generated Keldro code and do not define a C ABI.
+The current limits are 64 nested levels and 4096 words per aggregate.

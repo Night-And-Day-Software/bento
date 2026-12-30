@@ -163,6 +163,25 @@ declare indices(m:ref semantic.Module, g:ref mut List<Op>, i:int, next:int):int 
 }
 
 -- Build backwards from a continuation, preserving left-to-right evaluation.
+pub declare defaults(m:ref semantic.Module, i:int):List<int> {
+    var out = List<int>.new()
+    const decl = m.nodes.borrow(m.targets.get(i))
+    const literal = m.nodes.borrow(i)
+    for j in 1..decl.children.len() {
+        const id = decl.children.get(j)
+        const member = m.nodes.borrow(id)
+        if member.kind != "Member" || member.children.len() < 3 { continue }
+        var explicit = false
+        var pos = 1
+        while pos < literal.children.len() {
+            if m.targets.get(literal.children.get(pos)) == id { explicit = true; break }
+            pos += 2
+        }
+        if !explicit { out.push(id) }
+    }
+    return out
+}
+
 declare expr(m:ref semantic.Module, g:ref mut List<Op>, i:int, action:string, holder:int, next:int):int {
     if i < 0 { return next }
     const n = m.nodes.borrow(i)
@@ -287,6 +306,14 @@ declare expr(m:ref semantic.Module, g:ref mut List<Op>, i:int, action:string, ho
         return expr(ref m, ref mut g, a, "Read", -1, branch)
     }
     at = emit(ref mut g, "Eval", i, next, -1)
+    if k == "Record" {
+        const omitted = defaults(ref m, i)
+        var remaining = omitted.len()
+        while remaining > 0 {
+            remaining -= 1
+            at = expr(ref m, ref mut g, child(ref m, omitted.get(remaining), 2), "Take", holder, at)
+        }
+    }
     -- Formatting reads its operands but stores only the rendered bytes.
     var dest = holder
     if k == "Text" { dest = -1 }
@@ -373,12 +400,19 @@ declare stmt(m:ref semantic.Module, g:ref mut List<Op>, i:int, next:int, stop:in
     if k == "Continue" { return emit(ref mut g, "Continue", i, again, -1) }
     if k == "While" || k == "Loop" || k == "For" {
         const header = emit(ref mut g, "Jump", i, -1, -1)
-        at = stmt(ref m, ref mut g, last, header, next, header, fn_id, contract_id, failure)
+        var step = header
+        if k == "For" {
+            var exit = -1
+            if n.mode == "inclusive" { exit = next }
+            step = emit(ref mut g, "RangeStep", i, header, exit)
+        }
+        at = stmt(ref m, ref mut g, last, step, next, step, fn_id, contract_id, failure)
         if k != "Loop" { at = emit(ref mut g, "Branch", i, at, next) }
         if k == "While" { at = expr(ref m, ref mut g, a, "Read", -1, at) }
         g.set(header, Op { kind:"Jump"; site:i; root:-1; path:List<string>.new(); holder:-1; next:at; other:-1 })
         if k == "For" {
-            at = expr(ref m, ref mut g, child(ref m, i, 2), "Read", -1, header)
+            const init = emit(ref mut g, "RangeInit", i, header, -1)
+            at = expr(ref m, ref mut g, child(ref m, i, 2), "Read", -1, init)
             return expr(ref m, ref mut g, b, "Read", -1, at)
         }
         return header
