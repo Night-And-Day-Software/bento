@@ -278,8 +278,12 @@ declare expr(m:ref semantic.Module, g:ref mut List<Op>, i:int, action:string, ho
         return expr(ref m, ref mut g, a, "Take", i, branch)
     }
     if k == "Binary.And" || k == "Binary.Or" {
-        const right = expr(ref m, ref mut g, child(ref m, i, 1), "Read", -1, next)
-        const branch = emit(ref mut g, "Branch", i, right, next)
+        const merge = emit(ref mut g, "Logic", i, next, -1)
+        const right = expr(ref m, ref mut g, child(ref m, i, 1), "Read", -1, merge)
+        var yes = right
+        var no = next
+        if k == "Binary.Or" { yes = next; no = right }
+        const branch = emit(ref mut g, "Branch", i, yes, no)
         return expr(ref m, ref mut g, a, "Read", -1, branch)
     }
     at = emit(ref mut g, "Eval", i, next, -1)

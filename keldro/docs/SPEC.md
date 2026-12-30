@@ -1418,3 +1418,20 @@ The [Keldro bindings](../bootstrap/backend/clif.b) copy strings to temporary
 C buffers and release them after use. The [smoke driver](../bootstrap/drivers/bridge.b)
 targets Linux x86-64. Its object calls puts and returns 35. Run
 `bash bootstrap/tools/bridge.sh` in the workspace under the Nix shell.
+
+### Standalone native object driver
+
+The [object driver](../bootstrap/drivers/object.b) reads `KELDRO_SOURCE` and
+`KELDRO_OBJECT`. It resolves and checks the source and verifies ownership
+before inserting cleanup operations. The [native emitter](../bootstrap/codegen/native.b)
+uses one Cranelift block per reachable MIR vertex. Its initial Linux x86-64
+layout uses eight-byte slots indexed by node, with shared and exclusive
+references represented as addresses. Integer add, subtract, multiply and
+negation trap on signed overflow. Logical operators branch around the right
+operand and copy its value only on the evaluating path.
+
+Plain strings use owned NUL-terminated copies. Moves clear the source slot.
+Guarded cleanup frees only live storage and resets the slot to zero. The
+current emitter supports a subset of scalar functions, branches, loops,
+references, calls and string operations. Unsupported instructions must be
+diagnosed before object emission. This private layout is not a stable ABI.

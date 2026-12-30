@@ -52,3 +52,13 @@ builds a Keldro driver with the Rust compiler and runs the driver to emit
 a new object. The platform linker produces a program that prints
 `bridge` and exits with 35. The bridge accepts CLIF and symbol definitions.
 It never receives Keldro source or invokes the Rust compiler.
+
+### Step 7 native comparisons
+
+Run `bash bootstrap/tools/native.sh` from the workspace under the Nix shell.
+The [harness](../bootstrap/tools/native.sh) builds the object driver once,
+runs it on individual programs, links each fresh object with the host linker,
+then compares stdout and success status against Rust-built references.
+If Valgrind is on PATH, the harness checks each independently generated
+program for invalid accesses and leaks. The driver itself does not launch
+the Rust compiler. This harness still supplies the link step.
