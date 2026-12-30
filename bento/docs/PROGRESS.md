@@ -202,3 +202,10 @@
 - On Linux x86-64, verified AST structure across 73 files. The standalone checker and Rust agreed on 11 shipped examples, seven additional valid programs and 29 invalid inputs. Native tests inspected operand order, declaration links, inferred types and UTF-8 diagnostics.
 - Passed formatting, Clippy with warnings denied, 138 workspace tests and 81 Bento tests across 15 separate suites. Both documented driver modes ran. The MVP printed 35. The ownership model matched 522 traces and rejected 207 invalid sequences. Checked documentation links and staged whitespace.
 - The checker is standalone and single-module. General imports, user generics, traits, closures, FFI, wider library support, ownership analysis and backend integration remain open. macOS and Windows were not run locally.
+
+## §26 MIR lowering and ownership in Bento
+
+- Added [MIR lowering](../bootstrap/mir.b), [ownership checks](../bootstrap/ownership.b) and a [driver mode](SPEC.md#standalone-mir-and-ownership). The graph preserves declaration links, projections, evaluation order and control flow. The checker follows moves, restoration and live loans across branches and loop back edges. Fixed shared reference rebinding in the semantic pass.
+- Added [native graph and diagnostic tests](../bootstrap/mir_tests.b) to CI, extended the [Rust comparison](../tests/bootstrap_semantic.rs) and added an optional standalone driver to the [independent sequence model](../tests/ownership_sequences.py).
+- Linux x86-64 checks passed for workspace formatting, 138 Rust tests, 84 Bento tests in 16 separate suites and the native MVP (35). The standalone checker agreed with the model on 522 accepted and 207 rejected sequences. The native output matched all 522 valid traces. Checked new documentation links and staged whitespace.
+- Named lifetime bounds, precise propagation of borrowed aggregate fields, full destruction on early exits and backend integration remain open. Reference-returning calls conservatively retain all borrowed arguments. macOS and Windows were not run locally.

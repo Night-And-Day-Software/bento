@@ -779,7 +779,9 @@ impl Checker {
         var ty = ""
         if self.kind(lhs) == "Id" { ty = self.resolve(lhs, compound) } else { ty = self.expr(lhs, "") }
         if self.problem >= 0 { return }
-        if !self.writable(lhs) { self.fail(lhs, "assignment to immutable binding"); return }
+        const rebinding = self.kind(lhs) == "Id" && (self.kind(rhs) == "Unary.Ref" || self.kind(rhs) == "Unary.Mut")
+        if rebinding && self.kind(self.targets.get(lhs)) != "Var" { self.fail(lhs, "assignment to immutable binding"); return }
+        if !rebinding && !self.writable(lhs) { self.fail(lhs, "assignment to immutable binding"); return }
         if compound && !numeric(ref ty) { self.fail(lhs, "compound assignment requires numeric operands") }
         self.expect(rhs, ty)
         if self.kind(rhs) == "Unary.Ref" || self.kind(rhs) == "Unary.Mut" {

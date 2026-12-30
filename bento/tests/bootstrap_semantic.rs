@@ -16,6 +16,7 @@ fn analyze(exe: &Path, file: &Path, error: Option<&str>) {
     let output = Command::new(exe)
         .env("BENTO_SOURCE", file)
         .env_remove("BENTO_AST_ONLY")
+        .env_remove("BENTO_MIR")
         .output()
         .unwrap();
     assert!(output.status.success(), "{file:?}: {output:?}");
@@ -125,6 +126,7 @@ fn compare_bootstrap_semantics() {
         analyze(&exe, Path::new(&format!("examples/{name}.b")), None);
     }
     let path = dir.path().join("case.b");
+    ownership_cases(&exe, &path);
     fs::write(
         &path,
         "declare main() { const n = twice(3) }\ndeclare twice(x:int):int { return x * 2 }",
@@ -221,4 +223,128 @@ fn compare_bootstrap_semantics() {
         fs::write(&path, source).unwrap();
         analyze(&exe, &path, Some(message));
     }
+}
+
+fn compare_mir(exe: &Path, file: &Path, expected: Option<&str>) {
+    let source = fs::read_to_string(file).unwrap();
+    let rust = Command::new(env!("CARGO_BIN_EXE_bento"))
+        .arg("check")
+        .arg(file)
+        .output()
+        .unwrap();
+    assert_eq!(
+        rust.status.success(),
+        expected.is_none(),
+        "{source}: {}",
+        String::from_utf8_lossy(&rust.stderr)
+    );
+    let output = Command::new(exe)
+        .env("BENTO_SOURCE", file)
+        .env_remove("BENTO_AST_ONLY")
+        .env("BENTO_MIR", "1")
+        .output()
+        .unwrap();
+    assert!(output.status.success(), "{output:?}");
+    let dump = String::from_utf8(output.stdout).unwrap();
+    if let Some(message) = expected {
+        assert!(
+            dump.starts_with("Error ") && dump.contains(message),
+            "{source}: {dump}"
+        );
+        return;
+    }
+    assert!(dump.contains(" Entry "), "{source}: {dump}");
+    let size = dump.lines().count() as isize;
+    for (pc, row) in dump.lines().enumerate() {
+        let cols: Vec<_> = row.split_whitespace().collect();
+        assert_eq!(cols.len(), 7);
+        assert_eq!(cols[0].parse::<usize>().unwrap(), pc);
+        for edge in &cols[5..] {
+            assert!((-1..size).contains(&edge.parse::<isize>().unwrap()));
+        }
+    }
+}
+
+fn ownership_cases(exe: &Path, file: &Path) {
+    for name in [
+        "mvp",
+        "ownership",
+        "ownership_flow",
+        "ownership_rebind",
+        "ownership_records",
+        "contracts",
+        "counter",
+        "aggregates",
+        "enums",
+        "errors",
+        "tests",
+    ] {
+        compare_mir(exe, Path::new(&format!("examples/{name}.b")), None);
+    }
+    let moved = Some("moved");
+    let conflict = Some("conflicting");
+    for (body, error) in [
+        ("const y = x; sink(x)", moved),
+        ("sink(x); sink(x)", moved),
+        ("const y = x.clone(); sink(x)", None),
+        ("const a = [x, \"s\"]; const b = a; sink(a[0])", moved),
+        ("const a = (x, 1); const b = a; sink(a.0)", moved),
+        ("const a = (1, 2); const b = a; const c = a", None),
+        ("const a = [x, \"s\"]; sink(a[0]); sink(a[1])", None),
+        ("if flag { sink(x) }; sink(x)", moved),
+        ("if flag {} else { sink(x) }; sink(x)", moved),
+        ("if flag { sink(x); return }; sink(x)", None),
+        ("if flag { sink(x) } else { sink(x) }", None),
+        ("while flag { sink(x); continue }", moved),
+        ("while flag { sink(x); x = \"b\" }", None),
+        ("while flag { sink(x); break }; sink(x)", moved),
+        ("const y = p.a; sink(p.b)", None),
+        ("const y = p.a; const z = p", moved),
+        ("const y = p.a; p.a = \"c\"; const z = p", None),
+        ("const r = ref x; x = \"b\"; see(ref r)", conflict),
+        ("const r = ref x; see(ref r); x = \"b\"", None),
+        ("const r = ref mut x; see(ref x); see(ref r)", conflict),
+        (
+            "const r = ref x; const s = ref x; see(ref r); see(ref s)",
+            None,
+        ),
+        ("both(ref x, ref mut x)", conflict),
+        (
+            "var r = ref x; while flag { const y = \"temp\"; r = ref y; break }; see(ref r)",
+            conflict,
+        ),
+        ("const r = identity(ref x); sink(x); see(ref r)", conflict),
+        ("const r = identity(ref x); see(ref r); sink(x)", None),
+        (
+            "const r = ref x; while flag { see(ref r); x = \"b\" }",
+            conflict,
+        ),
+        ("both(ref p.a, ref mut p.b)", None),
+        (
+            "var r = ref x; if flag { r = ref p.a }; sink(x); see(ref r)",
+            conflict,
+        ),
+        ("var r = ref x; r = ref p.a; sink(x); see(ref r)", None),
+    ] {
+        fs::write(
+            file,
+            format!(
+                r#"declare type Pair {{ a:string; b:string }}
+declare sink(s:string) {{}}
+declare see(s:ref string) {{}}
+declare identity(a:ref string):ref string {{ return a }}
+declare both(a:ref string,b:ref mut string) {{}}
+declare f(flag:boolean) {{ var x = "x"; var p = Pair {{ a:"a"; b:"b" }}; {body} }}
+declare main() {{ f(true) }}"#
+            ),
+        )
+        .unwrap();
+        compare_mir(exe, file, error);
+    }
+    fs::write(
+        file,
+        "declare bad(x:ref int):ref int { const local = 1; return ref local }\ndeclare main() {}",
+    )
+    .unwrap();
+    compare_mir(exe, file, Some("escaping"));
 }

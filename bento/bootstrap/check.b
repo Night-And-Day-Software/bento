@@ -1,3 +1,4 @@
+@bake(ownership)
 @bake(semantic)
 @bake(ast)
 @bake(std.env)
@@ -29,6 +30,22 @@ declare main() {
                     const option = "BENTO_AST_ONLY"
                     match env.get(ref option) {
                         case Some(_) { dump_ast(ref source); return }
+                        case None {}
+                    }
+                    const mir_key = "BENTO_MIR"
+                    match env.get(ref mir_key) {
+                        case Some(_) {
+                            match ownership.check(ref source) {
+                                case Err(e) { io.println("Error {e.start} {e.end} {e.message}") }
+                                case Ok(graph) {
+                                    for pc in 0..graph.len() {
+                                        const op = graph.borrow(pc)
+                                        io.println("{pc} {op.kind} {op.site} {op.root} {op.holder} {op.next} {op.other}")
+                                    }
+                                }
+                            }
+                            return
+                        }
                         case None {}
                     }
                     match semantic.check(ref source) {

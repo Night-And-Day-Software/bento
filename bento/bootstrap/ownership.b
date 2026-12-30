@@ -1,0 +1,152 @@
+@bake(mir)
+@bake(semantic)
+@bake(parser)
+
+-- Paths are stored leaf first. A dynamic index overlaps every element,
+-- but writing one unknown element cannot restore any specific element.
+declare overlaps(a:ref mir.Op, b:ref mir.Op):boolean {
+    if a.root != b.root { return false }
+    var i = a.path.len()
+    var j = b.path.len()
+    while i > 0 && j > 0 {
+        i -= 1
+        j -= 1
+        const x = a.path.get(i)
+        const y = b.path.get(j)
+        if x != y && x != "*" && y != "*" { return false }
+    }
+    return true
+}
+declare loan(op:ref mir.Op):boolean {
+    return op.kind == "Shared" || op.kind == "Exclusive"
+}
+declare flags(size:int):List<boolean> {
+    var bits = List<boolean>.new()
+    for i in 0..size { bits.push(false) }
+    return bits
+}
+declare enqueue(queue:ref mut List<int>, op:ref mir.Op) {
+    if op.next >= 0 { queue.push(op.next) }
+    if op.other >= 0 { queue.push(op.other) }
+}
+declare problem(m:ref semantic.Module, i:int, message:string):parser.Diagnostic {
+    const n = m.nodes.borrow(i)
+    return parser.Diagnostic { start:n.start; end:n.end; message:message }
+}
+declare moved(g:ref List<mir.Op>, origin:ref mir.Op):int {
+    var seen = flags(g.len())
+    var queue = List<int>.new()
+    enqueue(ref mut queue, ref origin)
+    var pos = 0
+    while pos < queue.len() {
+        const pc = queue.get(pos)
+        pos += 1
+        if seen.get(pc) { continue }
+        seen.set(pc, true)
+        const op = g.borrow(pc)
+        if overlaps(ref origin, ref op) {
+            if op.kind == "Dead" || op.kind == "Init" { continue }
+            if op.kind != "Write" { return op.site }
+            var restored = op.path.len() <= origin.path.len()
+            for i in 0..op.path.len() { if op.path.get(i) == "*" { restored = false } }
+            if restored { continue }
+        }
+        enqueue(ref mut queue, ref op)
+    }
+    return -1
+}
+
+-- Follow a loan until its holder is killed. A conflicting access matters
+-- only on paths where the reference is subsequently used. Keep separate
+-- visited sets before and after a conflict so joins and cycles converge.
+struct State {
+    pub pc:int
+    pub holder:int
+    pub conflict:int
+}
+declare borrowed(m:ref semantic.Module, g:ref List<mir.Op>, origin:ref mir.Op):Option<parser.Diagnostic> {
+    const local = m.modes.get(origin.root) == ""
+    var queue = List<State>.new()
+    queue.push(State { pc:origin.next; holder:origin.holder; conflict:-1 })
+    var pos = 0
+    while pos < queue.len() {
+        const state = queue.get(pos)
+        var known = false
+        for j in 0..pos {
+            const prior = queue.borrow(j)
+            if prior.pc == state.pc && prior.holder == state.holder && (prior.conflict < 0) == (state.conflict < 0) { known = true; break }
+        }
+        pos += 1
+        if known || state.pc < 0 { continue }
+        const op = g.borrow(state.pc)
+        const h = state.holder
+        var bad = state.conflict
+        if op.kind == "Reset" && op.site == h { continue }
+        if op.kind == "Dead" && op.root == h { continue }
+        if op.kind == "Call" && op.site == h {
+            if bad >= 0 { return Some(problem(ref m, bad, "conflicting borrow")) }
+            if op.holder >= 0 { queue.push(State { pc:op.next; holder:op.holder; conflict:-1 }) }
+            continue
+        }
+        if op.kind == "Return" && op.site == h && local { return Some(problem(ref m, origin.site, "escaping local reference")) }
+        if op.root == h && h >= 0 && op.kind != "Init" && op.kind != "Rebind" {
+            if bad >= 0 { return Some(problem(ref m, bad, "conflicting borrow")) }
+            if op.kind == "Escape" && local { return Some(problem(ref m, op.site, "escaping local reference")) }
+            if loan(ref op) && op.holder >= 0 {
+                queue.push(State { pc:op.next; holder:op.holder; conflict:-1 })
+            }
+        }
+        if overlaps(ref origin, ref op) && bad < 0 {
+            if origin.kind == "Exclusive" || (op.kind != "Read" && op.kind != "Shared") { bad = op.site }
+        }
+        if op.next >= 0 { queue.push(State { pc:op.next; holder:h; conflict:bad }) }
+        if op.other >= 0 { queue.push(State { pc:op.other; holder:h; conflict:bad }) }
+    }
+    return None
+}
+
+pub declare verify(m:ref semantic.Module, g:ref List<mir.Op>):Option<parser.Diagnostic> {
+    var seen = flags(g.len())
+    var queue = List<int>.new()
+    for i in 0..g.len() {
+        const entry = g.borrow(i)
+        if entry.kind == "Entry" { queue.push(i) }
+    }
+    var pos = 0
+    while pos < queue.len() {
+        const pc = queue.get(pos)
+        pos += 1
+        if seen.get(pc) { continue }
+        seen.set(pc, true)
+        const op = g.borrow(pc)
+        if op.kind == "Move" {
+            if m.modes.get(op.root) != "" { return Some(problem(ref m, op.site, "cannot move through a reference")) }
+            for j in 0..op.path.len() {
+                if op.path.get(j) == "*" { return Some(problem(ref m, op.site, "cannot move through a runtime index")) }
+            }
+            const bad = moved(ref g, ref op)
+            if bad >= 0 { return Some(problem(ref m, bad, "use of moved value")) }
+        }
+        if loan(ref op) {
+            match borrowed(ref m, ref g, ref op) {
+                case Some(e) { return Some(e) }
+                case None {}
+            }
+        }
+        enqueue(ref mut queue, ref op)
+    }
+    return None
+}
+
+pub declare check(source:ref string):Result<List<mir.Op>,parser.Diagnostic> {
+    match semantic.check(ref source) {
+        case Err(e) { return Err(e) }
+        case Ok(m) {
+            const graph = mir.lower(ref m)
+            match verify(ref m, ref graph) {
+                case Some(e) { return Err(e) }
+                case None { return Ok(graph) }
+            }
+        }
+    }
+}

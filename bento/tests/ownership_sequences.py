@@ -2,6 +2,7 @@
 
 import argparse
 import itertools
+import os
 import subprocess
 import tempfile
 from pathlib import Path
@@ -27,7 +28,19 @@ OPERATIONS = [
 ]
 
 
-def exercise(compiler, directory, valgrind):
+def check_mir(driver, source, body, accepted):
+    source.write_text(PRELUDE + "declare main() { " + body + " }")
+    env = dict(os.environ, BENTO_SOURCE=str(source), BENTO_MIR="1")
+    env.pop("BENTO_AST_ONLY", None)
+    dump = subprocess.check_output([driver], env=env, text=True)
+    if accepted:
+        if " Entry " not in dump:
+            raise AssertionError(f"{body} expected valid MIR, got {dump}")
+    elif not dump.startswith("Error ") or "moved" not in dump:
+        raise AssertionError(f"{body} expected a move diagnostic, got {dump}")
+
+
+def exercise(compiler, directory, valgrind, mir_driver=None):
     source = directory / "sequence.b"
     binary = directory / "sequences"
     valid, expected = [], []
@@ -43,6 +56,8 @@ def exercise(compiler, directory, valgrind):
                 message = f"use of moved binding '{required}'"
                 if result.returncode != 1 or message not in result.stderr:
                     raise AssertionError(f"{body} expected {message}, got {result.stderr}")
+                if mir_driver:
+                    check_mir(mir_driver, source, body, False)
                 rejected += 1
                 break
             if op == "peek(ref x)":
@@ -53,6 +68,8 @@ def exercise(compiler, directory, valgrind):
                 if value is not None:
                     body += f"; io.println({name})"
                     output.append(value)
+            if mir_driver:
+                check_mir(mir_driver, source, body, True)
             valid.append(f"declare case{len(valid)}() {{ {body} }}")
             expected.extend(output)
 
@@ -73,6 +90,7 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("compiler", type=Path)
     parser.add_argument("--valgrind", action="store_true")
+    parser.add_argument("--mir-driver", type=Path, help="compiled bootstrap/check.b")
     args = parser.parse_args()
     with tempfile.TemporaryDirectory() as temp:
-        exercise(args.compiler.resolve(), Path(temp), args.valgrind)
+        exercise(args.compiler.resolve(), Path(temp), args.valgrind, args.mir_driver)

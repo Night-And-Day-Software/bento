@@ -1,0 +1,290 @@
+@bake(semantic)
+
+-- One instruction per control-flow vertex. A place is a declaration plus
+-- projections. Holder identifies the binding or call retaining a loan.
+pub struct Op {
+    pub kind:string
+    pub site:int
+    pub root:int
+    pub path:List<string>
+    pub holder:int
+    pub next:int
+    pub other:int
+}
+
+declare kind(m:ref semantic.Module, i:int):string {
+    if i < 0 { return "" }
+    const n = m.nodes.borrow(i)
+    return n.kind.clone()
+}
+declare child(m:ref semantic.Module, i:int, j:int):int {
+    if i < 0 { return -1 }
+    const n = m.nodes.borrow(i)
+    if j < 0 || j >= n.children.len() { return -1 }
+    return n.children.get(j)
+}
+declare emit(g:ref mut List<Op>, k:string, i:int, next:int, other:int):int {
+    g.push(Op { kind:k; site:i; root:-1; path:List<string>.new(); holder:-1; next:next; other:other })
+    return g.len() - 1
+}
+-- Walk the finite graph of type shapes. Sharing a nested record type
+-- across fields must not cause exponential recursion.
+declare owned(m:ref semantic.Module, ty:string):boolean {
+    var pending = List<string>.new()
+    pending.push(ty)
+    var pos = 0
+    while pos < pending.len() {
+        const name = pending.get(pos)
+        var visited = false
+        for j in 0..pos { if pending.get(j) == name { visited = true; break } }
+        pos += 1
+        if visited || name == "" { continue }
+        if name == "string" { return true }
+        for i in 0..m.nodes.len() {
+            if m.types.get(i) != name { continue }
+            const n = m.nodes.borrow(i)
+            const record = n.kind == "RecordDecl"
+            const variant = n.kind == "Variant"
+            if !record && !variant && n.kind != "Type" && n.kind != "Array" && n.kind != "Tuple" { continue }
+            for j in 0..n.children.len() {
+                const f = n.children.get(j)
+                const tag = kind(ref m, f)
+                if record && tag != "Member" { continue }
+                if variant && tag != "Parameter" { continue }
+                if n.kind == "Type" && tag != "Type" { continue }
+                if m.modes.get(f) == "mut" { return true }
+                if m.modes.get(f) != "ref" { pending.push(m.types.get(f)) }
+            }
+            if !variant && (record || n.kind != "Type" || n.children.len() > 1) { break }
+        }
+    }
+    return false
+}
+declare place(m:ref semantic.Module, g:ref mut List<Op>, i:int, action:string, holder:int, next:int):int {
+    var p = i
+    var path = List<string>.new()
+    while kind(ref m, p) == "Field" || kind(ref m, p) == "Index" {
+        const field = m.nodes.borrow(child(ref m, p, 1))
+        if kind(ref m, p) == "Index" && field.kind != "Number" { path.push("*") }
+        else { path.push(field.text.clone()) }
+        p = child(ref m, p, 0)
+    }
+    if kind(ref m, p) != "Id" { return expr(ref m, ref mut g, p, "Read", -1, next) }
+    const root = m.targets.get(p)
+    if root < 0 || kind(ref m, root) == "Import" || kind(ref m, root) == "Enum" || kind(ref m, root) == "RecordDecl" { return next }
+    var k = action
+    if k == "Take" {
+        k = "Read"
+        if owned(ref m, m.types.get(i)) { k = "Move" }
+    }
+    const writing = k == "Write" || k == "Rebind"
+    g.push(Op { kind:k; site:i; root:root; path:path; holder:holder; next:next; other:-1 })
+    const at = g.len() - 1
+    if writing { return at }
+    return indices(ref m, ref mut g, i, at)
+}
+declare indices(m:ref semantic.Module, g:ref mut List<Op>, i:int, next:int):int {
+    var at = next
+    var p = i
+    while (kind(ref m, p) == "Field" || kind(ref m, p) == "Index") {
+        if kind(ref m, p) == "Index" { at = expr(ref m, ref mut g, child(ref m, p, 1), "Read", -1, at) }
+        p = child(ref m, p, 0)
+    }
+    return at
+}
+
+-- Build backwards from a continuation, preserving left-to-right evaluation.
+declare expr(m:ref semantic.Module, g:ref mut List<Op>, i:int, action:string, holder:int, next:int):int {
+    if i < 0 { return next }
+    const n = m.nodes.borrow(i)
+    const k = n.kind.clone()
+    const a = child(ref m, i, 0)
+    if k == "Id" || k == "Index" || k == "Field" { return place(ref m, ref mut g, i, action, holder, next) }
+    if k == "Unary.Move" { return place(ref m, ref mut g, a, "Take", holder, next) }
+    if k == "Unary.Ref" { return place(ref m, ref mut g, a, "Shared", holder, next) }
+    if k == "Unary.Mut" { return place(ref m, ref mut g, a, "Exclusive", holder, next) }
+    var at = next
+    var j = n.children.len()
+    if k == "Call" {
+        if m.types.get(i) == "never" { at = -1 }
+        at = emit(ref mut g, "Call", i, at, -1)
+        const loan = i
+        if m.modes.get(i) != "" && holder >= 0 {
+            -- The call uses every argument even when its result is dead.
+            g.set(at, Op { kind:"Call"; site:i; root:-1; path:List<string>.new(); holder:holder; next:next; other:-1 })
+        }
+        var use = "Take"
+        if m.targets.get(i) < 0 {
+            const callee = m.nodes.borrow(a)
+            if callee.text != "Some" && callee.text != "Ok" && callee.text != "Err" { use = "Read" }
+        }
+        while j > 1 {
+            j -= 1
+            at = expr(ref m, ref mut g, n.children.get(j), use.clone(), loan, at)
+        }
+        if kind(ref m, a) == "Field" {
+            const base = child(ref m, a, 0)
+            var access = "Read"
+            const param = child(ref m, m.targets.get(i), 1)
+            if param >= 0 && m.modes.get(param) == "mut" { access = "Exclusive" }
+            at = expr(ref m, ref mut g, base, access, loan, at)
+        }
+        return at
+    }
+    if k == "Try" {
+        const failure = emit(ref mut g, "Return", i, -1, -1)
+        const branch = emit(ref mut g, "Branch", i, next, failure)
+        return expr(ref m, ref mut g, a, "Take", holder, branch)
+    }
+    if k == "Binary.And" || k == "Binary.Or" {
+        const right = expr(ref m, ref mut g, child(ref m, i, 1), "Read", -1, next)
+        const branch = emit(ref mut g, "Branch", i, right, next)
+        return expr(ref m, ref mut g, a, "Read", -1, branch)
+    }
+    at = emit(ref mut g, "Eval", i, next, -1)
+    while j > 0 {
+        j -= 1
+        if k == "Record" && (j == 0 || j % 2 == 1) { continue }
+        var use = "Read"
+        if k == "Record" || k == "Array" || k == "Tuple" { use = "Take" }
+        at = expr(ref m, ref mut g, n.children.get(j), use, holder, at)
+    }
+    return at
+}
+
+-- Conditions mentioning result run after evaluating a return value.
+-- Handler returns bypass the normal postcondition continuation.
+declare has_result(m:ref semantic.Module, i:int):boolean {
+    const n = m.nodes.borrow(i)
+    if n.kind == "ResultValue" { return true }
+    for j in 0..n.children.len() {
+        if has_result(ref m, n.children.get(j)) { return true }
+    }
+    return false
+}
+declare conditions(m:ref semantic.Module, g:ref mut List<Op>, contract_id:int, post:boolean, next:int, failure:int):int {
+    if contract_id < 0 { return next }
+    const n = m.nodes.borrow(contract_id)
+    var j = n.children.len() - 1
+    var at = next
+    while j > 0 {
+        j -= 1
+        const condition = n.children.get(j)
+        if has_result(ref m, condition) != post { continue }
+        at = emit(ref mut g, "Branch", condition, at, failure)
+        at = expr(ref m, ref mut g, condition, "Read", -1, at)
+    }
+    return at
+}
+
+declare dead(g:ref mut List<Op>, local:int, next:int):int {
+    g.push(Op { kind:"Dead"; site:local; root:local; path:List<string>.new(); holder:-1; next:next; other:-1 })
+    return g.len() - 1
+}
+declare stmt(m:ref semantic.Module, g:ref mut List<Op>, i:int, next:int, stop:int, again:int, fn_id:int, contract_id:int, failure:int):int {
+    if i < 0 { return next }
+    const n = m.nodes.borrow(i)
+    const k = n.kind.clone()
+    var j = n.children.len()
+    const a = child(ref m, i, 0)
+    const b = child(ref m, i, 1)
+    const last = child(ref m, i, j - 1)
+    var at = next
+    if k == "Block" {
+        var on_break = stop
+        var on_continue = again
+        -- Prepend exits in declaration order for reverse destruction.
+        for pos in 0..j {
+            const local = n.children.get(pos)
+            if kind(ref m, local) == "Const" || kind(ref m, local) == "Var" {
+                at = dead(ref mut g, local, at)
+                if stop >= 0 { on_break = dead(ref mut g, local, on_break) }
+                if again >= 0 { on_continue = dead(ref mut g, local, on_continue) }
+            }
+        }
+        while j > 0 {
+            j -= 1
+            at = stmt(ref m, ref mut g, n.children.get(j), at, on_break, on_continue, fn_id, contract_id, failure)
+        }
+        return at
+    }
+    if k == "If" {
+        const yes = stmt(ref m, ref mut g, b, next, stop, again, fn_id, contract_id, failure)
+        const no = stmt(ref m, ref mut g, child(ref m, i, 2), next, stop, again, fn_id, contract_id, failure)
+        at = emit(ref mut g, "Branch", i, yes, no)
+        return expr(ref m, ref mut g, a, "Read", -1, at)
+    }
+    if k == "Break" { return emit(ref mut g, "Break", i, stop, -1) }
+    if k == "Continue" { return emit(ref mut g, "Continue", i, again, -1) }
+    if k == "While" || k == "Loop" || k == "For" {
+        const header = emit(ref mut g, "Jump", i, -1, -1)
+        at = stmt(ref m, ref mut g, last, header, next, header, fn_id, contract_id, failure)
+        if k != "Loop" { at = emit(ref mut g, "Branch", i, at, next) }
+        if k == "While" { at = expr(ref m, ref mut g, a, "Read", -1, at) }
+        g.set(header, Op { kind:"Jump"; site:i; root:-1; path:List<string>.new(); holder:-1; next:at; other:-1 })
+        if k == "For" {
+            at = expr(ref m, ref mut g, child(ref m, i, 2), "Read", -1, header)
+            return expr(ref m, ref mut g, b, "Read", -1, at)
+        }
+        return header
+    }
+    if k == "Return" {
+        at = emit(ref mut g, "Return", i, -1, -1)
+        at = conditions(ref m, ref mut g, contract_id, true, at, failure)
+        if m.modes.get(fn_id) != "" { return expr(ref m, ref mut g, a, "Escape", i, at) }
+        return expr(ref m, ref mut g, a, "Take", -1, at)
+    }
+    if k == "Const" || k == "Var" {
+        g.push(Op { kind:"Init"; site:i; root:i; path:List<string>.new(); holder:-1; next:next; other:-1 })
+        at = g.len() - 1
+        if b < 0 || kind(ref m, last) == "Type" { return at }
+        at = expr(ref m, ref mut g, last, "Take", i, at)
+        if m.modes.get(i) != "" { return emit(ref mut g, "Reset", i, at, -1) }
+        return at
+    }
+    if k == "Expression" { return expr(ref m, ref mut g, a, "Read", -1, next) }
+    if k == "Match" {
+        at = -1
+        while j > 1 {
+            j -= 1
+            const arm = m.nodes.borrow(n.children.get(j))
+            const body = arm.children.get(arm.children.len() - 1)
+            const entry = stmt(ref m, ref mut g, body, next, stop, again, fn_id, contract_id, failure)
+            at = emit(ref mut g, "Branch", i, entry, at)
+        }
+        return expr(ref m, ref mut g, a, "Take", -1, at)
+    }
+    if k == "Proof" { return conditions(ref m, ref mut g, i, false, next, failure) }
+    var holder = -1
+    var write = "Write"
+    if k == "Assign" && m.modes.get(b) != "" && m.modes.get(a) != "" {
+        holder = m.targets.get(a)
+        write = "Rebind"
+    }
+    at = place(ref m, ref mut g, a, write, holder, next)
+    at = expr(ref m, ref mut g, b, "Take", holder, at)
+    if holder >= 0 { at = emit(ref mut g, "Reset", holder, at, -1) }
+    if k != "Assign" { return place(ref m, ref mut g, a, "Read", -1, at) }
+    return indices(ref m, ref mut g, a, at)
+}
+
+pub declare lower(m:ref semantic.Module):List<Op> {
+    var g = List<Op>.new()
+    for i in 0..m.nodes.len() {
+        const n = m.nodes.borrow(i)
+        if n.kind != "Function" && n.kind != "Method" && n.kind != "Test" { continue }
+        const body = child(ref m, i, n.children.len() - 1)
+        if kind(ref m, body) != "Block" { continue }
+        const end = emit(ref mut g, "Return", i, -1, -1)
+        var contract_id = child(ref m, body, 0)
+        var failure = -1
+        if kind(ref m, contract_id) == "Proof" {
+            const contract = m.nodes.borrow(contract_id)
+            const handler = contract.children.get(contract.children.len() - 1)
+            failure = stmt(ref m, ref mut g, handler, end, -1, -1, i, -1, -1)
+        } else { contract_id = -1 }
+        const start = stmt(ref m, ref mut g, body, end, -1, -1, i, contract_id, failure)
+        emit(ref mut g, "Entry", i, start, -1)
+    }
+    return g
+}

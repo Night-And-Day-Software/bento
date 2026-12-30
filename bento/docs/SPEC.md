@@ -1199,7 +1199,25 @@ cargo test --test bootstrap_semantic
 
 [Semantic analysis](../bootstrap/semantic.b) exposes `semantic.check(ref source)`. It registers names and signatures before checking bodies. The returned module indexes `nodes`, `types`, `modes` and `targets` by AST node number. Checked rows contain the node index, kind, start, end, declaration index and type. A target of -1 means no linked source declaration. Statements can have an empty type. Both modes report the first diagnostic as `Error start end message` on standard output.
 
-This stage covers single-module programs including §27, local inference, forward calls, records, methods, enums, arrays, tuples, contextual Option and Result constructors, propagation, contracts and definite initialization. It recognizes std.io and selected built-ins. Expression checking has a depth limit of 128. User generics, traits, closures, FFI, general imports and full standard library resolution remain open. Reference modes are checked here. Lifetime validation, move analysis, loan conflicts and code generation remain in the Rust compiler.
+This stage covers single-module programs including §27, local inference, forward calls, records, methods, enums, arrays, tuples, contextual Option and Result constructors, propagation, contracts and definite initialization. It recognizes std.io and selected built-ins. Expression checking has a depth limit of 128. User generics, traits, closures, FFI, general imports and full standard library resolution remain open. Reference modes are checked here. The standalone MIR pass below handles move and loan analysis.
+
+### Standalone MIR and ownership
+
+From `bento/`, build the [driver](../bootstrap/check.b) and select MIR output with `BENTO_MIR`. Leave `BENTO_AST_ONLY` unset. The [native tests](../bootstrap/mir_tests.b) inspect graph edges, operand order and byte spans. The [comparison tests](../tests/bootstrap_semantic.rs) check agreement with Rust. The optional Python command also checks each modeled sequence against the standalone driver.
+
+```sh
+bento build bootstrap/check.b -o target/bootstrap-check
+BENTO_SOURCE=examples/ownership.b BENTO_MIR=1 target/bootstrap-check
+bento test bootstrap/mir_tests.b
+cargo test --test bootstrap_semantic
+python3 tests/ownership_sequences.py target/debug/bento --mir-driver target/bootstrap-check
+```
+
+[mir.lower(ref module)](../bootstrap/mir.b) takes a checked semantic module and builds an ownership-oriented control-flow graph. Each row prints `pc kind site root holder next other`. Start at each `Entry` and follow instruction indices, since storage order differs from execution order. Branches have two successors. A missing index is -1. The site is an AST index for recovering types, operands and source spans. The root identifies the declaration being accessed. The in-memory path stores projections leaf first, with `*` for runtime indices. The holder identifies a loan's destination or the call using it.
+
+[ownership.check(ref source)](../bootstrap/ownership.b) returns the graph or the first diagnostic. To inspect a graph before checking it, call `mir.lower` and then `ownership.verify(ref module, ref graph)`. Moves invalidate overlapping places along reachable paths until reinitialization. Loan checking follows uses through branches, loop back edges, reborrows and reference rebinding. A later use keeps the loan live across an intervening conflict. The driver reports errors as `Error start end message` using half-open UTF-8 byte offsets.
+
+This standalone pass implements a subset of [§9](#9-ownership-and-borrowing). It does not validate named lifetime bounds or track individual borrowed fields through aggregate transfers. Calls returning references conservatively retain all borrowed inputs. Scope markers describe storage lifetimes. Executable destruction, full cleanup on early exits and native code generation still use the Rust pipeline.
 
 ## 27. MVP
 
