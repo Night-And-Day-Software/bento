@@ -1,0 +1,281 @@
+# Keldro progress
+
+## Compiler baseline
+
+- Added modules, bundled standard library functions, error propagation, fixed arrays, tuples, and editor support for imports.
+- Verified the native MVP prints `35` and ran `git diff --check`.
+
+## §18 native tests
+
+- Implemented named and anonymous `declare test` blocks, implicit assertions in tests, and `keldro test <source.b>`. Each suite compiles once and runs one process per test. Production builds exclude test bodies.
+- Added CLI and editor diagnostics, a [runnable suite](../examples/tests.b), and [testing rules](SPEC.md#18-testing).
+- Passed all 87 compiler workspace tests, 7 LSP tests, formatting and Clippy checks, and both tests in the example. The MVP printed `35`. The independent model matched 522 native traces and rejected 207 invalid sequences. A production executable contained no test-only panic message.
+- Discovery covers the entry file. Project-wide discovery remains open alongside package support.
+
+## §19 Box and List
+
+- Added [heap owners](SPEC.md#bootstrap-boxes-and-lists) to the prelude, checked their method signatures in MIR and emitted native operations for allocation, growth, indexing, borrowing, cloning and destruction. Existing user-defined Box and List records can shadow the built-ins.
+- Added a [runnable example](../examples/heap.b), [Keldro tests](../examples/heap_tests.b) and compiler tests for invalid moves, conflicting loans, rejected element types, bounds failures, module imports and malformed MIR.
+- Passed workspace formatting, runtime formatting, Clippy with warnings denied, 92 compiler tests and 7 LSP tests. Ran the two Keldro suites separately with 5 and 2 passes. The native MVP printed `35`. Checked documentation links and anchors, ran the new spec example and passed `git diff --check` including staged files.
+- On x86-64 Linux, Valgrind found no errors or leaks running the five heap test bodies together as a native program. The independent ownership model matched 522 native traces under Valgrind and rejected 207 invalid sequences.
+- Stored references and custom destructors in heap elements remain unsupported. Use an element reference for compound updates and further projections. The native layout remains private. Other targets were not tested.
+
+## String interpolation, std.fmt and VS Code
+
+- Added [expression interpolation and scalar formatting](SPEC.md#string-interpolation-and-formatting), escapes, positional fields, width, precision and number bases. The compiler checks formats and tracks temporary strings through MIR cleanup. Added a [native example](../examples/format.b) and [tests](../examples/format_tests.b).
+- Added the [VS Code extension](../editor/README.md) with a TextMate grammar, snippets, language configuration, stdio language client and server restart. Added LSP support for native formatting imports and UTF-16 diagnostic tests.
+- Passed compiler and runtime formatting, Clippy, 94 workspace tests, 8 LSP tests, the three separate Keldro suites (4 formatting, 5 heap, 2 original), and the native MVP printing `35`. Valgrind reported no leaks or errors in the combined formatting test bodies or the independent ownership model (522 matched, 207 rejected).
+- Passed the grammar and isolated VS Code extension host tests. Installed the Linux x64 VSIX in a temporary profile and verified its bundled server against the local build. Checked documentation links, the spec example and staged whitespace.
+- Formatting covers scalar values and literal templates. Custom formatters and dynamic templates remain open. The local package uses this machine's Nix runtime. Other platforms need a compatible language server build.
+
+## §17 module example coverage
+
+- Kept the simplified dotted import in [main.b](../examples/modules/main.b) and preserved the original folder, alias and selective imports in [imports.b](../examples/modules/imports.b). The CLI test checks both outputs.
+- Passed the focused `shipped_programs` test, all 94 workspace tests, all 11 Keldro tests across three files, formatting and `git diff --check`. The native MVP printed `35`. The ownership model matched 522 traces and rejected 207 invalid sequences.
+- No remaining issues for this test.
+
+## Projects, packages and separate implementations
+
+- Added the shared package resolver, application and library scaffolding, manifest editing, local path and directory registry dependencies, version locks, package imports, dev and release outputs, cleaning and recursive project tests. Editor diagnostics read the graph without writing it.
+- Added field-only structs, multiple inherent blocks and explicit trait implementations. Generic blocks reuse the record parameters. Updated the counter, generics, editor and specification examples. Existing classes and value types still compile.
+- Verified project creation, nested imports, registry pins, cycles, trait membership and negative cases. The README project printed `42` in both profiles. The native MVP printed `35`. All three Keldro files passed separately (2 original, 5 heap, 4 formatting). The independent ownership model matched 522 native traces and rejected 207 invalid sequences.
+- The registry uses a local directory. Remote distribution, content verification and debug metadata remain open. Impls require a same-file target, matching generic parameter names and unique method names across blocks. Specialization and cross-module impls remain open.
+- Passed 98 compiler workspace tests, 8 language server tests, formatting in both workspaces, compiler workspace Clippy with warnings denied, local documentation link and anchor checks, and staged whitespace checks.
+
+## Method receiver shorthand
+
+- Added `self`, `ref self` and `ref mut self` for the first method parameter, including trait signatures and inline methods. The parser supplies the existing Self annotation. Explicit forms remain available for named lifetimes. Updated editor completion, examples and the specification.
+- Passed workspace formatting and 99 tests, 9 language server tests, all 11 Keldro tests across three separate files, local documentation links and anchors and staged whitespace checks. The MVP printed `35`. The README project printed `42` in both profiles. Ran generic, destructor, counter and trait examples. The ownership model matched 522 native traces and rejected 207 invalid accesses.
+- No remaining issues identified for this shorthand.
+
+## TypeScript editor, reusable compiler shell and static contracts
+
+- Bundled a TypeScript client and server in the [VS Code extension](../editor/README.md). Added local import navigation, completion, declaration hover, outline, signature help, incremental diagnostics, folding, F5 configuration, watch builds and Yeoman scaffolding. The optional native server still provides full compiler diagnostics. The TypeScript index approximates scope and receiver types and covers direct file imports only.
+- Added `nix develop ./nix#keldro` for repeated use of the packaged compiler. Verified the same store path across shell entries and program builds. Compiler or test fixture changes can still trigger a rebuild on the next shell entry.
+- Added [std.compile](SPEC.md#compile-time-checks) and a [runnable example](../examples/compile.b). A leading proof with only `compile.prevent()` in its handler must pass statically. Standalone `compile.assert` reports a literal message. The first version supports constant boolean and checked integer expressions. Runtime inputs and local constant propagation remain outside this subset.
+- Passed 100 compiler workspace tests, compiler Clippy with warnings denied, both Rust formatting checks and 9 native LSP tests. The packaged compiler printed `Checks passed` and the MVP printed `35`. Ran all three Keldro suites separately (2 original, 4 formatting, 5 heap). The independent ownership model matched 522 native traces and rejected 207 invalid accesses.
+- Verified a clean npm install, TypeScript compilation, TextMate and IPC tests, isolated VS Code host, VSIX installation and bundled files, and Yeoman TypeScript generation in a temporary folder. Checked local documentation links, anchors and staged whitespace. Only Linux x64 was tested.
+
+## Static proof arguments
+
+- Retained [static preconditions](SPEC.md#compile-time-checks) that use owned integer or boolean parameters and checked them at each typed call. Constant-only proofs and standalone assertions still run at declaration time. Updated the [example](../examples/compile.b) and verified that the failing call stops the entire build and the passing call alone prints `5`.
+- Passed formatting, 101 compiler tests, Clippy with warnings denied, 10 native LSP tests including clearing a call-site diagnostic, documentation links and staged whitespace. Tested a method with a borrowed receiver. The packaged Nix compiler printed `35` for the native MVP and passed all three Keldro suites separately (2 original, 4 formatting, 5 heap). The independent ownership model matched 522 native traces and rejected 207 invalid accesses.
+- Referenced arguments must be constant expressions. Propagating local constants or reasoning about runtime values remains open.
+
+## Hybrid proof checking
+
+- Changed [compile.prevent](SPEC.md#compile-time-checks) to reject known failures, skip proven preconditions and panic on failed runtime checks. Calls share function bodies with the same unresolved conditions. Each argument runs once. Simple immutable integer and boolean expressions can supply static arguments. Ordinary handlers and strict compile.assert checks retain their behavior.
+- Updated the [example](../examples/compile.b), editor hover text and LSP diagnostics test. Added native tests for mixed proofs, short-circuiting, early returns, side effects and runtime failures. A MIR test counts branches at each target and checks reuse.
+- Passed formatting, compiler Clippy with warnings denied, 105 workspace tests, 10 native LSP tests, TypeScript and TextMate tests, VSIX packaging, local links, spec examples and whitespace checks. Ran recursive calls and a method moving an owned record. The Nix package printed `35` for the MVP, rejected a literal zero and panicked on a dynamically computed zero. All three Keldro suites passed separately (2 original, 4 formatting, 5 heap). The ownership model matched 522 traces and rejected 207 invalid accesses.
+- Static evaluation is limited to the documented integer and boolean subset. Mutable inputs, function results, floating-point checks and postconditions use runtime checks. Distinct sets of unresolved preconditions can increase generated code size.
+
+## Compiler layout, C imports and Keldro output
+
+- Consolidated ten compiler packages into one Rust package with a library, CLI and integration tests. Moved the editor and its separate native language server under `keldro/editor`. Grouped the prelude, standard modules and runtime in `keldro/libraries/std`. Updated Cargo, Nix, editor tooling and documentation paths.
+- Kept `declare` and added [arrow returns and public declarations](SPEC.md#7-functions). Added [C imports](SPEC.md#20-ffi), grouped declarations, lexical unsafe blocks, static C strings, scalar ABI lowering and repeatable library flags. Tests cover rejected calls, return widths, module imports and a separately compiled C archive.
+- Rewrote integer, boolean and Unicode character output in [Keldro](../libraries/std/io.b). Native code still handles heap and string operations, floating-point output, formatting, numeric helpers, panic and tracing. C imports currently exclude variadics, callbacks, general raw memory operations and aggregates. Only x86-64 Linux was exercised.
+- Verified the staged tree separately from local proof experiments. An unstaged module example calls a proof requiring 42 with 24 and fails the shipped-program test as expected. Existing local README and arithmetic edits also have whitespace warnings. The staged diff passed whitespace checks.
+- Passed compiler and runtime formatting, Clippy with warnings denied, 107 compiler tests including native cleanup, 10 language server tests and the editor TypeScript, grammar and IPC checks. The three individual Keldro suites passed 2, 5 and 4 tests. The independent ownership model matched 522 native traces and rejected 207 invalid sequences. Verified 112 local links and anchors. Both Nix packages built before the final parser lint cleanup. The packaged compiler printed `35` and `Hello from Keldro`.
+
+## Typed raw pointers and Keldro runtime
+
+- Added [raw pointers](SPEC.md#raw-pointers) to numeric scalars, typed loads and stores, element offsets, address casts and FFI signatures. HIR requires lexical unsafe blocks. MIR verifies operand types and write permissions. Added a [native example](../examples/pointers.b), editor entries and tests for invalid accesses, signed loads and element strides.
+- Ported the remaining production [runtime](SPEC.md#runtime) to Keldro, including heap growth, deep copies, cleanup, strings, panic, formatting, checked wide arithmetic and decimal conversion. Removed the Rust build script and runtime object. The bootstrap compiler and test-only allocation observer remain Rust. Native programs still use host C functions. The compiler currently rebuilds the embedded runtime with each program.
+- Tested the staged tree separately from the local module proof experiment. All 111 compiler tests passed including native cleanup and invalid programs. The MVP printed `35`, the pointer example printed `42` and the C example printed `Hello from Keldro`. Ran the original, heap and formatting suites separately with 2, 5 and 4 passes. Valgrind checked all suite bodies, the pointer example and the ownership model with no reported leaks or errors. The model matched 522 native traces and rejected 207 invalid sequences.
+- Compared 2,680 finite decimal formatting cases with libc, including subnormal values, ties and 64-digit precision. A further 2,144 public formatting cases matched in each of debug and release. Native symbol inspection found no Rust dependency in the formatting example.
+- Only x86-64 Linux was exercised. Pointer alignment, validity, bounds and lifetime remain caller responsibilities. Pointer elements exclude aggregates, owners, references and nested pointers. The staged diff passed whitespace checks. The existing local README and arithmetic edits have whitespace warnings.
+- Passed Cargo and trace fixture formatting, Clippy with warnings denied, 10 language server tests, TypeScript, grammar and IPC checks, and 120 documentation links and anchors. Compared 300 additional wide integer results with arbitrary-precision integer calculations in both profiles. Both Nix packages built. The packaged compiler passed the MVP, release pointer example, heap example and four formatting tests.
+
+## C interoperability, list slices, iterators and closures
+
+- Extended [raw pointers and FFI](SPEC.md#20-ffi) to two levels of indirection, narrow C integers, scalar callbacks, typed variadic calls and flat public records by value. The [output parameter example](../examples/ffi_out.b) uses strtol. A separately compiled archive tests mixed-width records and callbacks. Variadic and record calls use the host C compiler for promotions and layout.
+- Added [shared and exclusive list views](SPEC.md#slices-and-iterators), iterators with next and for loops, and [typed expression closures](SPEC.md#local-closures) that capture by value. Added [native suites](../examples/view_tests.b) and rejection tests for invalid loans, moves, bounds, signatures and unsafe operations.
+- Tested a clean export of the staged tree to keep the existing local proof experiment separate. All 115 workspace tests passed, including native cleanup. The four Keldro files passed separately with 2 original, 5 heap, 4 formatting and 4 view tests. The MVP printed 35. Ran all three new spec examples. Valgrind reported no errors or leaks for the C output parameter example, an owned-string view and closure program, and the independent sequence model (522 native traces matched, 207 invalid accesses rejected).
+- Only x86-64 Linux was exercised. Variadic calls require a declared call shape. The bridge needs GNU-compatible C and relocatable linking. Callback addresses are untyped integers. Pointer validity, matching signatures and allocation lifetimes remain caller responsibilities. Pointers to records, deeper indirection, packed and nested C aggregates, array slices, mutable captures and erased closure types remain open.
+- Passed workspace formatting, Clippy with warnings denied, 10 language server tests, 82 local links and anchors in the spec and progress log, and staged whitespace checks. The unstaged README and arithmetic example still have pre-existing whitespace warnings.
+
+## Fixed array slices and iterators
+
+- Extended [std.slice](SPEC.md#slices-and-iterators) to fixed arrays. The compiler specializes the library helpers for the array length and element type. Views borrow the flattened array slots and use checked indexing. No intermediate list is allocated.
+- Added [native tests](../examples/view_tests.b) for empty and nonempty ranges, exhaustion, early exit, mutation and owned strings. Compiler tests cover nested arrays, partial moves, conflicting loans through derived cursors and invalid bounds on lists and arrays.
+- Passed all 116 workspace tests including native cleanup, formatting and the updated spec example. Valgrind found no errors or leaks in an owned-string replacement and iteration program.
+- Passed Clippy with warnings denied, all four Keldro suites separately (2, 5, 4 and 7 tests), 85 documentation links and anchors, and staged whitespace checks. The native MVP printed `35`. The ownership model matched 522 native traces and rejected 207 invalid sequences.
+- Array view and iterator types are inferred and retain the array length. A length-independent slice ABI and iteration by mutable reference remain open.
+
+## Mutable iterators
+
+- Added [mutable iteration](SPEC.md#slices-and-iterators) over lists, arrays and exclusive ranges. The compiler lowers each iteration to a cursor advance and a checked mutable reborrow. Named cursors resume after an early exit.
+- Extended the [view suite](../examples/view_tests.b) with in-place updates, empty ranges, string replacement, continue, break and exhaustion. Added compiler checks for conflicting access, escaping references, shared arguments and invalid cursor positions.
+- Ran all four Keldro suites separately (2 original, 5 heap, 4 formatting and 10 view tests), the new spec example and the native MVP (35). Valgrind reported no errors or leaks for list and array string replacement or the independent ownership model (522 traces matched, 207 rejected).
+- Mutable cursors use advance and current. A reference-bearing Option and a length-independent array slice ABI remain open.
+- Passed all 117 workspace tests including native cleanup, workspace formatting, Clippy with warnings denied, 87 local links and anchors, and staged whitespace checks.
+
+## Mutable closure captures
+
+- Added [mutable closures](SPEC.md#local-closures) with expression and block bodies. A var closure gets an exclusive receiver. Unlisted captures keep their value semantics. Explicit shared and exclusive captures use ordinary reference fields and lifetime checks.
+- Added [native closure tests](../examples/closure_tests.b) for persistent state, shared and mutable borrows, indexed updates across branches and loops, owned lists, void calls and string replacement. Added compiler rejection cases for moves, conflicting loans, invalid capture lists and immutable writes.
+- Nested closure declarations and erased function types remain unsupported.
+- Passed 118 workspace tests including native cleanup, formatting, Clippy with warnings denied, 90 local links and anchors, and staged whitespace checks. Ran the new spec example, the native MVP (35) and all five Keldro suites separately (2 original, 5 heap, 4 formatting, 10 view and 6 closure tests).
+- Valgrind found no errors or leaks in the captured list and borrowed string program or the independent ownership model (522 native traces matched, 207 invalid sequences rejected).
+
+## First-class functions and nested closures
+
+- Added [function values](SPEC.md#function-values) for named Keldro functions and shared closures. Each signature dispatches through a private enum with inline environments. Nested declarations lift inside out so captures follow lexical scope.
+- Added [native tests](../examples/function_tests.b) for runtime selection, higher-order calls, returned nested closures, shadowing, mutable reborrows, owned strings, multiple arguments and void results. CLI tests cover mismatched signatures, arity, moved values, invalid captures and conflicting borrows.
+- Passed formatting, Clippy with warnings denied, 93 local links and anchors, staged whitespace checks, 119 workspace tests, all six Keldro suites separately (34 tests), the new §7 example and the §27 MVP (35). The independent ownership model matched 522 native traces and rejected 207 invalid sequences.
+- Function values require owned inputs and owned or void results. Mutable and borrowed closures remain local. Recursive inline environments and captures with custom destructors remain unsupported.
+
+## First-class mutable closures
+
+- Added `fn mut` to §7 and the compiler. Calls borrow the inline environment exclusively. Named functions and shared closures can also initialize mutable function values.
+- Extended the function suite with independent returned counters, higher-order calls, reassignment and moving an owned string environment. CLI tests reject immutable calls, overlapping loans, borrowed captures, signature mismatches and use after move.
+- Passed formatting, Clippy with warnings denied, 119 workspace tests, all six Keldro suites separately (37 tests), the §7 counter example, 93 documentation links and anchors, and whitespace checks. The native MVP printed 35. The ownership model matched 522 traces and rejected 207 invalid sequences. Valgrind reported no errors or leaks for a returned, moved and replaced string environment.
+- Borrowed captures, custom destructors in captures and recursive inline environments remain unsupported for both function types. Owned callable parameters require a mutable local binding to invoke an exclusive receiver.
+
+## §19 Files and paths
+
+- Added [std.fs and std.path](SPEC.md#files-and-paths) in Keldro with private compiler support for borrowing string bytes and adopting validated allocations. Added a [read example](../examples/files.b), [path and error tests](../examples/files_tests.b) and native integration tests for temporary directories, file operations, invalid text, ownership and private helpers.
+- Passed formatting, Clippy with warnings denied, 122 workspace tests, all seven Keldro suites separately (40 tests), the §19 snippet, spec links and anchors, and staged whitespace checks. The MVP printed 35. Valgrind found no errors or leaks in the filesystem exercise or the ownership model (522 traces matched, 207 invalid sequences rejected).
+- Verified on x86-64 Linux. Paths use POSIX rules. Reads require NUL-free UTF-8. Binary streams, directory listing and Windows support remain open.
+
+## §19 Maps, sets and system APIs
+
+- Added [Map and Set](SPEC.md#maps-and-sets) backed by lists, with owned insertion, borrowed queries, replacement, removal and cleanup. Added [environment, process and time APIs](SPEC.md#system-apis) and shared UTF-8 validation with file reads.
+- Passed workspace formatting, Clippy with warnings denied, 125 Rust tests and nine separate Keldro suites (47 tests). The §19 example printed 42 and the native MVP printed 35. The ownership model matched 522 native traces under Valgrind with no errors or leaks and rejected 207 invalid sequences. Checked local links and staged whitespace.
+- Lookups are linear. Hash indexing and iteration remain open. System support targets Linux LP64 with glibc. Child output capture and distinguishing exec failure from exit status 127 remain open.
+
+## §19 Indexed collections and native host support
+
+- Added chained hash buckets, resizing, collision-safe removal, key and value iterators, owned entries and mutable value iteration to [Map and Set](SPEC.md#maps-and-sets). Added a [benchmark](../examples/collections_bench.b), growth and collision tests, signed zero and wide integer cases, and diagnostics for mutation during iteration.
+- Added a [host adapter](../libraries/host.c) for clocks, processes, environment variables and UTF-8 filesystem paths on POSIX and Windows. Updated Apple C symbol handling, checked x86-64 ELF, Mach-O and COFF generation, and added [native smoke tests](../../.github/workflows/native.yml) for Linux, macOS and Windows.
+- On Linux x86-64, formatting, Clippy with warnings denied, 128 Rust tests, all nine separate Keldro suites (50 tests), both collection snippets and whitespace checks passed. The native MVP printed 35. Valgrind found no errors or leaks across seven collection tests and the ownership model (522 traces matched, 207 rejected). The release benchmark took 8, 9 and 27 ms for 100,000 paired lookups at 1,000, 10,000 and 100,000 entries per collection on this machine.
+- MinGW-w64 compiled the Windows adapter and linked the collection test executable. All seven Windows collection tests passed under Wine. A temporary Windows-targeting compiler build also ran the collection, file and system test bodies as three standalone Windows programs under Wine. Checked 115 documentation links and anchors. Native Windows and macOS execution remains unverified locally. The CLI targets the current host and requires a GCC-compatible driver. MSVC, special UNC root handling, custom key hashing and randomized collision resistance remain open.
+
+## §19 Networking and §24 CLI tooling
+
+- Added [blocking sockets and DNS](SPEC.md#networking) with TCP listeners and streams, UDP datagrams, host lookup, UTF-8 checks and automatic close. The compiler rejects socket clones, including nested owners. Added [loopback tests](../examples/net_tests.b) to the native smoke workflow.
+- Implemented [CLI tooling](SPEC.md#24-packages-and-cli) for formatting and checking files or packages, generating HTML from declarations and comments, inspecting AST, HIR, MIR and Cranelift IR, and timing repeated native program runs. Added [CLI and ownership tests](../tests/tooling_net.rs).
+- On x86-64 Linux, workspace formatting, Clippy with warnings denied, 132 Rust tests, ten separate Keldro suites (55 tests), the networking snippet, documentation links and whitespace checks passed. The native MVP printed 35. Rechecked formatting on temporary copies of 31 examples and ran the release collection benchmark twice. The ownership model matched 522 native traces and rejected 207 invalid sequences. Valgrind found no memory errors or leaks in the model or five combined socket tests, and only inherited descriptors remained open.
+- MinGW-w64 compiled the socket adapter. Native Windows and macOS runs remain unverified locally. Socket I/O is blocking and text-only. Timeouts, binary payloads and UDP sender addresses remain open. Formatting preserves statement layout, documentation covers one module, and benchmark timings include process startup.
+
+## §19 Binary I/O and byte buffers
+
+- Added [byte buffers](SPEC.md#byte-buffers-and-binary-io) using List<u8> and existing borrowed slices, checked UTF-8 conversion, unsigned 16/32/64-bit endian helpers, binary file operations and length-aware TCP and UDP. Added [native tests](../examples/bytes_tests.b) to the smoke workflow and a compiler diagnostic test for writes during a live slice borrow.
+- On Linux x86-64, workspace formatting, Clippy with warnings denied, 133 Rust tests, 59 Keldro tests in 11 separate suites, the spec snippet and whitespace checks passed. The MVP printed 35. The ownership model matched 522 native traces and rejected 207 invalid sequences.
+- Binary writes copy list storage into temporary native buffers. Sockets remain blocking. Native macOS and Windows runs remain unverified locally.
+
+## §19 Socket timeouts, partial reads and datagram senders
+
+- Added [networking APIs](SPEC.md#networking) for per-call read and write timeouts, timed listener acceptance, partial TCP byte reads with explicit EOF, and UDP datagrams with numeric sender addresses and ports. Expanded [loopback tests](../examples/net_tests.b) to cover timeouts, replies, short reads and EOF.
+- On Linux x86-64, formatting, Clippy with warnings denied, 133 Rust tests, all 62 Keldro tests across 11 separate suites, the networking snippet, a binary echo variant and whitespace checks passed. The MVP printed 35. The ownership model matched 522 native traces and rejected 207 invalid sequences. Valgrind found no errors or leaks across eight combined network tests and only inherited descriptors remained open.
+- MinGW-w64 compiled the adapter. Native Windows and macOS execution remains unverified locally. DNS and connection establishment still use system defaults. A timeout on one socket call does not impose an overall transfer deadline.
+
+## §19 JSON parsing and serialization
+
+- Added [std.json](SPEC.md#json) in Keldro with owned recursive values, strict parsing, compact serialization, checked signed integer conversion, lossless number text, Unicode escape decoding and ordered object members. Added [native tests](../examples/json_tests.b) to CI and a compiler test for reuse after insertion.
+- On Linux x86-64, formatting, Clippy with warnings denied, 134 Rust tests, 70 Keldro tests in 12 separate suites, the spec example and whitespace checks passed. The MVP printed 35. The ownership model matched 522 traces and rejected 207 invalid sequences. Valgrind found no leaks or errors across eight combined JSON tests. A Python comparison matched 500 generated values with both ASCII escapes and literal Unicode.
+- The parser buffers the document and accepts up to 128 nested containers. Lookups copy owned values. Automatic record mapping and streaming remain open. Native macOS and Windows runs were not performed locally.
+
+## §24 Incremental builds and source debugging
+
+- Added [incremental builds and DWARF debugging](SPEC.md#24-packages-and-cli). Build and package run check the loaded source graph and executable, then skip semantic analysis and linking on a fresh build. Edited programs reuse native functions through Cranelift. Added profile debug settings, `-g`, `-v`, `--no-incremental`, package cache cleanup and [CLI regression tests](../tests/incremental.rs).
+- On Linux x86-64, GDB stopped at `mvp.b:3` in `add` and showed the caller. The program printed 35. Editing an imported arithmetic function changed the result from 5 to 6, compiled one function and reused 68. GDB stopped in the edited module. The resulting executable matched the uncached build byte for byte.
+- Passed workspace formatting, Clippy with warnings denied, all 135 Rust tests, 10 LSP tests and 70 Keldro tests across 12 separate suites. The ownership model matched 522 native traces and rejected 207 invalid sequences. Checked the new documentation links and staged whitespace.
+- Source loading and parsing still run on cache hits. Edits repeat semantic analysis. Explicit native library flags bypass caching. Local variable inspection, eviction and native macOS and Windows verification remain open.
+
+## §26 Lexer in Keldro
+
+- Added the [Keldro lexer](../bootstrap/syntax/lexer.b), a [token dumper](../bootstrap/drivers/main.b), [native tests](../bootstrap/tests/lexer_tests.b) and [Rust comparison tests](../tests/bootstrap_lexer.rs). Added both test commands to native CI.
+- On Linux x86-64, token kinds and byte spans matched Logos across 66 Keldro files in the examples, libraries and bootstrap directories plus focused valid and malformed inputs. Passed formatting, Clippy with warnings denied, 136 workspace tests and 73 Keldro tests in 13 separate suites. The native MVP printed 35. The ownership model matched 522 traces and rejected 207 invalid sequences.
+- The compiler still uses Logos. The standalone lexer accepts NUL-free UTF-8 strings and leaves literal decoding to a future Keldro parser. Native macOS and Windows execution remains unverified locally.
+
+## §26 Parser in Keldro
+
+- Added a [recursive descent parser](../bootstrap/syntax/parser.b) using the Keldro lexer, a [tree dumper](../bootstrap/drivers/parse.b), [native tests](../bootstrap/tests/parser_tests.b) and a [comparison with Rust](../tests/bootstrap_parser.rs). Added both suites to native CI and documented the [postorder tree](SPEC.md#standalone-parser).
+- On Linux x86-64 both parsers accepted all 69 files under examples, libraries and bootstrap and rejected 17 malformed inputs. Checked subtree boundaries, precedence, interpolation diagnostics and EOF spans. The standalone parser also handled 633 truncated inputs without crashing.
+- Passed workspace formatting, Clippy with warnings denied, 137 Rust tests and 77 Keldro tests across 14 separate suites. The MVP printed 35. The independent ownership model matched 522 traces and rejected 207 invalid sequences. Checked the documented dumper command, links and staged whitespace.
+- The Rust compiler still uses Chumsky. The standalone parser keeps source spans for literal spellings and modifiers. Lowering to the compiler AST, complete grammar equivalence and native macOS and Windows verification remain open.
+
+## §26 AST lowering, name resolution and type checking in Keldro
+
+- Added [AST lowering](../bootstrap/syntax/ast.b), [semantic analysis](../bootstrap/semantic/semantic.b), a [driver](../bootstrap/drivers/check.b) and [usage notes](SPEC.md#standalone-semantic-analysis). Distinguished record declarations and mutable borrows in the parser. Added native and Rust comparison tests to CI.
+- On Linux x86-64, verified AST structure across 73 files. The standalone checker and Rust agreed on 11 shipped examples, seven additional valid programs and 29 invalid inputs. Native tests inspected operand order, declaration links, inferred types and UTF-8 diagnostics.
+- Passed formatting, Clippy with warnings denied, 138 workspace tests and 81 Keldro tests across 15 separate suites. Both documented driver modes ran. The MVP printed 35. The ownership model matched 522 traces and rejected 207 invalid sequences. Checked documentation links and staged whitespace.
+- The checker is standalone and single-module. General imports, user generics, traits, closures, FFI, wider library support, ownership analysis and backend integration remain open. macOS and Windows were not run locally.
+
+## §26 MIR lowering and ownership in Keldro
+
+- Added [MIR lowering](../bootstrap/mir/mir.b), [ownership checks](../bootstrap/mir/ownership.b) and a [driver mode](SPEC.md#standalone-mir-and-ownership). The graph preserves declaration links, projections, evaluation order and control flow. The checker follows moves, restoration and live loans across branches and loop back edges. Fixed shared reference rebinding in the semantic pass.
+- Added [native graph and diagnostic tests](../bootstrap/tests/mir_tests.b) to CI, extended the [Rust comparison](../tests/bootstrap_semantic.rs) and added an optional standalone driver to the [independent sequence model](../tests/ownership_sequences.py).
+- Linux x86-64 checks passed for workspace formatting, 138 Rust tests, 84 Keldro tests in 16 separate suites and the native MVP (35). The standalone checker agreed with the model on 522 accepted and 207 rejected sequences. The native output matched all 522 valid traces. Checked new documentation links and staged whitespace.
+- Named lifetime bounds, precise propagation of borrowed aggregate fields, full destruction on early exits and backend integration remain open. Reference-returning calls conservatively retain all borrowed arguments. macOS and Windows were not run locally.
+
+## §26 Named lifetime bounds and borrowed fields in Keldro
+
+- Preserved lifetime names and bounds in the parser and AST. Added [signature analysis](../bootstrap/mir/lifetime.b) for directed, transitive outlives checks and positional lifetime substitution. The [ownership checker](../bootstrap/mir/ownership.b) follows nested field origins through calls, transfers, clones and overwrites. See [standalone MIR](SPEC.md#standalone-mir-and-ownership).
+- Added [native tests](../bootstrap/tests/mir_tests.b) and [Rust comparisons](../tests/bootstrap_semantic.rs) for shortening, mismatched returns, undeclared bounds, independent nested loans and record replacement.
+- Linux x86-64 checks passed for formatting, 138 Rust workspace tests, 87 Keldro tests across 16 suites, the native MVP (35), documentation links and whitespace. Both checkers agreed with the sequence model on 522 valid and 207 invalid cases. Native output matched all valid traces.
+- Whole-record references remain conservative. Generic containers with borrowed elements, full receiver lifetime inference, executable cleanup and native backend integration remain open. macOS and Windows were not run locally.
+
+## §26 Borrowed generic containers in Keldro
+
+- Added [container type handling](../bootstrap/semantic/container.b), type parameter inference for simple functions and records, and [standalone borrowed payloads](SPEC.md#borrowed-containers-in-the-standalone-checker) in Option, Result, Box and List. MIR now distinguishes match arms and propagation paths. Ownership tracks loans through extraction, forwarding, replacement and clearing.
+- Extended the [Rust comparison](../tests/bootstrap_semantic.rs) with the heap example, element borrows and generic views. Added [Keldro tests](../bootstrap/tests/mir_tests.b) for nested payloads, local escapes, named lifetimes, access modes and surviving aliases. Verified the documented example and its rejected variant.
+- Linux x86-64 checks passed for workspace formatting, 138 Rust tests, 92 Keldro tests across 16 suites, the native MVP (35), links and whitespace. Both checkers matched 522 valid and 207 invalid model sequences. Native output matched all valid traces.
+- Stored references inside heap and enum payloads are a standalone extension. The Rust backend retains its existing restrictions. List loans remain conservative across individual replacements and pops. Full generic specialization, trait bounds and native execution of the extension remain open. macOS and Windows were not run locally.
+
+## §26 Generic specialization and trait bounds in Keldro
+
+- Added [nominal trait checks](../bootstrap/semantic/traits.b), [type inference](../bootstrap/semantic/container.b) for nested applications, arrays and tuples, and [cached specialization](../bootstrap/semantic/semantic.b) for functions, records, classes, enums and methods. Recursive calls share an instance. MIR checks moves and receiver loans against the concrete types. See [standalone specialization](SPEC.md#standalone-specialization-and-trait-bounds).
+- Added [declaration-link tests](../bootstrap/tests/semantic_tests.b) and [comparisons with Rust](../tests/bootstrap_semantic.rs) covering the shipped generics example, nested inference, explicit arguments, recursive calls, trait implementations, bounds, enum ownership and borrowed method results. Verified that unbounded expansion produces a diagnostic.
+- Linux x86-64 checks passed for workspace formatting, 138 Rust tests, 94 Keldro tests across 16 suites, the native MVP (35), documentation links and whitespace. Both checkers agreed with 522 valid and 207 invalid sequences. Native output matched all valid traces.
+- The standalone pipeline still checks one module at a time and ends at MIR. Native generation and cross-module specialization remain in Rust. macOS and Windows were not run locally.
+
+## §26 Bootstrap folder layout
+
+- Grouped the [bootstrap sources](../bootstrap/) into syntax, semantic analysis, MIR, drivers and tests. Updated imports, CI, comparison tests, ownership model help and [documented commands](SPEC.md#26-self-hosting).
+- On Linux x86-64, formatting, 138 Rust tests, 94 Keldro tests across 16 suites and whitespace checks passed. Verified all documented bootstrap paths and confirmed that only imports changed inside the moved files. The native MVP printed 35. The ownership model matched 522 valid traces and rejected 207 invalid sequences.
+- No layout work remains. macOS and Windows were not run locally.
+
+## §26 Module resolution in Keldro
+
+- Added [file-based module resolution](SPEC.md#standalone-module-resolution) to the standalone semantic and MIR driver. The [loader](../bootstrap/semantic/modules.b) resolves local files, sorted folders, aliases and selective imports. It keeps file-local scopes and source spans, shares dependencies and links imported declarations before specialization.
+- Added filesystem primitives and [Rust comparison cases](../tests/bootstrap_semantic.rs) for both shipped module programs, shared dependencies, generic calls, records, visibility, missing modules, cycles, ambiguous exports and duplicate bindings.
+- On Linux x86-64, workspace formatting, 138 Rust tests, 94 Keldro tests in 16 separate suites and the native MVP (35) passed. The ownership model matched 522 native traces and rejected 207 invalid sequences. Checked the documented driver examples, local links and whitespace.
+- Package resolution, full bundled library support and compile-time proof evaluation remain in Rust. Windows path normalization does not resolve junctions. macOS and Windows were not tested locally.
+
+## §26 Self-hosting roadmap
+
+- Added the [self-hosting roadmap](SELF_HOSTING.md) and linked it from [§26](SPEC.md#26-self-hosting). Local module resolution is complete. Checking the compiler's own source tree is the next milestone.
+- Verified links, section references, formatting and whitespace. On Linux x86-64, 138 workspace tests and 94 Keldro tests in 16 separate suites passed. The native MVP printed 35.
+- The remaining steps are proposed work. No compiler behavior changed.
+
+## §26 Closures and function values in Keldro
+
+- Implemented [roadmap step 2](SPEC.md#standalone-closures-and-function-values) through checked MIR. Capture slots link nested receivers to their sources. Construction copies, moves or borrows each source. Separate body entries check captured state and prevent moves out of a receiver.
+- Added callable signature checking, named and imported function values, contextual conversions, a dispatch table and shared or exclusive calls. The [checker driver](../bootstrap/drivers/check.b) exposes targets with `KELDRO_DISPATCH=1`. Converted environments reject borrowed fields, custom destructors and recursive inline layouts.
+- On Linux x86-64, formatting, 138 workspace tests and 99 Keldro tests across 16 separate suites passed. The [comparison suite](../tests/bootstrap_semantic.rs) checks both shipped suites and accepted and rejected programs against Rust. The independent model matched 522 native traces and both checkers rejected 207 invalid sequences. The native MVP printed 35. Checked local documentation links, dispatch output and whitespace.
+- Local closures returning references conservatively retain their receiver and borrowed inputs. A generic function containing `const f = (y:T):T => y` specialized successfully in Keldro while Rust reported an unknown type T. Native dispatch and code generation still use Rust. All three drivers and four bootstrap suites stop at the unsupported `std.bytes` import when checked by the standalone frontend. Step 3 covers FFI, pointers and unsafe blocks. Bundled library integration follows in step 4. macOS and Windows were not run locally.
+
+## §26 FFI, pointers and unsafe blocks in Keldro
+
+- Implemented [step 3](SPEC.md#standalone-ffi-and-raw-pointers) through checked MIR. Grouped and standalone imports retain their C symbols. The [Keldro checker](../bootstrap/semantic/semantic.b) validates scalar and flat record signatures, variadic counts, callbacks, two pointer levels and lexical unsafe scopes. Field visibility now comes from the parser for both in-memory and imported modules.
+- Added distinct MIR operations for foreign calls, callbacks, C strings, casts, offsets, loads and stores. Ordinary move and loan analysis runs inside unsafe blocks. The [driver](../bootstrap/drivers/check.b) lists original symbols and signatures with `KELDRO_FFI=1`.
+- Linux x86-64 verification passed in the Nix development shell. Ran formatting, 138 workspace tests including [Rust comparisons](../tests/bootstrap_semantic.rs), 104 Keldro tests across 16 separate suites, the native MVP (35), local documentation link checks and whitespace checks. The independent ownership model matched 522 native traces and both checkers rejected 207 invalid sequences.
+- Standalone checking of all three drivers and four bootstrap suites still stops at the `std.bytes` import. Step 4 covers bundled standard library integration. C wrappers, native emission and linking still use Rust. Raw pointer validity remains the caller's responsibility. Both lexers can treat unmatched braces in separate C literals on one line as a single string. macOS and Windows were not tested locally.
+
+## §26 Standard library integration in Keldro
+
+- Implemented [step 4](SPEC.md#standalone-standard-library-integration). The file loader checks twelve bundled modules from source, including the compiler's byte, environment, filesystem and path dependencies. Private helpers retain their own spans. Only designated modules receive native string intrinsics. Verified default lookup from both repository and workspace roots and an explicit `KELDRO_STDLIB` from outside the checkout.
+- Fixed local receiver shadowing, non-fallthrough loops, borrowed enum matches and spurious loan propagation through scalar copies, string clones and interpolation. Added [Rust comparisons](../tests/bootstrap_semantic.rs) for the drivers, bootstrap suites, shipped examples, module visibility, aliases, invalid helper bodies and ownership failures.
+- On Linux x86-64, the Keldro-written checker accepted all 18 bootstrap source files individually through MIR. Formatting, 138 workspace tests, 107 Keldro tests across 16 separate suites, documentation links and whitespace passed in the Nix development workflow. The native MVP printed 35. The independent model matched 522 native traces and both checkers rejected 207 invalid sequences.
+- Rust still builds the checker and generates native executables. Package resolution, collections, formatting, JSON and slice modules remain outside this standalone integration. Step 5 adds destructors and automatic cleanup. macOS and Windows were not tested locally.
+
+## Step 4.5 — Keldro migration
+
+- Started feature/keldro-identity from remote main eef013e. Reconfirmed 138 Rust tests, 107 native tests in 16 suites, 522 matching ownership traces, 207 rejected sequences, exact MVP output and all 18 standalone MIR checks before migration.
+- Migrated the workspace, runtime symbols, manifests, tooling, editor, scripts and CI. Retained .b for import compatibility and preserved the external repository URL. See [selection notes](NAME.md).
+- From the repository root run `nix develop ./nix`, then from keldro/ run `cargo fmt --all -- --check`, `cargo build --locked`, `cargo test --workspace` and `bash bootstrap/tools/verify.sh`. The shell now provides Python for the model.
+- Linux x86-64 clean build and formatting passed. The shipped_programs regression caught an obsolete byte count for the new 13-byte greeting. Corrected the example and reran that case and all 138 Rust tests, including native destruction traces and frontend comparisons. All passed.
+- The verification script passed 107 tests across 16 suites, exact MVP stdout, 522 matching traces, 207 invalid sequences and 18 source checks. npm test and 10 Rust LSP tests passed. Reviewed workflow paths, links, anchors, whitespace and residual names. Hosted CI, macOS and Windows remain unverified.
+- Next, preserve class identity in AST lowering and validate private drop methods before generating guarded cleanup edges in step 5. Rust still generates all native code.

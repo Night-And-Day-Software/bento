@@ -1,5 +1,5 @@
 {
-  description = "Bento native compiler";
+  description = "Keldro native compiler";
   inputs.nixpkgs.url = "github:NixOS/nixpkgs/nixos-unstable";
 
   outputs = { self, nixpkgs, ... }:
@@ -8,45 +8,45 @@
       eachSystem = f: nixpkgs.lib.genAttrs systems (system: f nixpkgs.legacyPackages.${system});
     in {
       devShells = eachSystem (pkgs: {
-        bento = pkgs.mkShellNoCC {
+        keldro = pkgs.mkShellNoCC {
           packages = [ self.packages.${pkgs.stdenv.hostPlatform.system}.default ];
         };
         default = pkgs.mkShell {
-          packages = with pkgs; [ cargo rustc rustfmt clippy ];
+          packages = with pkgs; [ cargo rustc rustfmt clippy python3 ];
         };
       });
 
       packages = eachSystem (pkgs: {
-        bento-lsp = pkgs.rustPlatform.buildRustPackage {
-          pname = "bento-lsp";
+        keldro-lsp = pkgs.rustPlatform.buildRustPackage {
+          pname = "keldro-lsp";
           version = "0.1.0";
           src = pkgs.lib.fileset.toSource {
             root = ../.;
             fileset = pkgs.lib.fileset.unions [
-              ../bento/Cargo.toml ../bento/src ../bento/examples/generics.b ../bento/libraries
-              ../bento/editor/lsp/Cargo.toml ../bento/editor/lsp/Cargo.lock ../bento/editor/lsp/src ../bento/editor/lsp/tests
+              ../keldro/Cargo.toml ../keldro/src ../keldro/examples/generics.b ../keldro/libraries
+              ../keldro/editor/lsp/Cargo.toml ../keldro/editor/lsp/Cargo.lock ../keldro/editor/lsp/src ../keldro/editor/lsp/tests
             ];
           };
-          cargoRoot = "bento/editor/lsp";
-          buildAndTestSubdir = "bento/editor/lsp";
-          cargoLock.lockFile = ../bento/editor/lsp/Cargo.lock;
+          cargoRoot = "keldro/editor/lsp";
+          buildAndTestSubdir = "keldro/editor/lsp";
+          cargoLock.lockFile = ../keldro/editor/lsp/Cargo.lock;
           buildType = "debug";
         };
 
         default = pkgs.rustPlatform.buildRustPackage {
-          pname = "bento";
+          pname = "keldro";
           version = "0.1.0";
           src = pkgs.lib.fileset.toSource {
-            root = ../bento;
+            root = ../keldro;
             fileset = pkgs.lib.fileset.unions [
-              ../bento/Cargo.toml ../bento/Cargo.lock ../bento/src ../bento/libraries ../bento/tests ../bento/examples
+              ../keldro/Cargo.toml ../keldro/Cargo.lock ../keldro/src ../keldro/libraries ../keldro/tests ../keldro/examples
             ];
           };
-          cargoLock.lockFile = ../bento/Cargo.lock;
+          cargoLock.lockFile = ../keldro/Cargo.lock;
           buildType = "debug";
           nativeBuildInputs = [ pkgs.makeWrapper ];
           postInstall = ''
-            wrapProgram "$out/bin/bento" --set-default CC "${pkgs.stdenv.cc}/bin/cc"
+            wrapProgram "$out/bin/keldro" --set-default CC "${pkgs.stdenv.cc}/bin/cc"
           '';
         };
       });

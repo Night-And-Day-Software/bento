@@ -1,11 +1,11 @@
-# Bento
+# Keldro
 
 A simple programming language 
 
 > [!WARNING]
-> Bento is in the very early stages of development, do not use it for production code for now.
+> Keldro is in the very early stages of development, do not use it for production code for now.
 
-Bento is a programming language, with the fundamentals of rust with the following new features:
+Keldro is a programming language, with the fundamentals of rust with the following new features:
 
 - Proof checker: 
     ```
