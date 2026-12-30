@@ -626,7 +626,8 @@ impl Expansion<'_> {
             .collect::<Result<Vec<_>>>()?;
         // Keep the full array type (including its length) in the borrow,
         // and specialize the element type separately for get/set and Option.
-        if let Some(method @ ("view" | "view_mut" | "iter")) = n.0.strip_prefix("#slice#")
+        if let Some(method @ ("view" | "view_mut" | "iter" | "iter_mut")) =
+            n.0.strip_prefix("#slice#")
             && let Some(Some(array)) = actual.first()
             && array.starts_with("$array")
         {
@@ -1103,6 +1104,27 @@ impl Expansion<'_> {
     ) -> Result<()> {
         use Statement::*;
         for statement in body {
+            // The parser marks iterator loops so explicit next() calls and
+            // user-written matches keep their ordinary meaning.
+            if let While(condition, body) = statement
+                && let [Match(span, Expr::Call(name, _), arms)] = body.as_mut_slice()
+                && let Some(cursor) = name.0.strip_suffix(".$next")
+            {
+                if locals.get(cursor).is_some_and(|ty| {
+                    matches!(parts(ty).0, "#slice#IterMut" | "#slice#ArrayIterMut")
+                }) {
+                    // Reborrow only after advancing. Continue advances once,
+                    // and break leaves a named cursor on its current element.
+                    let current = Expr::Call((format!("{cursor}.current"), *span), vec![]);
+                    *condition = Some(Expr::Call((format!("{cursor}.advance"), *span), vec![]));
+                    let arm = &mut arms[0];
+                    let mut loop_body = std::mem::take(&mut arm.body);
+                    loop_body.insert(0, Bind(false, arm.bindings[0].clone(), None, Some(current)));
+                    *body = loop_body;
+                } else {
+                    name.0 = format!("{cursor}.next");
+                }
+            }
             if let Call(n, args) = statement
                 && matches!(n.0.as_str(), "#format" | "#to_string")
             {

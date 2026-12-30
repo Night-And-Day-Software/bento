@@ -101,3 +101,42 @@ declare test "array strings survive replacement and iteration" {
     }
     assert_eq(words[0], "changed")
 }
+
+declare test "mutable array and list iteration" {
+    var xs = [1, 2, 3]
+    for x in slice.iter_mut(ref mut xs) { x *= 2 }
+    assert_eq(xs[2], 6)
+    var ys:List<int> = [1, 2, 3]
+    for y in slice.iter_mut(ref mut ys) { y += 10 }
+    assert_eq(ys[1], 12)
+}
+
+declare test "mutable ranges resume after break" {
+    var items = [0, 1, 2, 3, 4]
+    var window = slice.view_mut(ref mut items, 1, 4)
+    var it = window.iter_mut()
+    for item in it {
+        item += 10
+        if item == 11 { continue }
+        break
+    }
+    for item in it { item += 20 }
+    assert_eq(it.advance(), false)
+    assert_eq(window.get(1), 12)
+    assert_eq(items[0], 0)
+    assert_eq(items[1], 11)
+    assert_eq(items[3], 23)
+    assert_eq(items[4], 4)
+}
+
+declare test "mutable list ranges replace owners" {
+    var words:List<string> = ["a", "b", "c"]
+    var empty = slice.view_mut(ref mut words, 1, 1)
+    for word in empty.iter_mut() { panic("empty range") }
+    var window = slice.view_mut(ref mut words, 1, 3)
+    for word in window.iter_mut() { word = "changed" }
+    words.push("d")
+    assert_eq(words[0], "a")
+    assert_eq(words[1], "changed")
+    assert_eq(words[2], "changed")
+}

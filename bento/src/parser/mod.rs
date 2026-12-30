@@ -507,7 +507,7 @@ where
                         Expr::Local(n) => (n.0, None),
                         value => (format!("$iter{}", span.start), Some(value)),
                     };
-                    let next = Expr::Call((format!("{cursor}.next"), span), vec![]);
+                    let next = Expr::Call((format!("{cursor}.$next"), span), vec![]);
                     let repeat = Statement::While(
                         None,
                         vec![Statement::Match(

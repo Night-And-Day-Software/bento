@@ -883,7 +883,7 @@ fn views_iterators_and_closures() {
         "{}",
         String::from_utf8_lossy(&out.stderr)
     );
-    assert!(String::from_utf8_lossy(&out.stdout).contains("7 passed"));
+    assert!(String::from_utf8_lossy(&out.stdout).contains("10 passed"));
     for (body, expected) in [
         (
             "const v = slice.view(ref xs, 0, 2); xs.push(3); v.len()",
@@ -1008,4 +1008,59 @@ declare main() {
     );
     let error = String::from_utf8_lossy(&out.stderr);
     assert!(!out.status.success() && error.contains("moved"), "{error}");
+}
+
+#[test]
+fn mutable_iteration_loans() {
+    for ty in ["List<int>", "[int; 2]"] {
+        for (body, expected) in [
+            ("for x in slice.iter_mut(ref xs) { x += 1 }", "borrow mode"),
+            (
+                "for x in slice.iter_mut(ref mut xs) { xs[0] = 9 }",
+                "borrowed",
+            ),
+            (
+                "var it = slice.iter_mut(ref mut xs); for x in it { it.advance(); x += 1 }",
+                "borrowed",
+            ),
+            (
+                "var v = slice.view_mut(ref mut xs, 0, 2); for x in v.iter_mut() { v.set(0, 3) }",
+                "borrowed",
+            ),
+            (
+                "var it = slice.iter_mut(ref mut xs); for x in it { break }; xs[0] = 9; it.advance()",
+                "borrowed",
+            ),
+        ] {
+            let src = format!("@bake(std.slice)\ndeclare main() {{ var xs:{ty} = [1,2]; {body} }}");
+            let out = invoke("check", &src);
+            let error = String::from_utf8_lossy(&out.stderr);
+            assert!(
+                !out.status.success() && error.contains(expected),
+                "{src} {error}"
+            );
+        }
+        let src = format!(
+            "@bake(std.slice)\ndeclare escape(xs:ref mut {ty}):ref mut int {{
+            for x in slice.iter_mut(ref mut xs) {{ return x }}
+            panic(\"empty\")
+        }}\ndeclare main() {{}}"
+        );
+        let out = invoke("check", &src);
+        assert!(
+            !out.status.success() && String::from_utf8_lossy(&out.stderr).contains("borrowed"),
+            "{out:?}"
+        );
+        for steps in ["", "it.advance(); it.advance(); it.advance();"] {
+            let src = format!(
+                "@bake(std.slice)\ndeclare main() {{ var xs:{ty} = [1,2]; var it = slice.iter_mut(ref mut xs); {steps} it.current() }}"
+            );
+            let out = invoke("run", &src);
+            assert!(
+                !out.status.success()
+                    && String::from_utf8_lossy(&out.stderr).contains("no current element"),
+                "{out:?}"
+            );
+        }
+    }
 }

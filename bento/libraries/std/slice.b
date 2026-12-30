@@ -58,6 +58,9 @@ impl<@a,T> SliceMut<@a,T> {
         if index < 0 || index >= self.len() { panic("slice index out of bounds") }
         return self.items.get(self.start + index)
     }
+    pub declare iter_mut(ref mut self):IterMut<T> {
+        return IterMut<T>.new(ref mut self.items, self.start, self.end)
+    }
     pub declare set(ref mut self, index:int, value:T) {
         if index < 0 || index >= self.len() { panic("slice index out of bounds") }
         self.items.set(self.start + index, value)
@@ -125,6 +128,9 @@ impl<@a,A,T> ArraySliceMut<@a,A,T> {
         if index < 0 || index >= self.len() { panic("slice index out of bounds") }
         return self.items[self.start + index].clone()
     }
+    pub declare iter_mut(ref mut self):ArrayIterMut<A,T> {
+        return ArrayIterMut<A,T>.new(ref mut self.items, self.start, self.end)
+    }
     pub declare set(ref mut self, index:int, value:T) {
         if index < 0 || index >= self.len() { panic("slice index out of bounds") }
         self.items[self.start + index] = value
@@ -132,4 +138,56 @@ impl<@a,A,T> ArraySliceMut<@a,A,T> {
 }
 declare array_view_mut<@a,A,T>(items:ref mut @a A, start:int, end:int):ArraySliceMut<@a,A,T> {
     return ArraySliceMut<A,T>.new(ref mut items, start, end)
+}
+
+pub struct IterMut<@a,T> {
+    items:ref mut @a List<T>
+    position:int
+    end:int
+    active:boolean
+}
+impl<@a,T> IterMut<@a,T> {
+    pub declare new<@b>(items:ref mut @b List<T>, start:int, end:int):IterMut<@b,T> {
+        if start < 0 || end < start || end > items.len() { panic("invalid slice bounds") }
+        return Self { items:ref mut items; position:start; end:end; active:false }
+    }
+    pub declare advance(ref mut self):boolean {
+        if self.active && self.position < self.end { self.position += 1 }
+        self.active = true
+        return self.position < self.end
+    }
+    pub declare current(ref mut self):ref mut T {
+        if !self.active || self.position >= self.end { panic("no current element") }
+        return ref mut self.items[self.position]
+    }
+}
+pub declare iter_mut<@a,T>(items:ref mut @a List<T>):IterMut<@a,T> {
+    const end = items.len()
+    return IterMut<T>.new(ref mut items, 0, end)
+}
+
+struct ArrayIterMut<@a,A,T> {
+    items:ref mut @a A
+    position:int
+    end:int
+    active:boolean
+}
+impl<@a,A,T> ArrayIterMut<@a,A,T> {
+    pub declare new<@b>(items:ref mut @b A, start:int, end:int):ArrayIterMut<@b,A,T> {
+        if start < 0 || end < start || end > array_len(items) { panic("invalid slice bounds") }
+        return Self { items:ref mut items; position:start; end:end; active:false }
+    }
+    pub declare advance(ref mut self):boolean {
+        if self.active && self.position < self.end { self.position += 1 }
+        self.active = true
+        return self.position < self.end
+    }
+    pub declare current(ref mut self):ref mut T {
+        if !self.active || self.position >= self.end { panic("no current element") }
+        return ref mut self.items[self.position]
+    }
+}
+declare array_iter_mut<@a,A,T>(items:ref mut @a A):ArrayIterMut<@a,A,T> {
+    const end = array_len(items)
+    return ArrayIterMut<A,T>.new(ref mut items, 0, end)
 }

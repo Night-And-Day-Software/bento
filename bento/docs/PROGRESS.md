@@ -101,3 +101,11 @@
 - Passed all 116 workspace tests including native cleanup, formatting and the updated spec example. Valgrind found no errors or leaks in an owned-string replacement and iteration program.
 - Passed Clippy with warnings denied, all four Bento suites separately (2, 5, 4 and 7 tests), 85 documentation links and anchors, and staged whitespace checks. The native MVP printed `35`. The ownership model matched 522 native traces and rejected 207 invalid sequences.
 - Array view and iterator types are inferred and retain the array length. A length-independent slice ABI and iteration by mutable reference remain open.
+
+## Mutable iterators
+
+- Added [mutable iteration](SPEC.md#slices-and-iterators) over lists, arrays and exclusive ranges. The compiler lowers each iteration to a cursor advance and a checked mutable reborrow. Named cursors resume after an early exit.
+- Extended the [view suite](../examples/view_tests.b) with in-place updates, empty ranges, string replacement, continue, break and exhaustion. Added compiler checks for conflicting access, escaping references, shared arguments and invalid cursor positions.
+- Ran all four Bento suites separately (2 original, 5 heap, 4 formatting and 10 view tests), the new spec example and the native MVP (35). Valgrind reported no errors or leaks for list and array string replacement or the independent ownership model (522 traces matched, 207 rejected).
+- Mutable cursors use advance and current. A reference-bearing Option and a length-independent array slice ABI remain open.
+- Passed all 117 workspace tests including native cleanup, workspace formatting, Clippy with warnings denied, 87 local links and anchors, and staged whitespace checks.

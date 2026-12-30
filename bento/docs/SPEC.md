@@ -466,7 +466,7 @@ const maximum = if a > b { a } else { b }
 
 `..` excludes the upper bound; `..=` includes it. `break` and `continue` control loops.
 
-A loop over a named mutable iterator calls `next()` until it returns `None`. Each `Some(value)` binds the loop variable for one iteration. A call expression in the iterator position runs once and supplies a temporary cursor. Breaking leaves a named iterator at the following item. Continuing requests the next item. See [slice iteration](#slices-and-iterators).
+A loop over a value iterator calls `next()` until it returns `None`. Each `Some(value)` binds the loop variable for one iteration. A call expression in the iterator position runs once and supplies a temporary cursor. Mutable slice iterators instead bind an exclusive element reference using `advance()` and `current()`. Breaking and resuming a named cursor requests the following item, as does continuing. See [slice iteration](#slices-and-iterators).
 
 ## 15. Operators
 
@@ -717,6 +717,19 @@ declare main() {
     const window = slice.view(ref items, 1, 3)
     var total = 0
     for item in window.iter() { total += item }
+}
+```
+
+Use `slice.iter_mut(ref mut items)` for exclusive iteration over a list or array, or `window.iter_mut()` on a mutable view. The loop binding is a mutable reference to the original element. Assignment replaces that element in place. The reference cannot escape the iteration or remain live across another advance. The collection is exclusively borrowed until the cursor's last use.
+
+A mutable cursor uses `advance():boolean` and `current():ref mut T`. Each successful advance selects one element. Calling `current()` before the first successful advance or after exhaustion aborts. Exhaustion is permanent. A `for` loop advances before each iteration, including after `continue`. After `break`, another loop over the same named cursor resumes at the following element.
+
+```bento
+@bake(std.slice)
+declare main() {
+    var numbers = [1, 2, 3, 4]
+    for item in slice.iter_mut(ref mut numbers) { item *= 2 }
+    if numbers[3] != 8 { panic("expected doubled values") }
 }
 ```
 
