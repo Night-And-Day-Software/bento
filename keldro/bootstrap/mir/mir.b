@@ -189,6 +189,8 @@ declare expr(m:ref semantic.Module, g:ref mut List<Op>, i:int, action:string, ho
     const n = m.nodes.borrow(i)
     const k = n.kind.clone()
     const a = child(ref m, i, 0)
+    if (k == "Id" || k == "Field") && kind(ref m, m.targets.get(i)) == "Variant" { return emit(ref mut g, "Unit", i, next, -1) }
+    if k == "Id" && m.targets.get(i) < 0 && (n.text == "none" || n.text == "None") { return emit(ref mut g, "Unit", i, next, -1) }
     if k == "Id" && kind(ref m, m.targets.get(i)) == "Function" {
         return emit(ref mut g, "FunctionValue", i, next, -1)
     }
@@ -478,6 +480,9 @@ declare stmt(m:ref semantic.Module, g:ref mut List<Op>, i:int, next:int, stop:in
                 if again >= 0 { on_continue = dead(ref mut g, slot, on_continue) }
             }
             var entry = stmt(ref m, ref mut g, body, done, on_break, on_continue, fn_id, contract_id, failure)
+            if m.modes.get(a) == "" && owned(ref m, subject.clone()) {
+                entry = emit(ref mut g, "DropTemp", a, entry, -1)
+            }
             var pos = count
             while pos > offset + 1 {
                 pos -= 1

@@ -1,5 +1,6 @@
 @bake(layout)
 @bake(heap)
+@bake(tags)
 @bake("../semantic/container.b")
 @bake("../semantic/ffi.b")
 @bake(std.bytes)
@@ -211,6 +212,17 @@ declare flatten(m:ref semantic.Module, ty:string, leaves:ref mut List<layout.Fie
         leaves.push(layout.Field { name:"heap"; ty:ty })
         return Ok(true)
     }
+    const variants = tags.variants(ref m, ty.clone())
+    if variants.len() > 0 {
+        leaves.push(layout.Field { name:"tag"; ty:"int" })
+        for j in 0..variants.len() {
+            const variant = variants.borrow(j)
+            for k in 0..variant.payload.len() {
+                flatten(ref m, variant.payload.get(k), ref mut leaves, depth + 1)?
+            }
+        }
+        return Ok(true)
+    }
     const fields = layout.fields(ref m, ty.clone())
     if fields.len() == 0 && mir.destructor(ref m, ty.clone()) < 0 { return Err("unsupported layout {ty}") }
     for j in 0..fields.len() {
@@ -224,6 +236,18 @@ declare flatten(m:ref semantic.Module, ty:string, leaves:ref mut List<layout.Fie
         leaves.push(layout.Field { name:"drop"; ty:ty })
     }
     return Ok(true)
+}
+
+declare payload_offset(m:ref semantic.Module, variants:ref List<tags.Variant>, tag:int):Result<int,string> {
+    var offset = 8
+    for j in 0..tag {
+        const variant = variants.borrow(j)
+        for k in 0..variant.payload.len() {
+            const fields = shape(ref m, variant.payload.get(k))?
+            offset += fields.len() * 8
+        }
+    }
+    return Ok(offset)
 }
 
 declare displacement(m:ref semantic.Module, fields:ref List<layout.Field>, index:int):Result<int,string> {
@@ -480,6 +504,100 @@ declare lower(m:ref semantic.Module, graph:ref List<mir.Op>, entry:int, imports:
         const ty = m.types.get(i)
         const k = op.kind.clone()
         body.line("block{pc}:")
+        if k == "Case" {
+            const context = tags.context(ref m, i)
+            if context.0 < 0 { return Err("missing match subject at {n.start}") }
+            const subject = m.types.get(context.0)
+            const variants = tags.variants(ref m, subject.clone())
+            const ptr = body.load(context.0)
+            const tag = tags.index(ref variants, n.text.clone())
+            if tag < 0 && n.text != "_" { return Err("unknown variant {n.text}") }
+            if tag >= 0 {
+                const actual = body.value("load.i64 v{ptr}")
+                const selected = body.value("icmp_imm eq v{actual}, {tag}")
+                if op.other >= 0 {
+                    pending.push(op.other)
+                    body.line(" brif v{selected}, block{fresh}, block{op.other}")
+                    body.line("block{fresh}:")
+                    fresh += 1
+                } else { body.line(" trapz v{selected}, user4") }
+                const arm = m.nodes.borrow(context.1)
+                var first = 1
+                if arm.children.get(0) != i { first = 2 }
+                var offset = payload_offset(ref m, ref variants, tag)?
+                const variant = variants.borrow(tag)
+                for j in 0..variant.payload.len() {
+                    const id = arm.children.get(first + j)
+                    const input = variant.payload.get(j)
+                    const fields = shape(ref m, input.clone())?
+                    if m.targets.get(id) == id {
+                        const src = body.value("iadd_imm v{ptr}, {offset}")
+                        if m.modes.get(id) != "" { body.save(id, src) }
+                        else {
+                            if scalar(input.clone()) {
+                                const value = body.value("load.i64 v{src}")
+                                body.save(id, value)
+                            } else {
+                                const dst = body.load(id)
+                                body.transfer(dst, src, fields.len())
+                            }
+                            const zero = body.value("iconst.i64 0")
+                            for word in 0..fields.len() {
+                                const delta = word * 8
+                                body.line(" store v{zero}, v{src}+{delta}")
+                            }
+                        }
+                    }
+                    offset += fields.len() * 8
+                }
+            }
+            pending.push(op.next)
+            body.line(" jump block{op.next}")
+            continue
+        }
+        if k == "Init" && n.kind == "Id" {
+            pending.push(op.next)
+            body.line(" jump block{op.next}")
+            continue
+        }
+        if k == "Unwrap" {
+            const src = body.load(n.children.get(0))
+            const tag = body.value("load.i64 v{src}")
+            const payload = body.value("iadd_imm v{src}, 8")
+            var value = payload
+            if scalar(ty.clone()) { value = body.value("load.i64 v{payload}") }
+            body.save(i, value)
+            pending.push(op.next)
+            pending.push(op.other)
+            body.line(" brif v{tag}, block{op.other}, block{op.next}")
+            continue
+        }
+        if k == "Return" && n.kind == "Try" {
+            const source = n.children.get(0)
+            const src = body.load(source)
+            const from = tags.variants(ref m, m.types.get(source))
+            const to = tags.variants(ref m, output.clone())
+            if from.len() != 2 || to.len() != 2 { return Err("unsupported propagation at {n.start}") }
+            const fields = shape(ref m, output.clone())?
+            const zero = body.value("iconst.i64 0")
+            for word in 1..fields.len() {
+                const delta = word * 8
+                body.line(" store v{zero}, v0+{delta}")
+            }
+            const tag = body.value("iconst.i64 1")
+            body.line(" store v{tag}, v0")
+            const failure = to.borrow(1)
+            if failure.payload.len() > 0 {
+                const input_offset = payload_offset(ref m, ref from, 1)?
+                const output_offset = payload_offset(ref m, ref to, 1)?
+                const a = body.value("iadd_imm v{src}, {input_offset}")
+                const b = body.value("iadd_imm v0, {output_offset}")
+                const parts = shape(ref m, failure.payload.get(0))?
+                body.transfer(b, a, parts.len())
+            }
+            body.line(" return")
+            continue
+        }
         if k == "Return" {
             if f.text == "main" {
                 const zero = body.value("iconst.i32 0")
@@ -589,6 +707,52 @@ declare lower(m:ref semantic.Module, graph:ref List<mir.Op>, entry:int, imports:
             body.save(i, copy)
             body.line(" jump block{op.next}")
             continue
+        }
+        if k == "Unit" || k == "Call" {
+            var name = ""
+            const target = m.targets.get(i)
+            if target >= 0 {
+                const decl = m.nodes.borrow(target)
+                if decl.kind == "Variant" { name = decl.text.clone() }
+            } else {
+                if k == "Unit" { name = "None" }
+                else {
+                    const head = m.nodes.borrow(n.children.get(0))
+                    if head.text == "Some" || head.text == "Ok" || head.text == "Err" { name = head.text.clone() }
+                }
+            }
+            if name != "" {
+                const variants = tags.variants(ref m, ty.clone())
+                const tag = tags.index(ref variants, name.clone())
+                if tag < 0 { return Err("unknown constructor {name}") }
+                const fields = shape(ref m, ty.clone())?
+                const ptr = body.storage(fields.len())
+                const zero = body.value("iconst.i64 0")
+                for word in 1..fields.len() {
+                    const delta = word * 8
+                    body.line(" store v{zero}, v{ptr}+{delta}")
+                }
+                const discriminant = body.value("iconst.i64 {tag}")
+                body.line(" store v{discriminant}, v{ptr}")
+                var offset = payload_offset(ref m, ref variants, tag)?
+                const variant = variants.borrow(tag)
+                for j in 0..variant.payload.len() {
+                    const input = variant.payload.get(j)
+                    const value = body.load(operand(ref m, n.children.get(j + 1)))
+                    if scalar(input.clone()) {
+                        body.line(" store v{value}, v{ptr}+{offset}")
+                        offset += 8
+                    } else {
+                        const parts = shape(ref m, input)?
+                        const dst = body.value("iadd_imm v{ptr}, {offset}")
+                        body.transfer(dst, value, parts.len())
+                        offset += parts.len() * 8
+                    }
+                }
+                body.save(i, ptr)
+                body.line(" jump block{op.next}")
+                continue
+            }
         }
         if k == "Candidate" {
             const candidate = body.load(operand(ref m, i))
@@ -771,6 +935,18 @@ declare lower(m:ref semantic.Module, graph:ref List<mir.Op>, entry:int, imports:
                 body.line(" store v{live}, v{ptr}+{flag}")
             }
             body.save(i, ptr)
+            body.line(" jump block{op.next}")
+            continue
+        }
+        if (k == "Init" && m.modes.get(op.root) != "") || k == "Rebind" {
+            var source = -1
+            if k == "Init" { source = n.children.get(n.children.len() - 1) }
+            if k == "Rebind" {
+                const assignment = m.nodes.borrow(op.holder)
+                source = assignment.children.get(1)
+            }
+            const ptr = body.load(operand(ref m, source))
+            body.save(op.root, ptr)
             body.line(" jump block{op.next}")
             continue
         }
@@ -1077,6 +1253,33 @@ declare lower(m:ref semantic.Module, graph:ref List<mir.Op>, entry:int, imports:
                     const owner = m.types.get(base)
                     const part = container.slot(owner.clone(), 1)
                     const list = container.family(owner.clone()) == "List"
+                    if method == "pop" {
+                        const dst = body.storage(2)
+                        const len = body.value("load.i64 v{descriptor}+8")
+                        const some = fresh
+                        const none = fresh + 1
+                        const done = fresh + 2
+                        fresh += 3
+                        const zero = body.value("iconst.i64 0")
+                        body.line(" brif v{len}, block{some}, block{none}")
+                        body.line("block{none}:")
+                        const tag = body.value("iconst.i64 1")
+                        body.line(" store v{tag}, v{dst}")
+                        body.line(" store v{zero}, v{dst}+8")
+                        body.line(" jump block{done}")
+                        body.line("block{some}:")
+                        const last = body.value("iadd_imm v{len}, -1")
+                        const ptr = body.value("call fn18(v{descriptor}, v{last})")
+                        const value = body.value("load.i64 v{ptr}")
+                        body.line(" store v{last}, v{descriptor}+8")
+                        body.line(" store v{zero}, v{dst}")
+                        body.line(" store v{value}, v{dst}+8")
+                        body.line(" jump block{done}")
+                        body.line("block{done}:")
+                        body.save(i, dst)
+                        body.line(" jump block{op.next}")
+                        continue
+                    }
                     if method == "len" || method == "is_empty" {
                         var len = body.value("load.i64 v{descriptor}+8")
                         if method == "is_empty" {

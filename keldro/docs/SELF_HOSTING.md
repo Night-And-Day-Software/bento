@@ -82,3 +82,9 @@ convert internal slots to the declared scalar register types. Callbacks share
 one generated C wrapper per target. The [callback test](../tests/fixtures/native/callback.b)
 passes a Keldro comparator to the host qsort. Variadic declarations are
 currently rejected by this backend.
+
+The native backend uses an integer tag and disjoint zero-initialized payload
+ranges. Matching transfers selected bindings and clears their old storage.
+The remaining subject is destroyed before the arm body, including discarded
+payloads. Error propagation remaps the error range when the success type
+changes. This representation favors explicit ownership over compactness.

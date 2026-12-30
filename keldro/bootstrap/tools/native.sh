@@ -7,7 +7,7 @@ work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
 export LD_LIBRARY_PATH="$PWD/target/debug${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
 target/debug/keldro build bootstrap/drivers/object.b -L target/debug -l keldro_clif -o "$work/driver"
-for source in examples/mvp.b examples/ownership.b examples/aggregates.b examples/counter.b examples/ffi.b examples/ffi_out.b tests/fixtures/native/*.b; do
+for source in examples/mvp.b examples/ownership.b examples/aggregates.b examples/counter.b examples/ffi.b examples/ffi_out.b examples/generics.b tests/fixtures/native/*.b; do
     base="$work/${source////_}"
     target/debug/keldro build "$source" -o "$base.rust"
     KELDRO_OBJECT="$base.o" KELDRO_SOURCE="$source" "$work/driver"

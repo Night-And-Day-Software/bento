@@ -348,3 +348,8 @@
 
 - Added List and Box descriptors, checked capacity growth and indexing, scalar reads, loans, replacement, transfer and reverse release of owned strings. Valgrind exposed an indexed string alias surviving replacement. CopyElement now distinguishes taking an independent element from a short read. Both fixtures pass under Valgrind.
 - Remaining work includes tagged layouts and propagation, aggregate elements, clone, pop, closures, specialization, libraries and scaling. Next lower enum construction and match dispatch. Full bootstrap checks must be repeated with heap.b.
+
+### Step 7 tagged values after fb19da2
+
+- The heap checkpoint passed 25 successful native programs under Valgrind and eight failure comparisons. Added tagged user enums, Option, Result, match bindings, wildcard cleanup, propagation with distinct success layouts and List.pop. Focused native runs for tags.b, pop.b and examples/generics.b matched Rust under Valgrind. The generics example exercises concrete trait dispatch, generic records and enums and two identity specializations.
+- Current full verification began during tagged-value work. Next extend heap element storage to arbitrary aggregates and test destruction, replacement and cloning. Borrowed enum payloads, function values and closures remain open.
