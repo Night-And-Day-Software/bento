@@ -235,3 +235,98 @@ char *bt_host_part(const char *data, uintptr_t size) {
     }
     return out;
 }
+
+// Filesystem primitives for the standalone module loader. Returned strings
+// transfer to Bento. A directory snapshot owns its entries until release.
+#ifndef _WIN32
+#include <dirent.h>
+#include <sys/stat.h>
+#endif
+char *bt_host_canonical(const char *name) {
+#ifdef _WIN32
+    wchar_t *input = wide(name);
+    wchar_t *full = input ? _wfullpath(NULL, input, 0) : NULL;
+    char *out = utf8(full);
+    free(input);
+    free(full);
+    return out;
+#else
+    return realpath(name, NULL);
+#endif
+}
+
+int32_t bt_host_kind(const char *name) {
+#ifdef _WIN32
+    wchar_t *input = wide(name);
+    DWORD attr = input ? GetFileAttributesW(input) : INVALID_FILE_ATTRIBUTES;
+    free(input);
+    if (attr == INVALID_FILE_ATTRIBUTES) return 0;
+    return (attr & FILE_ATTRIBUTE_DIRECTORY) ? 2 : 1;
+#else
+    struct stat info;
+    if (stat(name, &info)) return 0;
+    return S_ISDIR(info.st_mode) ? 2 : S_ISREG(info.st_mode);
+#endif
+}
+
+struct entries { size_t count; char **names; };
+void bt_host_release(struct entries *list) {
+    for (size_t i = 0; i < list->count; ++i) free(list->names[i]);
+    free(list->names);
+    free(list);
+}
+
+static int append_name(struct entries *list, char *name) {
+    if (!name) return 0;
+    char **names = realloc(list->names, (list->count + 1) * sizeof(char *));
+    if (!names) { free(name); return 0; }
+    list->names = names;
+    names[list->count++] = name;
+    return 1;
+}
+
+static int compare_names(const void *a, const void *b) {
+    return strcmp(*(char *const *)a, *(char *const *)b);
+}
+
+struct entries *bt_host_entries(const char *name) {
+    struct entries *list = calloc(1, sizeof(*list));
+    if (!list) return NULL;
+    int ok = 0;
+#ifdef _WIN32
+    wchar_t *dir = wide(name);
+    if (dir) {
+        size_t n = wcslen(dir);
+        wchar_t *pattern = realloc(dir, (n + 3) * sizeof(wchar_t));
+        if (!pattern) { free(dir); free(list); return NULL; }
+        wcscpy(pattern + n, L"\\*");
+        WIN32_FIND_DATAW entry;
+        HANDLE handle = FindFirstFileW(pattern, &entry);
+        free(pattern);
+        if (handle != INVALID_HANDLE_VALUE) {
+            do {
+                ok = append_name(list, utf8(entry.cFileName));
+            } while (ok && FindNextFileW(handle, &entry));
+            ok = ok && GetLastError() == ERROR_NO_MORE_FILES;
+            FindClose(handle);
+        }
+    }
+#else
+    DIR *dir = opendir(name);
+    if (dir) {
+        struct dirent *entry;
+        ok = 1;
+        while (ok && (entry = readdir(dir))) {
+            ok = append_name(list, strdup(entry->d_name));
+        }
+        closedir(dir);
+    }
+#endif
+    if (!ok) { bt_host_release(list); return NULL; }
+    if (list->count > 1) qsort(list->names, list->count, sizeof(char *), compare_names);
+    return list;
+}
+
+char *bt_host_entry(struct entries *list, uintptr_t index) {
+    return index < list->count ? strdup(list->names[index]) : NULL;
+}

@@ -1,3 +1,5 @@
+@bake("../mir/mir.b")
+@bake("../syntax/parser.b")
 @bake("../mir/ownership.b")
 @bake("../semantic/semantic.b")
 @bake("../syntax/ast.b")
@@ -21,44 +23,54 @@ declare emit(item:ref ast.Node, i:int, ty:string, target:int) {
     io.println("{i} {item.kind} {item.start} {item.end} {target} {ty}")
 }
 
+declare check_mir(file:ref string):Result<List<mir.Op>,parser.Diagnostic> {
+    const m = semantic.check_file(ref file)?
+    const graph = mir.lower(ref m)
+    match ownership.verify(ref m, ref graph) {
+        case Some(e) { return Err(e) }
+        case None { return Ok(graph) }
+    }
+}
+
 declare main() {
     const key = "BENTO_SOURCE"
     match env.get(ref key) {
         case Some(path) {
-            match fs.read_to_string(ref path) {
-                case Ok(source) {
-                    const option = "BENTO_AST_ONLY"
-                    match env.get(ref option) {
-                        case Some(_) { dump_ast(ref source); return }
-                        case None {}
+            const option = "BENTO_AST_ONLY"
+            match env.get(ref option) {
+                case Some(_) {
+                    match fs.read_to_string(ref path) {
+                        case Ok(source) { dump_ast(ref source) }
+                        case Err(message) { panic(message) }
                     }
-                    const mir_key = "BENTO_MIR"
-                    match env.get(ref mir_key) {
-                        case Some(_) {
-                            match ownership.check(ref source) {
-                                case Err(e) { io.println("Error {e.start} {e.end} {e.message}") }
-                                case Ok(graph) {
-                                    for pc in 0..graph.len() {
-                                        const op = graph.borrow(pc)
-                                        io.println("{pc} {op.kind} {op.site} {op.root} {op.holder} {op.next} {op.other}")
-                                    }
-                                }
-                            }
-                            return
-                        }
-                        case None {}
-                    }
-                    match semantic.check(ref source) {
-                        case Ok(items) {
-                            for i in 0..items.nodes.len() {
-                                const item = items.nodes.borrow(i)
-                                emit(ref item, i, items.types.get(i), items.targets.get(i))
+                    return
+                }
+                case None {}
+            }
+            const mir_key = "BENTO_MIR"
+            match env.get(ref mir_key) {
+                case Some(_) {
+                    match check_mir(ref path) {
+                        case Err(e) { io.println("Error {e.start} {e.end} {e.message}") }
+                        case Ok(graph) {
+                            for pc in 0..graph.len() {
+                                const op = graph.borrow(pc)
+                                io.println("{pc} {op.kind} {op.site} {op.root} {op.holder} {op.next} {op.other}")
                             }
                         }
-                        case Err(problem) { io.println("Error {problem.start} {problem.end} {problem.message}") }
+                    }
+                    return
+                }
+                case None {}
+            }
+            match semantic.check_file(ref path) {
+                case Ok(items) {
+                    for i in 0..items.nodes.len() {
+                        const item = items.nodes.borrow(i)
+                        emit(ref item, i, items.types.get(i), items.targets.get(i))
                     }
                 }
-                case Err(message) { panic(message) }
+                case Err(problem) { io.println("Error {problem.start} {problem.end} {problem.message}") }
             }
         }
         case None { panic("set BENTO_SOURCE to a source path") }

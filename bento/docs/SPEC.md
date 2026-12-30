@@ -695,7 +695,7 @@ The [runnable example](../examples/stdlib.b) uses these bundled modules. The lar
 | [std.json](#json) | `Value`, `parse`, `stringify` |
 | [std.bytes](#byte-buffers-and-binary-io) | UTF-8 conversion and unsigned integer encoding |
 | [std.net](#networking) | `resolve`, `TcpListener`, `TcpStream`, `UdpSocket`, `Datagram` |
-| [std.fs](../libraries/std/fs.b) | `read_bytes`, `write_bytes`, `append_bytes`, `read_to_string`, `write`, `append`, `exists`, `create_dir`, `remove_dir`, `remove_file`, `move_file` |
+| [std.fs](../libraries/std/fs.b) | `read_bytes`, `write_bytes`, `append_bytes`, `read_to_string`, `write`, `append`, `exists`, `create_dir`, `remove_dir`, `remove_file`, `move_file`, `canonical`, `kind`, `entries` |
 | [std.path](../libraries/std/path.b) | `join`, `is_absolute`, `parent`, `file_name`, `extension` |
 | [std.fmt](#string-interpolation-and-formatting) | `format`, `to_string` |
 | [std.math](../libraries/std/math.b) | `min`, `max`, `clamp`, `abs`, `square`, `sqrt` |
@@ -839,6 +839,8 @@ declare load(dir:ref string, name:ref string):Result<string,string> {
     return fs.read_to_string(ref source)
 }
 ```
+
+The standalone module loader uses three filesystem helpers. `fs.kind(ref name)` returns 1 for a file, 2 for a directory and 0 otherwise. `fs.canonical(ref name)` returns an absolute path or an empty string on failure. Windows normalizes the full path lexically and does not resolve junctions. `fs.entries(ref dir)` returns sorted entry names, potentially including `.` and `..`, or an empty list when the directory cannot be opened.
 
 Both modules borrow each argument as `ref string`. Their string results are independent owners. All hosts recognize forward slashes. Windows also recognizes backslashes and drive roots such as `C:/`, and converts UTF-8 paths to UTF-16 for OS calls. UNC share roots and device paths have no special lexical handling. Relative file operations start at the process working directory.
 
@@ -1201,7 +1203,20 @@ cargo test --test bootstrap_semantic
 
 [Semantic analysis](../bootstrap/semantic/semantic.b) exposes `semantic.check(ref source)`. It registers names and signatures before checking bodies. The returned module indexes `nodes`, `types`, `modes` and `targets` by AST node number. Checked rows contain the node index, kind, start, end, declaration index and type. A target of -1 means no linked source declaration. Statements can have an empty type. Both modes report the first diagnostic as `Error start end message` on standard output.
 
-This stage covers single-module programs including §27, local inference, forward calls, records, methods, enums, arrays, tuples, contextual Option and Result constructors, propagation, contracts and definite initialization. It recognizes std.io and selected built-ins. Expression checking has a depth limit of 128. Closures, FFI, general imports and full standard library resolution remain open. Reference modes are checked here. The standalone MIR pass below handles move and loan analysis.
+This stage covers §27, local inference, forward calls, records, methods, enums, arrays, tuples, contextual Option and Result constructors, propagation, contracts and definite initialization. It recognizes std.io and selected built-ins. Expression checking has a depth limit of 128. Closures, FFI and full standard library resolution remain open. Reference modes are checked here. The standalone MIR pass below handles move and loan analysis.
+
+### Standalone module resolution
+
+Use `semantic.check_file(ref path)` for a program with imports. The [module loader](../bootstrap/semantic/modules.b) resolves [§17](#17-modules) local imports relative to each importing file. It visits dependencies before their importers, checks each canonical file once and merges their declarations into one indexed tree. A file exports only its own public declarations. Folder members can be qualified by file, and a unique export can also be used directly through the folder. The checker reports import cycles, duplicate bindings, missing or private exports and ambiguous names.
+
+```sh
+BENTO_SOURCE=examples/modules/imports.b bento run bootstrap/drivers/check.b
+BENTO_MIR=1 BENTO_SOURCE=examples/modules/main.b bento run bootstrap/drivers/check.b
+```
+
+The [driver](../bootstrap/drivers/check.b) uses this entry point for semantic and ownership checks. AST-only mode still reads just the specified file. Each linked node retains its source file and file-relative byte range. Internal names distinguish declarations from different files. Imported generic functions specialize in the same tree as their callers. The in-memory `semantic.check(ref source)` has no filesystem context and retains its single-file behavior.
+
+The standalone checker recognizes `std.io.println`, `std.math.sqrt`, `std.compile.prevent` and the three `std.test` assertions by signature. It does not evaluate compile-time proofs. Package imports and the remaining bundled modules still require the Rust compiler.
 
 ### Standalone specialization and trait bounds
 
@@ -1221,7 +1236,7 @@ cargo test --test bootstrap_semantic
 
 The checked module retains source indices and spans. Generic function and method definitions appear as `Template` nodes. Each specialization has independent declaration links and type slots. When instances are appended the original root becomes `Source` and the final `Module` includes the generated declarations. In the example, the two calls to `identity` resolve to distinct functions for `int` and `string`. Only concrete bodies enter MIR. The checker reports runaway expansion at 64 levels or a specialization key larger than 16 KiB.
 
-This is a single-module pass. The standalone driver ends after MIR and ownership checking. Native execution still uses the Rust compiler. The §13 exclusions for generic traits, independently generic methods, trait objects and default trait bodies apply here too.
+The standalone driver ends after MIR and ownership checking. Native execution still uses the Rust compiler. The §13 exclusions for generic traits, independently generic methods, trait objects and default trait bodies apply here too.
 
 ### Standalone MIR and ownership
 
@@ -1241,7 +1256,7 @@ python3 tests/ownership_sequences.py target/debug/bento --mir-driver target/boot
 
 [Lifetime analysis](../bootstrap/mir/lifetime.b) resolves named parameters and follows directional bounds transitively. For example, `@a:@b,@b:@c,@c` lets an input at `@a` supply a result at `@c`. An omitted result lifetime requires one input borrow. Record lifetime arguments substitute positionally through nested fields. Each borrowed result field keeps compatible inputs live through its last use. In [the nested example](../examples/ownership_records.b), updating `other` after reading `pair.right` is valid even though `pair.left.key` remains live. Moving that update before the read causes a conflict.
 
-The standalone pass implements the single-module subset of [§9](#9-ownership-and-borrowing). It tracks record fields through construction, assignment, copies, moves, clones and calls. References to whole records are conservative. Full receiver lifetime inference, executable destruction, cleanup on early exits and native code generation remain outside this pass.
+The standalone pass implements a subset of [§9](#9-ownership-and-borrowing). It tracks record fields through construction, assignment, copies, moves, clones and calls. References to whole records are conservative. Full receiver lifetime inference, executable destruction, cleanup on early exits and native code generation remain outside this pass.
 
 ### Borrowed containers in the standalone checker
 

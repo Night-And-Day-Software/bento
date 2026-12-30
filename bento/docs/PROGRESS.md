@@ -236,3 +236,10 @@
 - Grouped the [bootstrap sources](../bootstrap/) into syntax, semantic analysis, MIR, drivers and tests. Updated imports, CI, comparison tests, ownership model help and [documented commands](SPEC.md#26-self-hosting).
 - On Linux x86-64, formatting, 138 Rust tests, 94 Bento tests across 16 suites and whitespace checks passed. Verified all documented bootstrap paths and confirmed that only imports changed inside the moved files. The native MVP printed 35. The ownership model matched 522 valid traces and rejected 207 invalid sequences.
 - No layout work remains. macOS and Windows were not run locally.
+
+## §26 Module resolution in Bento
+
+- Added [file-based module resolution](SPEC.md#standalone-module-resolution) to the standalone semantic and MIR driver. The [loader](../bootstrap/semantic/modules.b) resolves local files, sorted folders, aliases and selective imports. It keeps file-local scopes and source spans, shares dependencies and links imported declarations before specialization.
+- Added filesystem primitives and [Rust comparison cases](../tests/bootstrap_semantic.rs) for both shipped module programs, shared dependencies, generic calls, records, visibility, missing modules, cycles, ambiguous exports and duplicate bindings.
+- On Linux x86-64, workspace formatting, 138 Rust tests, 94 Bento tests in 16 separate suites and the native MVP (35) passed. The ownership model matched 522 native traces and rejected 207 invalid sequences. Checked the documented driver examples, local links and whitespace.
+- Package resolution, full bundled library support and compile-time proof evaluation remain in Rust. Windows path normalization does not resolve junctions. macOS and Windows were not tested locally.

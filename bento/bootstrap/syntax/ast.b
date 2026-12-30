@@ -5,6 +5,7 @@
 -- Node indices are stable within one module. Children are in source order.
 pub struct Node {
     pub kind:string
+    pub file:string
     pub text:string
     pub mode:string
     pub start:int
@@ -12,7 +13,7 @@ pub struct Node {
     pub children:List<int>
 }
 
-declare slice(data:ref List<u8>, start:int, end:int):string {
+pub declare slice(data:ref List<u8>, start:int, end:int):string {
     var out = List<u8>.new()
     for i in start..end { out.push(data.get(i)) }
     match bytes.to_utf8(ref out) {
@@ -114,7 +115,7 @@ declare build(source:ref string, syntax:ref List<parser.Node>):List<Node> {
             }
         }
         roots.push(nodes.len())
-        nodes.push(Node { kind:kind; text:text; mode:mode; start:s.start; end:s.end; children:children })
+        nodes.push(Node { file:""; kind:kind; text:text; mode:mode; start:s.start; end:s.end; children:children })
     }
     return nodes
 }

@@ -151,3 +151,38 @@ declare pub read_bytes(name:ref string):Result<List<u8>,string> {
         return Ok(items)
     }
 }
+extern "C" {
+    declare bt_host_canonical(name:cstr):ptr<mut u8>
+    declare bt_host_kind(name:cstr):i32
+    declare bt_host_entries(name:cstr):ptr<mut u8>
+    declare bt_host_entry(entries:ptr<mut u8>, index:usize):ptr<mut u8>
+    declare bt_host_release(entries:ptr<mut u8>)
+}
+
+pub declare canonical(name:ref string):string {
+    unsafe {
+        const p = bt_host_canonical(string_data(ref name))
+        if p as usize == 0 { return "" }
+        return take_utf8(p)
+    }
+}
+pub declare kind(name:ref string):int {
+    unsafe { return bt_host_kind(string_data(ref name)) as int }
+}
+pub declare entries(dir:ref string):List<string> {
+    var out = List<string>.new()
+    unsafe {
+        const entries = bt_host_entries(string_data(ref dir))
+        if entries as usize == 0 { return out }
+        var i:usize = 0
+        loop {
+            const p = bt_host_entry(entries, i)
+            if p as usize == 0 { break }
+            const name = take_utf8(p)
+            out.push(name)
+            i += 1
+        }
+        bt_host_release(entries)
+    }
+    return out
+}

@@ -9,6 +9,7 @@ pub struct Claim {
 }
 declare error_at(nodes:ref List<ast.Node>, site:int, message:string):parser.Diagnostic {
     const n = nodes.borrow(site)
+    if n.file != "" { return parser.Diagnostic { start:n.start; end:n.end; message:"{n.file}: {message}" } }
     return parser.Diagnostic { start:n.start; end:n.end; message:message }
 }
 declare find(nodes:ref List<ast.Node>, name:string):int {

@@ -126,6 +126,7 @@ fn compare_bootstrap_semantics() {
         analyze(&exe, Path::new(&format!("examples/{name}.b")), None);
     }
     let path = dir.path().join("case.b");
+    module_cases(&exe, dir.path());
     ownership_cases(&exe, &path);
     specialization_cases(&exe, &path);
     fs::write(
@@ -599,4 +600,65 @@ declare main(){const c=C{x:2}; const b=Boxed{inner:c}; const n=b.get()}
         .unwrap();
         compare_mir(exe, file, error);
     }
+}
+
+fn module_cases(exe: &Path, dir: &Path) {
+    for example in ["main", "imports"] {
+        compare_mir(
+            exe,
+            Path::new(&format!("examples/modules/{example}.b")),
+            None,
+        );
+    }
+    let folder = dir.join("tools");
+    fs::create_dir(&folder).unwrap();
+    let entry = dir.join("entry.b");
+    let a = folder.join("a.b");
+    fs::write(&a, "declare hidden():int { return 1 }\npub declare value():int { return hidden() }\npub declare identity<T>(x:T):T { return x }\npub struct Point { pub x:int }\npub struct Secret { x:int }").unwrap();
+    fs::write(
+        folder.join("b.b"),
+        "@bake(a)\ndeclare pub value():int { return a.value() }",
+    )
+    .unwrap();
+    fs::write(
+        &entry,
+        r#"@bake("tools/" as t)
+@bake(local.tools.a.{identity as copy, Point})
+declare main() {
+    const p:Point = Point { x:copy(t.a.value()) }
+    const n = t.b.value() + p.x
+}"#,
+    )
+    .unwrap();
+    compare_mir(exe, &entry, None);
+    for (source, message) in [
+        ("@bake(missing)\ndeclare main() {}", "module not found"),
+        (
+            "@bake(tools.a)\ndeclare main() { const s = a.Secret { x:1 } }",
+            "private field",
+        ),
+        (
+            "@bake(tools)\ndeclare main() { tools.value() }",
+            "ambiguous export",
+        ),
+        (
+            "@bake(tools.a)\ndeclare main() { a.hidden() }",
+            "private export",
+        ),
+        (
+            "@bake(tools.a.{hidden})\ndeclare main() {}",
+            "private export",
+        ),
+        (
+            "@bake(tools.a as x)\n@bake(tools.b as x)\ndeclare main() {}",
+            "duplicate binding",
+        ),
+        ("@bake(tools.b)\ndeclare main() { a.value() }", "unknown"),
+    ] {
+        fs::write(&entry, source).unwrap();
+        compare_mir(exe, &entry, Some(message));
+    }
+    fs::write(&a, "@bake(b)\npub declare value():int { return 2 }").unwrap();
+    fs::write(&entry, "@bake(tools.a)\ndeclare main() {}").unwrap();
+    compare_mir(exe, &entry, Some("import cycle"));
 }

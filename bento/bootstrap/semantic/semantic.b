@@ -1,3 +1,4 @@
+@bake(modules)
 @bake(traits)
 @bake(container)
 @bake("../syntax/ast.b")
@@ -753,6 +754,11 @@ impl Checker {
         self.link(i, decl)
         return self.types.get(decl)
     }
+    declare private_member(ref self, site:int, target:int):boolean {
+        const member = self.nodes.borrow(target)
+        const caller = self.nodes.borrow(site)
+        return member.mode != "pub" && member.file != caller.file
+    }
     declare member(ref mut self, i:int):int {
         const base = self.child(i, 0)
         const field = self.child(i, 1)
@@ -775,6 +781,7 @@ impl Checker {
         if owner == "" { owner = full.clone() }
         const decl = self.global("{owner}.{name}")
         if self.kind(decl) != "Member" { self.fail(field, "unknown member '{owner}.{name}'"); return -1 }
+        if self.private_member(field, decl) { self.fail(field, "private field"); return -1 }
         self.link(field, decl)
         self.link(i, decl)
         const parent = self.global(owner)
@@ -814,6 +821,7 @@ impl Checker {
             const key = self.text(field)
             const target = self.global("{name}.{key}")
             if self.kind(target) != "Member" { self.fail(field, "unknown field '{key}'"); return "" }
+            if self.private_member(field, target) { self.fail(field, "private field"); return "" }
             for n in 0..seen.len() {
                 if seen.get(n) == target { self.fail(field, "duplicate field '{key}'"); return "" }
             }
@@ -868,6 +876,17 @@ impl Checker {
     }
     declare builtin(ref mut self, i:int, name:string):string {
         const argc = self.count(i) - 1
+        if name == "$prevent" {
+            if argc != 0 { self.fail(i, "expected no arguments") }
+            return "never"
+        }
+        if name == "$sqrt" {
+            if argc != 1 { self.fail(i, "expected one argument"); return "" }
+            const arg_index = self.child(i, 1)
+            const input = self.expr(arg_index, "")
+            if input != "int" && input != "number" { self.fail(i, "expected number") }
+            return "number"
+        }
         const arg = self.child(i, 1)
         if name == "assert_eq" || name == "assert_ne" {
             if argc != 2 { self.fail(i, "expected two arguments"); return "" }
@@ -952,6 +971,10 @@ impl Checker {
         }
         var target = self.global(name.clone())
         if target < 0 { target = self.variant(name.clone()) }
+        if name == "$assert" { return self.builtin(i, "assert") }
+        if name == "$assert_eq" { return self.builtin(i, "assert_eq") }
+        if name == "$assert_ne" { return self.builtin(i, "assert_ne") }
+        if name == "$println" || name == "$prevent" || name == "$sqrt" { return self.builtin(i, name) }
         if target < 0 && (name == "panic" || name == "assert" || name == "assert_eq" || name == "assert_ne") {
             return self.builtin(i, name)
         }
@@ -959,6 +982,7 @@ impl Checker {
             self.fail(callee, "unknown function '{name}'")
             return ""
         }
+        if self.kind(target) == "Method" && self.private_member(callee, target) { self.fail(callee, "private method"); return "" }
         self.link(callee, target)
         if self.kind(callee) == "Field" {
             const field = self.child(callee, 1)
@@ -1443,8 +1467,17 @@ pub declare parameters(m:ref Module, decl:int):List<string> {
     return params
 }
 
+pub declare check_file(file:ref string):Result<Module,parser.Diagnostic> {
+    const nodes = modules.load(ref file)?
+    return check_nodes(nodes)
+}
+
 declare pub check(source:ref string):Result<Module,parser.Diagnostic> {
     const nodes = ast.lower(ref source)?
+    return check_nodes(nodes)
+}
+
+declare check_nodes(nodes:List<ast.Node>):Result<Module,parser.Diagnostic> {
     const claims = traits.collect(ref nodes)?
     var c = Checker {
         parents:List<int>.new()
@@ -1471,6 +1504,7 @@ declare pub check(source:ref string):Result<Module,parser.Diagnostic> {
     c.run()
     if c.problem >= 0 {
         const site = c.nodes.borrow(c.problem)
+        if site.file != "" { return Err(parser.Diagnostic { message:"{site.file}: {c.message}"; start:site.start; end:site.end }) }
         return Err(parser.Diagnostic { message:c.message; start:site.start; end:site.end })
     }
     return Ok(Module { nodes:c.nodes; types:c.types; targets:c.targets; modes:c.modes })

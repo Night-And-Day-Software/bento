@@ -33,6 +33,7 @@ declare enqueue(queue:ref mut List<int>, op:ref mir.Op) {
 }
 declare problem(m:ref semantic.Module, i:int, message:string):parser.Diagnostic {
     const n = m.nodes.borrow(i)
+    if n.file != "" { return parser.Diagnostic { start:n.start; end:n.end; message:"{n.file}: {message}" } }
     return parser.Diagnostic { start:n.start; end:n.end; message:message }
 }
 declare moved(g:ref List<mir.Op>, origin:ref mir.Op):int {
