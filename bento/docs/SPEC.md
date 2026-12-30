@@ -687,6 +687,10 @@ The [runnable example](../examples/stdlib.b) uses these bundled modules. The lar
 |---|---|
 | [std.compile](#compile-time-checks) | `prevent`, `assert` |
 | `std.io` | `println` for scalar values |
+| [std.collections](../libraries/std/collections.b) | `Map`, `Set` |
+| [std.env](../libraries/std/env.b) | `get`, `current_dir` |
+| [std.process](../libraries/std/process.b) | `id`, `parent_id`, `run`, `exit_with` |
+| [std.time](../libraries/std/time.b) | `unix_ms`, `monotonic_ms`, `sleep_ms` |
 | [std.fs](../libraries/std/fs.b) | `read_to_string`, `write`, `append`, `exists`, `create_dir`, `remove_dir`, `remove_file`, `move_file` |
 | [std.path](../libraries/std/path.b) | `join`, `is_absolute`, `parent`, `file_name`, `extension` |
 | [std.fmt](#string-interpolation-and-formatting) | `format`, `to_string` |
@@ -697,6 +701,40 @@ The [runnable example](../examples/stdlib.b) uses these bundled modules. The lar
 | [std.test](../libraries/std/test.b) | `assert`, `assert_eq`, `assert_ne` |
 
 Use `string.len(ref text)` for the UTF-8 byte count. `string.concat(ref a, ref b)` and `string.copy(ref a)` allocate independent strings. Option and Result predicates borrow their input. Both `unwrap_or` functions consume the enum and evaluate the fallback before the call. `math.sqrt` accepts a `number` and panics for negative inputs. Reversed clamp bounds and failed assertions also panic. Assertions are ordinary calls. See [§18](#18-testing) for their use in test blocks.
+
+### Maps and sets
+
+The [collection tests](../examples/collections_tests.b) exercise both types. Import them from `std.collections`.
+
+```bento
+@bake(std.collections.{Map, Set})
+@bake(std.option)
+@bake(std.io)
+
+declare main() {
+    var scores = Map<string,int>.new()
+    var seen = Set<string>.new()
+    const name = "Ada"
+    scores.insert(name.clone(), 42)
+    seen.insert(name.clone())
+    if seen.contains(ref name) {
+        io.println(option.unwrap_or(scores.get(ref name), 0))
+    }
+}
+```
+
+Both types support `len()`, `is_empty()`, `clear()` and `remove(ref key)`. Removal returns whether an entry existed. Insertion takes ownership and returns true for a new key. A repeated `map.insert(key, value)` replaces the value. A repeated `set.insert(key)` leaves membership unchanged. Query membership with `map.contains_key(ref key)` or `set.contains(ref key)`. Map lookup returns an owned `Option<V>` with a deep copy on success.
+
+The bootstrap stores entries in lists. Keys must support equality and all elements follow the [list restrictions](#bootstrap-boxes-and-lists). Search, insertion and removal take linear time in the number of entries. Removal may change entry order.
+
+### System APIs
+
+The [system tests](../examples/system_tests.b) target 64-bit Linux with glibc.
+
+- `env.get(ref name)` copies a variable into `Option<string>`. Missing or invalid UTF-8 values give `None`. `env.current_dir()` returns `Result<string,string>`.
+- `process.id()` and `process.parent_id()` return integer process IDs. `process.exit_with(status)` calls C exit immediately and skips Bento cleanup.
+- `process.run(ref path, ref args)` waits for an executable at the given path and returns `Result<int,string>`. Supply a `List<string>` without the executable name. Arguments pass literally with inherited environment and standard streams. There is no shell expansion or PATH search. Execution failure yields status 127, indistinguishable from a program returning 127. Creation or wait failures and signal termination yield `Err`.
+- `time.unix_ms()` returns milliseconds since the Unix epoch. Use differences between `time.monotonic_ms()` readings for elapsed time. Clock failures panic. `time.sleep_ms(ms)` returns false for negative durations, interruption or failure.
 
 ### Files and paths
 

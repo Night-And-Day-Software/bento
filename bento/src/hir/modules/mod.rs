@@ -107,7 +107,19 @@ struct Loader<'a> {
 
 fn standard(name: &str) -> Option<&'static str> {
     Some(match name {
-        "std.fs" => include_str!("../../../libraries/std/fs.b"),
+        "std.collections" => include_str!("../../../libraries/std/collections.b"),
+        "std.time" => include_str!("../../../libraries/std/time.b"),
+        "std.process" => include_str!("../../../libraries/std/process.b"),
+        "std.env" => concat!(
+            include_str!("../../../libraries/std/env.b"),
+            "\n",
+            include_str!("../../../libraries/std/valid_text.b")
+        ),
+        "std.fs" => concat!(
+            include_str!("../../../libraries/std/fs.b"),
+            "\n",
+            include_str!("../../../libraries/std/valid_text.b")
+        ),
         "std.path" => include_str!("../../../libraries/std/path.b"),
         "std.math" => include_str!("../../../libraries/std/math.b"),
         "std.string" => include_str!("../../../libraries/std/string.b"),
@@ -176,7 +188,12 @@ impl Loader<'_> {
         let mut scope = Namespace::new(id, &program, &exports, path == Path::new("<std.slice>"))?;
         if path == Path::new("<std.string>") {
             scope.string_intrinsics();
-        } else if id != 0 && (path == Path::new("<std.fs>") || path == Path::new("<std.path>")) {
+        } else if id != 0
+            && matches!(
+                path.to_str(),
+                Some("<std.fs>" | "<std.path>" | "<std.env>" | "<std.process>")
+            )
+        {
             scope.native_string_intrinsics();
         }
         for import in imports {

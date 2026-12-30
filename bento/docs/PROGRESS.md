@@ -137,3 +137,9 @@
 - Added [std.fs and std.path](SPEC.md#files-and-paths) in Bento with private compiler support for borrowing string bytes and adopting validated allocations. Added a [read example](../examples/files.b), [path and error tests](../examples/files_tests.b) and native integration tests for temporary directories, file operations, invalid text, ownership and private helpers.
 - Passed formatting, Clippy with warnings denied, 122 workspace tests, all seven Bento suites separately (40 tests), the §19 snippet, spec links and anchors, and staged whitespace checks. The MVP printed 35. Valgrind found no errors or leaks in the filesystem exercise or the ownership model (522 traces matched, 207 invalid sequences rejected).
 - Verified on x86-64 Linux. Paths use POSIX rules. Reads require NUL-free UTF-8. Binary streams, directory listing and Windows support remain open.
+
+## §19 Maps, sets and system APIs
+
+- Added [Map and Set](SPEC.md#maps-and-sets) backed by lists, with owned insertion, borrowed queries, replacement, removal and cleanup. Added [environment, process and time APIs](SPEC.md#system-apis) and shared UTF-8 validation with file reads.
+- Passed workspace formatting, Clippy with warnings denied, 125 Rust tests and nine separate Bento suites (47 tests). The §19 example printed 42 and the native MVP printed 35. The ownership model matched 522 native traces under Valgrind with no errors or leaks and rejected 207 invalid sequences. Checked local links and staged whitespace.
+- Lookups are linear. Hash indexing and iteration remain open. System support targets Linux LP64 with glibc. Child output capture and distinguishing exec failure from exit status 127 remain open.
