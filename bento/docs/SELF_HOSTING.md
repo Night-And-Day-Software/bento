@@ -1,6 +1,6 @@
 # Bento self-hosting roadmap
 
-**Next milestone** — Run the Bento-written frontend over [its own source tree](../bootstrap/). It should parse every file, resolve imports, check types and verify ownership without handing any of those steps back to the Rust compiler.
+**Current status** — The Bento-written frontend parses [its own source tree](../bootstrap/), resolves imports, checks types and verifies ownership through MIR. Rust still builds the checker and handles native execution. The next step is destructor and cleanup generation.
 
 The [bootstrap stages](SPEC.md#26-self-hosting) define the overall goal. The tables give a proposed implementation order. The [progress log](PROGRESS.md) records completed work and verification results.
 
@@ -11,12 +11,12 @@ The [bootstrap stages](SPEC.md#26-self-hosting) define the overall goal. The tab
 | 1 | [Local module resolution](SPEC.md#standalone-module-resolution) — complete | The checker resolves local files, folders, aliases and selective imports. It rejects private imports and cycles. |
 | 2 | [Closures and function values](SPEC.md#standalone-closures-and-function-values) — checked through MIR | Check captures, callable signatures and calls through function values. Reject invalid moves and overlapping borrows of captured data. |
 | 3 | [FFI, pointers and unsafe blocks](SPEC.md#standalone-ffi-and-raw-pointers) — checked through MIR | Check foreign declarations and pointer operations. Reject unsafe operations outside an allowed block. |
-| 4 | Standard library integration | Resolve and check the [bundled modules](../libraries/std/) the compiler imports. Track package dependency resolution separately. |
+| 4 | [Standard library integration](SPEC.md#standalone-standard-library-integration) — checked through MIR | Resolve and check the [bundled modules](../libraries/std/) the compiler imports. Track package dependency resolution separately. |
 | 5 | Destructors and automatic cleanup | Generate cleanup for normal exits, returns, loop jumps and error propagation. Verify that each live owner is destroyed exactly once, including after partial moves. |
 
-The next implementation step is [standard library integration](SPEC.md#19-standard-library). All three drivers and four bootstrap test files currently stop at `std.bytes`. The [closure](../examples/closure_tests.b) and [function-value](../examples/function_tests.b) suites exercise step 2. The [comparison test](../tests/bootstrap_semantic.rs) checks both steps against Rust, including the [C import](../examples/ffi.b), [output parameter](../examples/ffi_out.b) and [pointer](../examples/pointers.b) examples and rejected programs. Native execution still uses Rust.
+The [comparison suite](../tests/bootstrap_semantic.rs) checks the three drivers and four bootstrap test files separately. It also exercises standard library imports, private helpers, aliases and diagnostics. See the [standalone checker commands](SPEC.md#standalone-standard-library-integration) to reproduce the check.
 
-Use the [checker driver](../bootstrap/drivers/check.b) as the first entry point, then check the remaining drivers and test files separately. Record any unsupported syntax, missing imports or differences from the Rust compiler as regression cases.
+For step 5, compare cleanup paths with the Rust compiler's native destruction traces and rerun the [independent ownership model](../tests/ownership_sequences.py). Checking the compiler's source is one part of bootstrap verification. Building the compiler with itself requires steps 6–10.
 
 ## 6–10. Build and verify a self-hosted compiler
 

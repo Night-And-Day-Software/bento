@@ -1205,7 +1205,7 @@ cargo test --test bootstrap_semantic
 
 [Semantic analysis](../bootstrap/semantic/semantic.b) exposes `semantic.check(ref source)`. It registers names and signatures before checking bodies. The returned module indexes `nodes`, `types`, `modes` and `targets` by AST node number. Checked rows contain the node index, kind, start, end, declaration index and type. A target of -1 means no linked source declaration. Statements can have an empty type. Both modes report the first diagnostic as `Error start end message` on standard output.
 
-This stage covers §27, local inference, forward calls, records, methods, enums, arrays, tuples, contextual Option and Result constructors, propagation, contracts and definite initialization. It recognizes std.io and selected built-ins. Expression checking has a depth limit of 128. Full standard library resolution remains open. Reference modes are checked here. The standalone MIR pass below handles move and loan analysis.
+This stage covers §27, local inference, forward calls, records, methods, enums, arrays, tuples, contextual Option and Result constructors, propagation, contracts and definite initialization. It resolves the [standard modules used by the compiler](#standalone-standard-library-integration). Expression checking has a depth limit of 128. Reference modes are checked here. The standalone MIR pass below handles move and loan analysis.
 
 ### Standalone closures and function values
 
@@ -1248,7 +1248,23 @@ BENTO_MIR=1 BENTO_SOURCE=examples/modules/main.b bento run bootstrap/drivers/che
 
 The [driver](../bootstrap/drivers/check.b) uses this entry point for semantic and ownership checks. AST-only mode still reads just the specified file. Each linked node retains its source file and file-relative byte range. Internal names distinguish declarations from different files. Imported generic functions specialize in the same tree as their callers. The in-memory `semantic.check(ref source)` has no filesystem context and retains its single-file behavior.
 
-The standalone checker recognizes `std.io.println`, `std.math.sqrt`, `std.compile.prevent` and the three `std.test` assertions by signature. It does not evaluate compile-time proofs. Package imports and the remaining bundled modules still require the Rust compiler.
+### Standalone standard library integration
+
+For file-based checking, the [loader](../bootstrap/semantic/modules.b) reads [bundled sources](../libraries/std/) from `libraries/std` when launched from the workspace or `bento/libraries/std` from the repository root. Set `BENTO_STDLIB` to a trusted directory containing those files when running elsewhere. This setting selects compiler inputs independently of the file being checked.
+
+The compiler imports `std.bytes`, `std.env`, `std.fs` and `std.path` as Bento source. As in Rust, `std.io.println` is a compiler intrinsic. The loader also checks `std.math`, `std.net`, `std.option`, `std.process`, `std.result`, `std.string`, `std.test` and `std.time` from source. Aliases and selective imports use the same public declarations as qualified calls.
+
+The byte, filesystem and network modules share the private [byte copy routines](../libraries/std/byte_copy.b). They and the environment module use the [UTF-8 validator](../libraries/std/valid_text.b). Each helper is parsed with its own file and byte spans, then linked in its library's namespace. String intrinsics are available only in the designated library scopes. An ordinary local import of a file with the same name does not grant access to them.
+
+From `bento/`, build the [checker](../bootstrap/drivers/check.b) once and run it over its own sources. The driver emits MIR rows on success and an `Error` row on failure. The [comparison suite](../tests/bootstrap_semantic.rs) checks for valid MIR entries and edges on all three drivers and four test files.
+
+```sh
+bento build bootstrap/drivers/check.b -o target/bootstrap-check
+BENTO_SOURCE=bootstrap/drivers/check.b BENTO_MIR=1 target/bootstrap-check
+cargo test --test bootstrap_semantic
+```
+
+Package dependencies, `std.collections`, `std.fmt`, `std.json` and `std.slice` still require the Rust compiler. The standalone checker recognizes `std.compile.prevent` without evaluating compile-time proofs. It does not yet generate destructor calls or native code.
 
 ### Standalone specialization and trait bounds
 

@@ -41,6 +41,7 @@ declare owned(m:ref semantic.Module, ty:string):boolean {
         for j in 0..pos { if pending.get(j) == name { visited = true; break } }
         pos += 1
         if visited || name == "" { continue }
+        if name == "boolean" || name == "char" || semantic.numeric(ref name) || ffi.pointer(name.clone()) { continue }
         if name == "string" || container.heap(name.clone()) || container.exclusive(name.clone()) { return true }
         -- Expanding recursive specializations cannot prove copyability.
         if pos > m.nodes.len() + 128 { return true }
@@ -275,12 +276,15 @@ declare expr(m:ref semantic.Module, g:ref mut List<Op>, i:int, action:string, ho
         return expr(ref m, ref mut g, a, "Read", -1, branch)
     }
     at = emit(ref mut g, "Eval", i, next, -1)
+    -- Formatting reads its operands but stores only the rendered bytes.
+    var dest = holder
+    if k == "Text" { dest = -1 }
     while j > 0 {
         j -= 1
         if k == "Record" && (j == 0 || j % 2 == 1) { continue }
         var use = "Read"
         if k == "Record" || k == "Array" || k == "Tuple" { use = "Take" }
-        at = expr(ref m, ref mut g, n.children.get(j), use, holder, at)
+        at = expr(ref m, ref mut g, n.children.get(j), use, dest, at)
     }
     return at
 }
@@ -396,7 +400,9 @@ declare stmt(m:ref semantic.Module, g:ref mut List<Op>, i:int, next:int, stop:in
             g.push(Op { kind:"Case"; site:arm.children.get(0); root:-1; path:List<string>.new(); holder:binding; next:entry; other:at })
             at = g.len() - 1
         }
-        return expr(ref m, ref mut g, a, "Take", i, at)
+        var access = "Take"
+        if m.modes.get(a) != "" { access = "Read" }
+        return expr(ref m, ref mut g, a, access, i, at)
     }
     if k == "Proof" { return conditions(ref m, ref mut g, i, false, next, failure) }
     var base = a

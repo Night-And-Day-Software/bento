@@ -132,6 +132,7 @@ fn compare_bootstrap_semantics() {
     ownership_cases(&exe, &path);
     closure_cases(&exe, &path);
     ffi_cases(&exe, &path);
+    standard_cases(&exe, &path);
     specialization_cases(&exe, &path);
     fs::write(
         &path,
@@ -916,4 +917,90 @@ declare main() { unsafe { const p = c_callback(bad) } }"#,
     )
     .unwrap();
     compare_mir(exe, file, Some("private export"));
+}
+
+fn standard_cases(exe: &Path, file: &Path) {
+    for source in [
+        "bootstrap/drivers/check.b",
+        "bootstrap/drivers/main.b",
+        "bootstrap/drivers/parse.b",
+        "bootstrap/tests/lexer_tests.b",
+        "bootstrap/tests/parser_tests.b",
+        "bootstrap/tests/semantic_tests.b",
+        "bootstrap/tests/mir_tests.b",
+        "examples/stdlib.b",
+        "examples/files_tests.b",
+        "examples/system_tests.b",
+        "examples/net_tests.b",
+    ] {
+        compare_mir(exe, Path::new(source), None);
+    }
+    for (source, expected) in [
+        (
+            r#"@bake(std.bytes.{from_utf8 as encode})
+@bake(std.bytes as b)
+declare main() { const s = "abc"; const data = encode(ref s); const text = b.to_utf8(ref data) }"#,
+            None,
+        ),
+        (
+            "@bake(std.fs)\ndeclare main() { fs.kind(1) }",
+            Some("expected string"),
+        ),
+        (
+            "@bake(std.bytes)\ndeclare main() { bytes.copy_in() }",
+            Some("private export"),
+        ),
+        (
+            "@bake(std.path)\ndeclare main() { path.part() }",
+            Some("private export"),
+        ),
+        (
+            "@bake(std.env)\ndeclare main() { const p = string_data() }",
+            Some("unknown function"),
+        ),
+        (
+            r#"@bake(std.bytes)
+declare main() { const s = "hi"; const data = bytes.from_utf8(ref s); const other = data; bytes.to_utf8(ref data) }"#,
+            Some("moved"),
+        ),
+        (
+            r#"@bake(std.bytes)
+declare main() { var data:List<u8> = [1]; const r = data.borrow(0); bytes.push_u16_le(ref mut data, 2); const x = r }"#,
+            Some("conflicting"),
+        ),
+    ] {
+        fs::write(file, source).unwrap();
+        compare_mir(exe, file, expected);
+    }
+
+    // A replacement library exercises real body checking and helper spans
+    // without modifying the shipped sources or the process environment.
+    let root = file.parent().unwrap().join("bundle");
+    fs::create_dir(&root).unwrap();
+    fs::write(file, "@bake(std.env)\ndeclare main() {}").unwrap();
+    fs::write(
+        root.join("env.b"),
+        "declare pub read():int { return helper() }",
+    )
+    .unwrap();
+    fs::write(
+        root.join("valid_text.b"),
+        "declare helper():int { return true }",
+    )
+    .unwrap();
+    let output = Command::new(exe)
+        .env("BENTO_SOURCE", file)
+        .env("BENTO_STDLIB", &root)
+        .env("BENTO_MIR", "1")
+        .env_remove("BENTO_AST_ONLY")
+        .output()
+        .unwrap();
+    assert!(output.status.success());
+    let dump = String::from_utf8(output.stdout).unwrap();
+    assert!(
+        dump.starts_with("Error 30 34 ")
+            && dump.contains("valid_text.b")
+            && dump.contains("expected int"),
+        "{dump}"
+    );
 }

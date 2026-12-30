@@ -99,6 +99,13 @@ declare borrowed(m:ref semantic.Module, g:ref List<mir.Op>, origin:ref mir.Op, l
         if op.kind == "Case" && lifetime.inside(ref m, h, op.site) {
             const label = m.nodes.borrow(op.site)
             const tag = ".{label.text}"
+            if state.path == "" {
+                -- A loan on the entire enum can reach any payload.
+                if bad >= 0 { return Some(problem(ref m, bad, "conflicting borrow")) }
+                transfer(ref m, ref mut queue, ref op, "")
+                if op.other >= 0 { queue.push(State { pc:op.other; holder:h; conflict:bad; path:""; site:state.site }) }
+                continue
+            }
             if lifetime.prefix(state.path.clone(), tag.clone()) {
                 if bad >= 0 { return Some(problem(ref m, bad, "conflicting borrow")) }
                 if op.holder >= 0 {
@@ -174,7 +181,13 @@ declare borrowed(m:ref semantic.Module, g:ref List<mir.Op>, origin:ref mir.Op, l
                 var carries = state.path != "" || m.modes.get(h) == ""
                 if op.holder >= 0 {
                     const dest = m.nodes.borrow(op.holder)
-                    if dest.kind == "Call" || container.heap(m.types.get(op.holder)) || m.modes.get(op.holder) != "" { carries = true }
+                    if dest.kind == "Call" || dest.kind == "Match" || container.heap(m.types.get(op.holder)) || m.modes.get(op.holder) != "" { carries = true }
+                }
+                -- Reading a copyable scalar field out of a borrowed record
+                -- copies the value without carrying the receiver loan.
+                if op.kind == "Read" && m.modes.get(op.site) == "" {
+                    const ty = m.types.get(op.site)
+                    if semantic.numeric(ref ty) || ty == "boolean" || ty == "char" { carries = false }
                 }
                 if loan(ref op) || op.kind == "Escape" || op.kind == "Move" || (op.kind == "Read" && carries) {
                     var rest = lifetime.strip(state.path.clone(), access)

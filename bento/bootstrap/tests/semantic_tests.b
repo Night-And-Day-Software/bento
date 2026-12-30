@@ -178,3 +178,12 @@ declare test "unsafe scope ends at the closing brace and diagnostics use byte of
         }
     }
 }
+
+declare test "only breaks targeting the outer loop permit fallthrough" {
+    checked("declare f():int {{ loop {{ loop {{ break }}; return 1 }} }}")
+    const source = "declare f():int {{ loop {{ break }} }}"
+    match semantic.check(ref source) {
+        case Ok(_) { panic("accepted missing return") }
+        case Err(e) { assert_eq(e.message, "missing return on some path") }
+    }
+}

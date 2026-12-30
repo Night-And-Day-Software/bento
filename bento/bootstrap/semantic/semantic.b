@@ -76,7 +76,7 @@ pub declare closure_type(name:ref string):boolean {
 declare integer(t:ref string):boolean {
     return t == "int" || t == "i8" || t == "i16" || t == "i32" || t == "i128" || t == "u8" || t == "u16" || t == "u32" || t == "u64" || t == "u128" || t == "usize" || t == "isize"
 }
-declare numeric(t:ref string):boolean {
+pub declare numeric(t:ref string):boolean {
     return integer(ref t) || t == "number" || t == "f32"
 }
 -- The lexer has already bounded the magnitude to u128. Check the target
@@ -1146,6 +1146,7 @@ impl Checker {
                     } else {
                         value = container.substitute(self.types.get(self.child(target, j)), ref formal, ref args)
                     }
+                    if self.modes.get(subject) != "" { mode = self.modes.get(subject) }
                     if key != "_" { self.bind(key, id, value, mode, true) }
                 }
             }
@@ -1199,11 +1200,19 @@ impl Checker {
         const caller = self.nodes.borrow(site)
         return member.mode != "pub" && member.file != caller.file
     }
+    declare receiver_name(ref self, i:int):string {
+        const name = self.text(i)
+        if self.kind(i) == "Id" && self.local(name.clone()) < 0 {
+            const node = self.nodes.borrow(i)
+            if node.global_name != "" && node.global_name != "@" { return node.global_name.clone() }
+        }
+        return name
+    }
     declare member(ref mut self, i:int):int {
         const base = self.child(i, 0)
         const field = self.child(i, 1)
         const name = self.text(field)
-        const prefix = self.text(base)
+        const prefix = self.receiver_name(base)
         const item = self.global(prefix.clone())
         if self.kind(item) == "Enum" && self.local(prefix.clone()) < 0 {
             const target = self.global("{prefix}.{name}")
@@ -1320,13 +1329,6 @@ impl Checker {
             if argc != 0 { self.fail(i, "expected no arguments") }
             return "never"
         }
-        if name == "$sqrt" {
-            if argc != 1 { self.fail(i, "expected one argument"); return "" }
-            const arg_index = self.child(i, 1)
-            const input = self.expr(arg_index, "")
-            if input != "int" && input != "number" { self.fail(i, "expected number") }
-            return "number"
-        }
         const arg = self.child(i, 1)
         if name == "assert_eq" || name == "assert_ne" {
             if argc != 2 { self.fail(i, "expected two arguments"); return "" }
@@ -1362,7 +1364,7 @@ impl Checker {
             const base = self.child(callee, 0)
             const field = self.child(callee, 1)
             const method = self.text(field)
-            var prefix = self.text(base)
+            var prefix = self.receiver_name(base)
             if self.kind(base) == "Apply" {
                 apply = base
                 prefix = self.text(self.child(base, 0))
@@ -1410,6 +1412,24 @@ impl Checker {
                 if family != "" { concrete = ty; name = "{family}.{method}" }
             }
         }
+        if name == "$byte_count" || name == "$join_strings" || name == "$string_data" || name == "$take_utf8" {
+            var size = 2
+            if name == "$join_strings" { size = 3 }
+            if self.count(i) != size { self.fail(i, "invalid string intrinsic arity"); return "" }
+            for j in 1..size {
+                const arg = self.child(i, j)
+                if name == "$take_utf8" {
+                    self.expect(arg, "$ptrmut<u8>")
+                    if self.kind(arg) == "Unary.Ref" || self.kind(arg) == "Unary.Mut" { self.fail(arg, "expected owned pointer") }
+                } else {
+                    self.expect(arg, "string")
+                    if self.kind(arg) != "Unary.Ref" { self.fail(arg, "expected ref string") }
+                }
+            }
+            if name == "$byte_count" { return "int" }
+            if name == "$string_data" { return "$ptrconst<u8>" }
+            return "string"
+        }
         if name == "c_callback" { return self.callback(i) }
         if name == "ptr_offset" {
             if self.count(i) != 3 { self.fail(i, "ptr_offset expects a pointer and a usize"); return "" }
@@ -1422,10 +1442,7 @@ impl Checker {
         }
         var target = self.global(name.clone())
         if target < 0 { target = self.variant(name.clone()) }
-        if name == "$assert" { return self.builtin(i, "assert") }
-        if name == "$assert_eq" { return self.builtin(i, "assert_eq") }
-        if name == "$assert_ne" { return self.builtin(i, "assert_ne") }
-        if name == "$println" || name == "$prevent" || name == "$sqrt" { return self.builtin(i, name) }
+        if name == "$println" || name == "$prevent" { return self.builtin(i, name) }
         if target < 0 && (name == "panic" || name == "assert" || name == "assert_eq" || name == "assert_ne") {
             return self.builtin(i, name)
         }
@@ -1612,7 +1629,7 @@ impl Checker {
         if k == "Array" || k == "Tuple" { return self.aggregate(i, k == "Array", hint) }
         if k == "Index" { return self.project(i, true) }
         if k == "Field" {
-            var prefix = self.text(a)
+            var prefix = self.receiver_name(a)
             var apply = -1
             if self.kind(a) == "Apply" { apply = a; prefix = self.text(self.child(a, 0)) }
             if self.kind(self.global(prefix.clone())) == "Enum" && self.local(prefix.clone()) < 0 {
@@ -1778,6 +1795,15 @@ impl Checker {
         self.ready = before
         self.leave(saved)
     }
+    declare breaks_loop(ref self, i:int):boolean {
+        const k = self.kind(i)
+        if k == "Break" { return true }
+        if k == "For" || k == "Loop" || k == "While" || k == "Closure" { return false }
+        for j in 0..self.count(i) {
+            if self.breaks_loop(self.child(i, j)) { return true }
+        }
+        return false
+    }
     declare statement(ref mut self, i:int):boolean {
         const k = self.kind(i)
         const a = self.child(i, 0)
@@ -1796,7 +1822,7 @@ impl Checker {
         }
         if k == "If" { return self.branch(i) }
         if k == "Match" { return self.matching(i) }
-        if k == "For" || k == "While" || k == "Loop" { self.repeat(i); return false }
+        if k == "For" || k == "While" || k == "Loop" { self.repeat(i); return k == "Loop" && !self.breaks_loop(a) }
         if k == "Break" || k == "Continue" {
             if self.loops == 0 { self.fail(i, "jump outside loop") }
             return false

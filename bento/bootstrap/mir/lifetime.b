@@ -182,7 +182,7 @@ pub declare signatures(m:ref semantic.Module):Result<List<Leaf>,parser.Diagnosti
 pub declare inside(m:ref semantic.Module, outer:int, inner:int):boolean {
     const a = m.nodes.borrow(outer)
     const b = m.nodes.borrow(inner)
-    return a.start <= b.start && b.end <= a.end
+    return a.file == b.file && a.start <= b.start && b.end <= a.end
 }
 pub declare prefix(path:string, base:string):boolean {
     const a = bytes.from_utf8(ref path)
@@ -261,7 +261,7 @@ pub declare outputs(m:ref semantic.Module, leaves:ref List<Leaf>, call:int, site
         if callee.kind == "Field" {
             const method = m.nodes.borrow(callee.children.get(1))
             const base = callee.children.get(0)
-            if method.text == "clone" { paths.push(path.clone()) }
+            if method.text == "clone" && m.types.get(call) != "string" { paths.push(path.clone()) }
             if method.text == "new" && container.heap(m.types.get(call)) { paths.push(".item{path}") }
             if container.heap(m.types.get(base)) {
                 if inside(ref m, base, site) {

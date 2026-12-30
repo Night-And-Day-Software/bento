@@ -176,3 +176,13 @@ declare test "pointer permissions apply separately at each level" {
     rejects("declare main() {{ unsafe {{ const p = 0 as usize as ptr<mut cstr>; **p = 0 }} }}", "cannot write through a const pointer")
     rejects("declare main() {{ unsafe {{ const p = 0 as usize as ptr<const ptr<mut u8>>; *p = 0 as usize as ptr<mut u8> }} }}", "cannot write through a const pointer")
 }
+
+declare test "borrowed matches preserve ownership of string payloads" {
+    checked("declare show(r:ref Result<string,string>):string {{ match r {{ case Ok(x) {{ return x.clone() }}; case Err(_) {{ return \"\" }} }} }}")
+    rejects("declare show(r:ref Result<string,string>):string {{ match r {{ case Ok(x) {{ return x }}; case Err(_) {{ return \"\" }} }} }}", "cannot move through a reference")
+    rejects("declare main() {{ var o:Option<string> = Some(\"s\"); const r = ref o; match r {{ case Some(x) {{ o = None; const y = x.clone() }}; case None {{}} }} }}", "conflicting borrow")
+}
+
+declare test "copying scalar fields and formatting strings end receiver loans" {
+    checked("struct Item {{ pub n:int; pub text:string }}\ndeclare read():Result<int,string> {{ const a:List<Item> = [Item {{ n:1; text:\"a\" }}]; const x = a.borrow(0); if x.n == 0 {{ return Err(\"{{x.text}}\") }}; return Ok(x.n) }}")
+}

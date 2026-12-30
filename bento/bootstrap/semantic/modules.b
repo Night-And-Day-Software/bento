@@ -1,3 +1,4 @@
+@bake(std.env)
 @bake("../syntax/ast.b")
 @bake("../syntax/lexer.b")
 @bake("../syntax/parser.b")
@@ -53,25 +54,63 @@ declare problem(site:ref ast.Node, message:string):parser.Diagnostic {
 
 struct Unit { pub file:string; pub done:boolean; pub exports:List<Binding> }
 struct Loader {
+    pub library:string
     pub units:List<Unit>
     pub nodes:List<ast.Node>
     pub roots:List<int>
 }
 
-declare standard(name:string):List<Binding> {
-    var out = List<Binding>.new()
-    if name == "io" { out.push(pair("println", "$println")) }
-    if name == "math" { out.push(pair("sqrt", "$sqrt")) }
-    if name == "compile" { out.push(pair("prevent", "$prevent")) }
-    if name == "test" {
-        out.push(pair("assert", "$assert"))
-        out.push(pair("assert_eq", "$assert_eq"))
-        out.push(pair("assert_ne", "$assert_ne"))
+-- Only bundled libraries can introduce compiler intrinsics. Ordinary
+-- imports of the same file have a separate cache entry and namespace.
+declare native_strings(name:ref string):boolean {
+    return name == "bytes" || name == "env" || name == "fs" || name == "net" || name == "path" || name == "process"
+}
+
+declare supported(name:ref string):boolean {
+    return native_strings(ref name) || name == "string" || name == "time" || name == "math" || name == "test" || name == "option" || name == "result"
+}
+
+-- Helpers share the importing library's private namespace. Parse each file
+-- separately so its diagnostics keep the original byte offsets.
+declare append_helper(nodes:ref mut List<ast.Node>, file:string, site:ref ast.Node):Result<boolean,parser.Diagnostic> {
+    var source = ""
+    match fs.read_to_string(ref file) {
+        case Ok(text) { source = text }
+        case Err(message) { return Err(problem(ref site, "{file}: {message}")) }
     }
-    return out
+    var parts = List<ast.Node>.new()
+    match ast.lower(ref source) {
+        case Ok(tree) { parts = tree }
+        case Err(e) { return Err(parser.Diagnostic { start:e.start; end:e.end; message:"{file}: {e.message}" }) }
+    }
+    const offset = nodes.len() - 1
+    var root = nodes.get(offset)
+    nodes.pop()
+    for i in 0..parts.len() {
+        var part = parts.get(i)
+        part.file = file.clone()
+        for j in 0..part.children.len() {
+            const id = part.children.get(j) + offset
+            if part.kind == "Module" { root.children.push(id) } else { part.children.set(j, id) }
+        }
+        if part.kind != "Module" { nodes.push(part) }
+    }
+    nodes.push(root)
+    return Ok(true)
 }
 
 impl Loader {
+    declare bundled(ref mut self, name:string, site:ref ast.Node):Result<List<Binding>,parser.Diagnostic> {
+        var items = List<Binding>.new()
+        if name == "io" { items.push(pair("println", "$println")); return Ok(items) }
+        if name == "compile" { items.push(pair("prevent", "$prevent")); return Ok(items) }
+        if !supported(ref name) { return Err(problem(ref site, "unsupported standard module '{name}'")) }
+        const leaf = "{name}.b"
+        const file = path.join(ref self.library, ref leaf)
+        if fs.kind(ref file) != 1 { return Err(problem(ref site, "missing bundled module {file}")) }
+        return self.load(fs.canonical(ref file), ref site, name)
+    }
+
     declare exports(ref mut self, from:ref string, name:string, quoted:boolean, site:ref ast.Node):Result<List<Binding>,parser.Diagnostic> {
         const dir = path.parent(ref from)
         var file = path.join(ref dir, ref name)
@@ -82,13 +121,13 @@ impl Loader {
             file = source
         } else {
             if fs.kind(ref file) != 2 && (!quoted || fs.kind(ref file) != 1) {
-                if !quoted && name == "math" { return Ok(standard("math")) }
+                if !quoted && name == "math" { return self.bundled("math", ref site) }
                 return Err(problem(ref site, "module not found '{name}'"))
             }
         }
         if fs.kind(ref file) == 1 {
             if path.extension(ref file) != "b" { return Err(problem(ref site, "expected a Bento .b file")) }
-            return self.load(fs.canonical(ref file), ref site)
+            return self.load(fs.canonical(ref file), ref site, "")
         }
         const members = fs.entries(ref file)
         var out = List<Binding>.new()
@@ -102,7 +141,7 @@ impl Loader {
             if full == from { continue }
             loaded = true
             const prefix = stem(ref member)
-            const items = self.load(full, ref site)?
+            const items = self.load(full, ref site, "")?
             for j in 0..items.len() {
                 const item = items.borrow(j)
                 out.push(pair("{prefix}.{item.name}", item.target.clone()))
@@ -138,8 +177,7 @@ impl Loader {
         }
         var items = List<Binding>.new()
         if first == "std" {
-            items = standard(name.clone())
-            if items.len() == 0 { return Err(problem(ref site, "unsupported standard module '{name}'")) }
+            items = self.bundled(name.clone(), ref site)?
         } else {
             if first == "pkg" { return Err(problem(ref site, "package imports require the Rust driver")) }
             items = self.exports(ref from, name.clone(), quoted, ref site)?
@@ -172,17 +210,18 @@ impl Loader {
         return Ok(true)
     }
 
-    pub declare load(ref mut self, file:string, site:ref ast.Node):Result<List<Binding>,parser.Diagnostic> {
+    pub declare load(ref mut self, file:string, site:ref ast.Node, bundle:string):Result<List<Binding>,parser.Diagnostic> {
         if file == "" { return Err(problem(ref site, "cannot canonicalize module path")) }
+        const identity = "{bundle}:{file}"
         for n in 0..self.units.len() {
             const unit = self.units.borrow(n)
-            if unit.file == file {
+            if unit.file == identity {
                 if !unit.done { return Err(problem(ref site, "import cycle through {file}")) }
                 return Ok(unit.exports.clone())
             }
         }
         const id = self.units.len()
-        self.units.push(Unit { file:file.clone(); done:false; exports:List<Binding>.new() })
+        self.units.push(Unit { file:identity.clone(); done:false; exports:List<Binding>.new() })
         var source = ""
         match fs.read_to_string(ref file) {
             case Ok(text) { source = text }
@@ -198,6 +237,14 @@ impl Loader {
             item.file = file.clone()
             nodes.set(n, item)
         }
+        if bundle == "net" || bundle == "bytes" || bundle == "fs" {
+            const copy = "byte_copy.b"
+            append_helper(ref mut nodes, path.join(ref self.library, ref copy), ref site)?
+        }
+        if bundle == "net" || bundle == "bytes" || bundle == "fs" || bundle == "env" {
+            const valid = "valid_text.b"
+            append_helper(ref mut nodes, path.join(ref self.library, ref valid), ref site)?
+        }
         const root = nodes.get(nodes.len() - 1)
         if id == 0 {
             var imports = false
@@ -209,6 +256,15 @@ impl Loader {
         }
         const data = bytes.from_utf8(ref source)
         var scope = List<Binding>.new()
+        const native = native_strings(ref bundle)
+        if native || bundle == "string" {
+            scope.push(pair("byte_count", "$byte_count"))
+            scope.push(pair("join_strings", "$join_strings"))
+        }
+        if native {
+            scope.push(pair("string_data", "$string_data"))
+            scope.push(pair("take_utf8", "$take_utf8"))
+        }
         var public = List<Binding>.new()
         for n in 0..root.children.len() {
             const item = nodes.get(root.children.get(n))
@@ -222,6 +278,7 @@ impl Loader {
             var target = name.clone()
             if id != 0 || self.units.len() > 1 { target = "M{id}${name}" }
             scope.push(pair(name.clone(), target.clone()))
+            if item.file != file { continue }
             const ident = nodes.borrow(item.children.get(0))
             const header = ast.slice(ref data, item.start, ident.start)
             const tokens = words(ref header)
@@ -247,7 +304,7 @@ impl Loader {
             }
             self.nodes.push(node)
         }
-        self.units.set(id, Unit { file:file; done:true; exports:public.clone() })
+        self.units.set(id, Unit { file:identity; done:true; exports:public.clone() })
         return Ok(public)
     }
 }
@@ -285,6 +342,8 @@ declare link(nodes:ref mut List<ast.Node>, scope:ref List<Binding>):Result<boole
             -- values consult this fallback after local lookup.
             node.global_name = find(ref scope, key.clone())
         }
+        if k == "Str" { key = "string" }
+        if k == "ResultValue" { key = "result" }
         if k == "Field" {
             const base = paths.get(node.children.get(0))
             const member = paths.get(node.children.get(1))
@@ -296,7 +355,7 @@ declare link(nodes:ref mut List<ast.Node>, scope:ref List<Binding>):Result<boole
                 node.text = target
                 node.children = List<int>.new()
             } else {
-                if find(ref scope, base.clone()) == "@" {
+                if find(ref scope, base.clone()) == "@" && !(base == "string" && member == "new") {
                     var prefix = false
                     for j in 0..scope.len() {
                         const b = scope.borrow(j)
@@ -315,7 +374,7 @@ declare link(nodes:ref mut List<ast.Node>, scope:ref List<Binding>):Result<boole
             const target = find(ref scope, node.text.clone())
             if target != "" { node.text = target }
         }
-        if (k == "Call" || k == "Record" || k == "Apply" || k == "Field" || k == "Impl") && node.children.len() > 0 {
+        if (k == "Call" || k == "Record" || k == "Apply" || k == "Impl") && node.children.len() > 0 {
             const idx = node.children.get(0)
             var base = nodes.get(idx)
             if base.kind == "Id" {
@@ -329,9 +388,15 @@ declare link(nodes:ref mut List<ast.Node>, scope:ref List<Binding>):Result<boole
 }
 
 pub declare load(file:ref string):Result<List<ast.Node>,parser.Diagnostic> {
-    var loader = Loader { units:List<Unit>.new(); nodes:List<ast.Node>.new(); roots:List<int>.new() }
+    var library = "libraries/std"
+    const key = "BENTO_STDLIB"
+    match env.get(ref key) {
+        case Some(dir) { library = dir }
+        case None { if fs.kind(ref library) != 2 { library = "bento/libraries/std" } }
+    }
+    var loader = Loader { library:library; units:List<Unit>.new(); nodes:List<ast.Node>.new(); roots:List<int>.new() }
     const site = ast.Node { global_name:""; file:file.clone(); kind:"Module"; text:""; mode:""; start:0; end:0; children:List<int>.new() }
     if fs.kind(ref file) != 1 { return Err(problem(ref site, "source file not found")) }
-    loader.load(fs.canonical(ref file), ref site)?
+    loader.load(fs.canonical(ref file), ref site, "")?
     return Ok(loader.nodes)
 }
