@@ -28,6 +28,34 @@ OPERATIONS = [
 ]
 
 
+def check_cleanup(dump, body):
+    """Replay the straight-line main independently of the compiler's loan analysis."""
+    rows = [line.split() for line in dump.splitlines()]
+    pc = max(int(row[0]) for row in rows if row[1] == "Entry")
+    live, seen, declarations = set(), set(), []
+    while pc >= 0:
+        if pc in seen:
+            raise AssertionError(f"unexpected cycle in {body}")
+        seen.add(pc)
+        _, kind, _, root, _, successor, _ = rows[pc]
+        if kind in ("Init", "Write"):
+            if root in live:
+                raise AssertionError(f"overwrite of live {root} in {body}")
+            live.add(root)
+            if kind == "Init":
+                declarations.append(root)
+        elif kind == "Move":
+            live.remove(root)
+        elif kind == "DropLive":
+            live.discard(root)
+        elif kind == "Dead":
+            if root in live or declarations.pop() != root:
+                raise AssertionError(f"missing or disordered cleanup in {body}")
+        pc = int(successor)
+    if live or declarations or len(seen) < 3:
+        raise AssertionError(f"incomplete cleanup in {body}")
+
+
 def check_mir(driver, source, body, accepted):
     source.write_text(PRELUDE + "declare main() { " + body + " }")
     env = dict(os.environ, KELDRO_SOURCE=str(source), KELDRO_MIR="1")
@@ -36,12 +64,63 @@ def check_mir(driver, source, body, accepted):
     if accepted:
         if " Entry " not in dump:
             raise AssertionError(f"{body} expected valid MIR, got {dump}")
+        check_cleanup(dump, body)
     elif not dump.startswith("Error ") or "moved" not in dump:
         raise AssertionError(f"{body} expected a move diagnostic, got {dump}")
 
 
+def check_exit_paths(driver, source):
+    """Explore both successors, including a repeated loop state."""
+    source.write_text("""declare paths(flag:boolean, again:boolean) {
+    const outer = "outer"
+    loop {
+        const inner = "inner"
+        if flag { return }
+        if again { continue }
+        break
+    }
+}""")
+    env = dict(os.environ, KELDRO_SOURCE=str(source), KELDRO_MIR="1")
+    env.pop("KELDRO_AST_ONLY", None)
+    dump = subprocess.check_output([driver], env=env, text=True)
+    rows = [line.split() for line in dump.splitlines()]
+    entry, = (int(row[0]) for row in rows if row[1] == "Entry")
+    pending = [(entry, ())]
+    seen = set()
+    visited = set()
+    returns = set()
+    while pending:
+        pc, live = pending.pop()
+        if (pc, live) in seen:
+            continue
+        seen.add((pc, live))
+        _, kind, _, root, _, successor, alternate = rows[pc]
+        visited.add(kind)
+        if kind == "Init":
+            if root in live:
+                raise AssertionError(f"loop overwrote {root}")
+            live += (root,)
+        if kind == "DropLive" and root in live:
+            if root != live[-1]:
+                raise AssertionError(f"out-of-order destruction of {root}")
+            live = live[:-1]
+        if kind == "Dead" and root in live:
+            raise AssertionError(f"scope leaked {root}")
+        if kind == "Return":
+            if live:
+                raise AssertionError(f"return leaked {live}")
+            returns.add(pc)
+        for edge in (successor, alternate):
+            if int(edge) >= 0:
+                pending.append((int(edge), live))
+    if len(returns) != 2 or not {"Break", "Continue", "DropLive"} <= visited:
+        raise AssertionError(dump)
+
+
 def exercise(compiler, directory, valgrind, mir_driver=None):
     source = directory / "sequence.b"
+    if mir_driver:
+        check_exit_paths(mir_driver, source)
     binary = directory / "sequences"
     valid, expected = [], []
     rejected = 0

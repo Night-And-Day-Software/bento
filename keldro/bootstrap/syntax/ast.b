@@ -105,6 +105,7 @@ declare build(source:ref string, syntax:ref List<parser.Node>):List<Node> {
         if kind == "Id" || kind == "Number" || kind == "Char" || kind == "Text" || kind == "Decimal" || kind == "Import" {
             text = slice(ref data, s.start, s.end)
         }
+        if kind == "Class" { mode = "class" }
         if kind == "Struct" || kind == "Class" { kind = "RecordDecl" }
         if kind == "Foreign" || kind == "Trait" || kind == "TraitBound" || kind == "Function" || kind == "Method" || kind == "Parameter" || kind == "Const" || kind == "Var" || kind == "Member" || kind == "RecordDecl" || kind == "Enum" || kind == "Variant" || kind == "Impl" {
             const id = nodes.borrow(children.get(0))

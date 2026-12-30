@@ -48,7 +48,7 @@ declare moved(g:ref List<mir.Op>, origin:ref mir.Op):int {
         seen.set(pc, true)
         const op = g.borrow(pc)
         if overlaps(ref origin, ref op) {
-            if op.kind == "Dead" || op.kind == "Init" { continue }
+            if op.kind == "Dead" || op.kind == "Init" || op.kind == "Reserve" { continue }
             if op.kind != "Write" { return op.site }
             var restored = op.path.len() <= origin.path.len()
             for i in 0..op.path.len() { if op.path.get(i) == "*" { restored = false } }
@@ -151,7 +151,7 @@ declare borrowed(m:ref semantic.Module, g:ref List<mir.Op>, origin:ref mir.Op, l
             }
             continue
         }
-        if op.root == h && op.kind != "Init" {
+        if op.root == h && op.kind != "Init" && op.kind != "Reserve" {
             -- A destructive replacement does not read the old payload.
             -- A loan previously extracted from it has its own holder.
             if op.kind == "Exclusive" && op.holder >= 0 {
@@ -240,6 +240,7 @@ declare analyze(m:ref semantic.Module, g:ref List<mir.Op>, leaves:ref List<lifet
         seen.set(pc, true)
         const op = g.borrow(pc)
         if op.kind == "Move" {
+            if op.path.len() > 0 && mir.destructor(ref m, m.types.get(op.root)) >= 0 { return Some(problem(ref m, op.site, "partial move from class with destructor")) }
             if m.modes.get(op.root) != "" { return Some(problem(ref m, op.site, "cannot move through a reference")) }
             for j in 0..op.path.len() {
                 if op.path.get(j) == "*" { return Some(problem(ref m, op.site, "cannot move through a runtime index")) }
@@ -262,10 +263,10 @@ pub declare check(source:ref string):Result<List<mir.Op>,parser.Diagnostic> {
     match semantic.check(ref source) {
         case Err(e) { return Err(e) }
         case Ok(m) {
-            const graph = mir.lower(ref m)
+            var graph = mir.lower(ref m)
             match verify(ref m, ref graph) {
                 case Some(e) { return Err(e) }
-                case None { return Ok(graph) }
+                case None { mir.cleanup(ref m, ref mut graph); return Ok(graph) }
             }
         }
     }

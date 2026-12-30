@@ -1266,7 +1266,7 @@ KELDRO_SOURCE=bootstrap/drivers/check.b KELDRO_MIR=1 target/bootstrap-check
 cargo test --test bootstrap_semantic
 ```
 
-Package dependencies, `std.collections`, `std.fmt`, `std.json` and `std.slice` still require the Rust compiler. The standalone checker recognizes `std.compile.prevent` without evaluating compile-time proofs. It does not yet generate destructor calls or native code.
+Package dependencies, `std.collections`, `std.fmt`, `std.json` and `std.slice` still require the Rust compiler. The standalone checker recognizes `std.compile.prevent` without evaluating compile-time proofs. The checker emits guarded cleanup operations after loan verification. It does not yet expand all aggregate destruction or generate native code.
 
 ### Standalone specialization and trait bounds
 
@@ -1353,3 +1353,14 @@ First produce a working native executable. Then implement ownership, composites 
 ## Proposed decisions and open questions
 
 `number` is `f64`, `int` is `i64`, borrowing uses `ref`, declarations are private by default, generics are monomorphized, inheritance is excluded, and proofs initially use runtime contracts. These are proposed language design choices, not requirements of the selected libraries. A formal grammar, precise ABI, lifetime rules, a stable contract ABI and remote registry protocol remain to be specified.
+
+### Standalone cleanup operations
+
+The standalone graph distinguishes empty storage (`Reserve`) from a binding
+that acquires a value (`Init`). A move transfers the selected projection.
+A write installs a new value after the old projection's `DropLive`. At scope
+exit the same operation precedes `Dead`. A return may encounter guards for
+slots already released or never initialized. Only live projections participate,
+and each guard consumes their liveness. `DropTemp` identifies a discarded
+owned expression result by its source node. These are MIR semantics. Native
+execution still uses the Rust compiler.

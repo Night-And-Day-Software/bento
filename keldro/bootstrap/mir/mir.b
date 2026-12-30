@@ -29,8 +29,14 @@ declare emit(g:ref mut List<Op>, k:string, i:int, next:int, other:int):int {
     g.push(Op { kind:k; site:i; root:-1; path:List<string>.new(); holder:-1; next:next; other:other })
     return g.len() - 1
 }
--- Walk the finite graph of type shapes. Sharing a nested record type
--- across fields must not cause exponential recursion.
+pub declare destructor(m:ref semantic.Module, ty:string):int {
+    for j in 0..m.destructors.len() {
+        const method = m.destructors.get(j)
+        if m.types.get(child(ref m, method, 1)) == ty { return method }
+    }
+    return -1
+}
+-- Walk the finite graph of type shapes without expanding shared fields repeatedly.
 declare owned(m:ref semantic.Module, ty:string):boolean {
     var pending = List<string>.new()
     pending.push(ty)
@@ -43,6 +49,7 @@ declare owned(m:ref semantic.Module, ty:string):boolean {
         if visited || name == "" { continue }
         if name == "boolean" || name == "char" || semantic.numeric(ref name) || ffi.pointer(name.clone()) { continue }
         if name == "string" || container.heap(name.clone()) || container.exclusive(name.clone()) { return true }
+        if destructor(ref m, name.clone()) >= 0 { return true }
         -- Expanding recursive specializations cannot prove copyability.
         if pos > m.nodes.len() + 128 { return true }
         const family = container.family(name.clone())
@@ -380,14 +387,22 @@ declare stmt(m:ref semantic.Module, g:ref mut List<Op>, i:int, next:int, stop:in
         return expr(ref m, ref mut g, a, "Take", i, at)
     }
     if k == "Const" || k == "Var" {
-        g.push(Op { kind:"Init"; site:i; root:i; path:List<string>.new(); holder:-1; next:next; other:-1 })
+        var state = "Init"
+        if b < 0 || kind(ref m, last) == "Type" { state = "Reserve" }
+        g.push(Op { kind:state; site:i; root:i; path:List<string>.new(); holder:-1; next:next; other:-1 })
         at = g.len() - 1
         if b < 0 || kind(ref m, last) == "Type" { return at }
         at = expr(ref m, ref mut g, last, "Take", i, at)
         if m.modes.get(i) != "" { return emit(ref mut g, "Reset", i, at, -1) }
         return at
     }
-    if k == "Expression" { return expr(ref m, ref mut g, a, "Read", -1, next) }
+    if k == "Expression" {
+        const value = kind(ref m, a)
+        if value != "Id" && value != "Field" && value != "Index" && m.modes.get(a) == "" && owned(ref m, m.types.get(a)) {
+            at = emit(ref mut g, "DropTemp", a, next, -1)
+        }
+        return expr(ref m, ref mut g, a, "Read", -1, at)
+    }
     if k == "Match" {
         at = -1
         while j > 1 {
@@ -452,4 +467,56 @@ pub declare lower(m:ref semantic.Module):List<Op> {
         emit(ref mut g, "Entry", i, start, -1)
     }
     return g
+}
+
+-- A guarded drop consumes only initialized projections. The guard starts
+-- clear, is set by initialization and writes, and is cleared by moves and
+-- destruction. Preserve the original PC so all incoming edges run cleanup.
+declare guard(g:ref mut List<Op>, pc:int, root:int, projected:boolean) {
+    const old = g.get(pc)
+    const site = old.site
+    var path = List<string>.new()
+    if projected { path = old.path.clone() }
+    const tail = g.len()
+    g.push(old)
+    g.set(pc, Op { kind:"DropLive"; site:site; root:root; path:path; holder:-1; next:tail; other:-1 })
+}
+
+-- Lowering emits each body backwards, ending at its Entry. Thus visiting
+-- initializations backwards and prepending guards gives LIFO exit order.
+pub declare cleanup(m:ref semantic.Module, g:ref mut List<Op>) {
+    const limit = g.len()
+    var first = 0
+    for end in 0..limit {
+        const entry = g.get(end)
+        if entry.kind != "Entry" { continue }
+        const function = m.nodes.borrow(entry.site)
+        var roots = List<int>.new()
+        for j in 0..function.children.len() {
+            const id = function.children.get(j)
+            if kind(ref m, id) == "Parameter" && m.modes.get(id) == "" && owned(ref m, m.types.get(id)) { roots.push(id) }
+        }
+        const parameters = roots.len()
+        var index = end
+        while index > first {
+            index -= 1
+            const init = g.borrow(index)
+            if (init.kind == "Init" || init.kind == "Reserve") && m.modes.get(init.root) == "" && owned(ref m, m.types.get(init.root)) { roots.push(init.root) }
+        }
+        for pc in first..end {
+            const op = g.get(pc)
+            if op.kind == "Return" {
+                var count = roots.len()
+                if op.site == entry.site { count = parameters }
+                for j in 0..count { guard(ref mut g, pc, roots.get(j), false) }
+            }
+            if op.kind == "Dead" {
+                for j in parameters..roots.len() {
+                    if roots.get(j) == op.root { guard(ref mut g, pc, op.root, false); break }
+                }
+            }
+            if op.kind == "Write" && owned(ref m, m.types.get(op.site)) { guard(ref mut g, pc, op.root, true) }
+        }
+        first = end + 1
+    }
 }

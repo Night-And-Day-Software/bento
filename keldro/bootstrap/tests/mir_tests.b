@@ -10,7 +10,12 @@ declare checked(source:string):List<mir.Op> {
 
 declare test "move precedes initialization and preserves the declaration link" {
     const graph = checked("declare main() {{ const x = \"a\"; const y = x }}")
-    var pc = graph.len() - 1
+    var pc = -1
+    for i in 0..graph.len() {
+        const entry = graph.borrow(i)
+        if entry.kind == "Entry" { pc = i }
+    }
+    assert(pc >= 0)
     var root = -1
     var moves = 0
     while pc >= 0 {
@@ -185,4 +190,55 @@ declare test "borrowed matches preserve ownership of string payloads" {
 
 declare test "copying scalar fields and formatting strings end receiver loans" {
     checked("struct Item {{ pub n:int; pub text:string }}\ndeclare read():Result<int,string> {{ const a:List<Item> = [Item {{ n:1; text:\"a\" }}]; const x = a.borrow(0); if x.n == 0 {{ return Err(\"{{x.text}}\") }}; return Ok(x.n) }}")
+}
+
+declare test "destructors are private exclusive class methods" {
+    const item = "declare class Item {{ pub id:int; declare drop(ref mut self) {{}} }}\n"
+    const reason = "expected declare drop(ref mut self)"
+    checked("{item}declare main() {{ const x = Item {{ id:1 }}; const y = x }}")
+    rejects("{item}declare main() {{ var x = Item {{ id:1 }}; x.drop() }}", "cannot call destructor explicitly")
+    rejects("{item}declare main() {{ const x = Item {{ id:1 }}; const y = x; const z = x }}", "use of moved value")
+    rejects("declare class Bad {{ pub id:int; declare drop(ref self) {{}} }}", reason.clone())
+    rejects("declare class Bad {{ pub id:int; declare pub drop(ref mut self) {{}} }}", reason.clone())
+    rejects("declare struct Bad {{ pub id:int; declare drop(ref mut self) {{}} }}", reason)
+}
+
+declare test "replacement and return guard live owners in reverse order" {
+    const graph = checked("declare f():string {{ var x = \"a\"; const y = \"b\"; x = \"c\"; return y }}")
+    var pc = -1
+    for i in 0..graph.len() {
+        const op = graph.borrow(i)
+        if op.kind == "Entry" { pc = op.next }
+    }
+    var roots = List<int>.new()
+    var guards = List<int>.new()
+    while pc >= 0 {
+        const op = graph.borrow(pc)
+        if op.kind == "Init" { roots.push(op.root) }
+        if op.kind == "DropLive" { guards.push(op.root) }
+        pc = op.next
+    }
+    assert_eq(guards.len(), 3)
+    assert_eq(guards.get(0), roots.get(0))
+    assert_eq(guards.get(1), roots.get(1))
+    assert_eq(guards.get(2), roots.get(0))
+}
+
+declare test "custom cleanup requires intact owned fields" {
+    rejects("declare class Item {{ pub name:string; declare drop(ref mut self) {{}} }}\ndeclare main() {{ const x = Item {{ name:\"test\" }}; const y = x.name }}", "partial move from class with destructor")
+    rejects("declare class Item {{ pub n:ref int; declare drop(ref mut self) {{}} }}", "custom destructors require owned fields")
+    checked("declare class Plain {{ pub id:int }}\ndeclare main() {{ const a = Plain {{ id:1 }}; const b = a; const c = a }}")
+}
+
+declare test "uninitialized storage starts empty and discarded calls drop their result" {
+    const graph = checked("declare make():string {{ return \"made\" }}\ndeclare main() {{ var x:string; make(); x = make() }}")
+    var reserved = 0
+    var discarded = 0
+    for pc in 0..graph.len() {
+        const op = graph.borrow(pc)
+        if op.kind == "Reserve" { reserved += 1 }
+        if op.kind == "DropTemp" { discarded += 1 }
+    }
+    assert_eq(reserved, 1)
+    assert_eq(discarded, 1)
 }

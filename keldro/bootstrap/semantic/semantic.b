@@ -14,6 +14,7 @@ pub struct Target {
 
 pub struct Module {
     pub dispatch:List<Target>
+    pub destructors:List<int>
     pub captures:List<int>
     -- types, targets and modes use node indices. A target of -1 means
     -- there is no source declaration (including built-in operations).
@@ -903,6 +904,15 @@ impl Checker {
                 self.define("{owner}.{name}", member)
                 if tag == "Method" {
                     self.signature(member)
+                    if name == "drop" {
+                        const recv = self.child(member, 1)
+                        const decl = self.nodes.borrow(target)
+                        const method = self.nodes.borrow(member)
+                        if decl.mode != "class" || method.mode == "pub" || self.count(member) != 3 || self.kind(recv) != "Parameter" || self.text(recv) != "self" || self.modes.get(recv) != "mut" {
+                            self.fail(member, "expected declare drop(ref mut self)")
+                            return
+                        }
+                    }
                     if k == "Trait" {
                         const recv = self.child(member, 1)
                         if self.kind(recv) != "Parameter" || self.text(recv) != "self" || self.types.get(recv) != owner { self.fail(member, "trait method requires a Self receiver") }
@@ -1451,6 +1461,7 @@ impl Checker {
             self.fail(callee, "unknown function '{name}'")
             return ""
         }
+        if self.kind(target) == "Method" && self.text(target) == "drop" { self.fail(callee, "cannot call destructor explicitly"); return "" }
         if self.kind(target) == "Method" && self.private_member(callee, target) { self.fail(callee, "private method"); return "" }
         self.link(callee, target)
         if self.kind(callee) == "Field" {
@@ -1893,6 +1904,15 @@ impl Checker {
         }
         self.declarations(root)
         if self.problem >= 0 { return }
+        for pos in 0..root {
+            if self.kind(pos) != "RecordDecl" { continue }
+            const name = self.text(pos)
+            if self.global("{name}.drop") < 0 { continue }
+            for j in 1..self.count(pos) {
+                const member = self.child(pos, j)
+                if self.kind(member) == "Member" && self.modes.get(member) != "" { self.fail(member, "custom destructors require owned fields"); return }
+            }
+        }
         -- Validate flat records only after every field and drop method is known.
         for j in 0..self.count(root) {
             const id = self.child(root, j)
@@ -2045,5 +2065,10 @@ declare check_nodes(nodes:List<ast.Node>):Result<Module,parser.Diagnostic> {
         if site.file != "" { return Err(parser.Diagnostic { message:"{site.file}: {c.message}"; start:site.start; end:site.end }) }
         return Err(parser.Diagnostic { message:c.message; start:site.start; end:site.end })
     }
-    return Ok(Module { dispatch:c.dispatch; captures:c.captures; nodes:c.nodes; types:c.types; targets:c.targets; modes:c.modes })
+    var destructors = List<int>.new()
+    for j in 0..c.nodes.len() {
+        const node = c.nodes.borrow(j)
+        if node.kind == "Method" && node.text == "drop" { destructors.push(j) }
+    }
+    return Ok(Module { destructors:destructors; dispatch:c.dispatch; captures:c.captures; nodes:c.nodes; types:c.types; targets:c.targets; modes:c.modes })
 }

@@ -49,10 +49,10 @@ declare dump_foreign(m:ref semantic.Module) {
 
 declare check_mir(file:ref string):Result<List<mir.Op>,parser.Diagnostic> {
     const m = semantic.check_file(ref file)?
-    const graph = mir.lower(ref m)
+    var graph = mir.lower(ref m)
     match ownership.verify(ref m, ref graph) {
         case Some(e) { return Err(e) }
-        case None { return Ok(graph) }
+        case None { mir.cleanup(ref m, ref mut graph); return Ok(graph) }
     }
 }
 
