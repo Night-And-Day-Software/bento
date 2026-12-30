@@ -624,6 +624,15 @@ impl Expansion<'_> {
             .enumerate()
             .map(|(i, a)| self.expr(a, locals, types, hints.get(i).map(String::as_str)))
             .collect::<Result<Vec<_>>>()?;
+        // Keep the full array type (including its length) in the borrow,
+        // and specialize the element type separately for get/set and Option.
+        if let Some(method @ ("view" | "view_mut" | "iter")) = n.0.strip_prefix("#slice#")
+            && let Some(Some(array)) = actual.first()
+            && array.starts_with("$array")
+        {
+            let element = parts(array).1[0];
+            n.0 = format!("#slice#array_{method}<{array},{element}>");
+        }
         if let Some((prefix, method)) = n.0.rsplit_once('.') {
             if let Some(ty) = self.place(prefix, locals) {
                 if method.starts_with("wrapping_") {
@@ -816,6 +825,20 @@ impl Expansion<'_> {
             && matches!(n.0.as_str(), "#format" | "#to_string")
         {
             *e = super::format::expand(n, args)?;
+        }
+        // Only the bundled slice module can name this intrinsic. Its argument
+        // is a parameter whose fixed length is known after specialization.
+        if let Expr::Call((name, span), args) = e
+            && name == "#array_len"
+        {
+            let len = match args.as_slice() {
+                [Expr::Local(n)] => self
+                    .place(&n.0, locals)
+                    .and_then(|ty| parts(&ty).0.strip_prefix("$array")?.parse().ok()),
+                _ => None,
+            }
+            .ok_or((*span, "expected a fixed array".to_owned()))?;
+            *e = Expr::Number(len);
         }
         let (place, indices) = match &*e {
             Expr::Indexed(place, indices) => (&**place, indices.as_slice()),

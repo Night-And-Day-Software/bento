@@ -54,7 +54,7 @@ pub(super) struct Namespace {
 }
 
 impl Namespace {
-    pub fn new(id: usize, p: &Program, public: &[Name]) -> Result<Self> {
+    pub fn new(id: usize, p: &Program, public: &[Name], slice: bool) -> Result<Self> {
         let mut ns = Self::default();
         let names = p
             .functions
@@ -74,7 +74,9 @@ impl Namespace {
             {
                 return Err((*s, format!("reserved declaration name '{name}'")));
             }
-            let internal = if id == 0 && name == "main" {
+            let internal = if slice {
+                format!("#slice#{name}")
+            } else if id == 0 && name == "main" {
                 name.clone()
             } else {
                 format!("#{id}#{name}")
@@ -97,6 +99,9 @@ impl Namespace {
                         .push(format!("{key}.{}", v.name.0));
                 }
             }
+        }
+        if slice {
+            ns.symbols.insert("array_len".into(), "#array_len".into());
         }
         Ok(ns)
     }

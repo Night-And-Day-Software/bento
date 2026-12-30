@@ -93,3 +93,11 @@
 - Tested a clean export of the staged tree to keep the existing local proof experiment separate. All 115 workspace tests passed, including native cleanup. The four Bento files passed separately with 2 original, 5 heap, 4 formatting and 4 view tests. The MVP printed 35. Ran all three new spec examples. Valgrind reported no errors or leaks for the C output parameter example, an owned-string view and closure program, and the independent sequence model (522 native traces matched, 207 invalid accesses rejected).
 - Only x86-64 Linux was exercised. Variadic calls require a declared call shape. The bridge needs GNU-compatible C and relocatable linking. Callback addresses are untyped integers. Pointer validity, matching signatures and allocation lifetimes remain caller responsibilities. Pointers to records, deeper indirection, packed and nested C aggregates, array slices, mutable captures and erased closure types remain open.
 - Passed workspace formatting, Clippy with warnings denied, 10 language server tests, 82 local links and anchors in the spec and progress log, and staged whitespace checks. The unstaged README and arithmetic example still have pre-existing whitespace warnings.
+
+## Fixed array slices and iterators
+
+- Extended [std.slice](SPEC.md#slices-and-iterators) to fixed arrays. The compiler specializes the library helpers for the array length and element type. Views borrow the flattened array slots and use checked indexing. No intermediate list is allocated.
+- Added [native tests](../examples/view_tests.b) for empty and nonempty ranges, exhaustion, early exit, mutation and owned strings. Compiler tests cover nested arrays, partial moves, conflicting loans through derived cursors and invalid bounds on lists and arrays.
+- Passed all 116 workspace tests including native cleanup, formatting and the updated spec example. Valgrind found no errors or leaks in an owned-string replacement and iteration program.
+- Passed Clippy with warnings denied, all four Bento suites separately (2, 5, 4 and 7 tests), 85 documentation links and anchors, and staged whitespace checks. The native MVP printed `35`. The ownership model matched 522 native traces and rejected 207 invalid sequences.
+- Array view and iterator types are inferred and retain the array length. A length-independent slice ABI and iteration by mutable reference remain open.

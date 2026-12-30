@@ -116,7 +116,7 @@ Array indices are zero-based integers. Tuple fields use zero-based positions suc
 
 Literal indices and tuple fields follow the record rules for partial moves, assignment and borrowing in [§9](#9-ownership-and-borrowing). A runtime index borrows a possible element, so all candidates must be initialized and available for that borrow. Copyable values can be read directly. Borrow or clone an owned string selected at runtime. Moving it out requires a literal index.
 
-Arrays and tuples use the bootstrap compiler's flattened record layout. Each array or tuple can contain up to 1024 scalar slots including nested fields. Empty fixed aggregates and slices remain outside this subset. See [§19](#bootstrap-boxes-and-lists) for growable lists. See the [runnable example](../examples/aggregates.b).
+Arrays and tuples use the bootstrap compiler's flattened record layout. Each array or tuple can contain up to 1024 scalar slots including nested fields. Empty fixed aggregates are unsupported. A [borrowed slice](#slices-and-iterators) of a nonempty array can be empty. See [§19](#bootstrap-boxes-and-lists) for growable lists. See the [runnable example](../examples/aggregates.b).
 
 ### Bootstrap scalar rules
 
@@ -602,7 +602,7 @@ The bootstrap runner discovers tests in the specified entry file in source order
 | std.alloc | Allocation |
 | std.collections | Lists, maps, sets, queues |
 | std.string | UTF-8 manipulation |
-| std.slice | Borrowed list ranges and iterators |
+| std.slice | Borrowed array and list ranges and iterators |
 | std.fmt | Formatting |
 | std.time | Time and durations |
 | std.thread | Native threads |
@@ -706,14 +706,14 @@ Elements can include owned strings, records, enums and nested containers. Heap i
 
 ### Slices and iterators
 
-Import [std.slice](../libraries/std/slice.b) for zero-based, half-open ranges of a `List<T>`. Use `slice.view(ref items, start, end)` for shared access or `slice.view_mut(ref mut items, start, end)` for exclusive access. Both views borrow the backing list, store only bounds and a reference, and support `len()` and `get(index)`. A mutable view also supports `set(index, value)`. Bounds must satisfy `0 <= start <= end <= items.len()`. Invalid ranges and indices abort. The loan protects the whole list until the last use of its view or derived iterator.
+Import [std.slice](../libraries/std/slice.b) for zero-based, half-open ranges of a fixed array `[T; N]` or a `List<T>`. Use `slice.view(ref items, start, end)` for shared access or `slice.view_mut(ref mut items, start, end)` for exclusive access. Both views borrow the original collection and support `len()` and `get(index)`. A mutable view also supports `set(index, value)`. Bounds must satisfy `0 <= start <= end <= length`, where length is `N` for an array or `items.len()` for a list. Invalid ranges and indices abort. The loan protects the whole collection until the last use of its view or derived iterator.
 
-Use `slice.iter(ref items)` for the full list or `view.iter()` for a shared range. Each `next()` returns an `Option<T>` and stays exhausted after reaching the end. Reading a value through a view or iterator has the same copy or deep-clone behavior as `List.get`. See the [native tests](../examples/view_tests.b).
+Use `slice.iter(ref items)` for the whole collection or `view.iter()` for a shared range. Array views and iterators retain the fixed length in their inferred types. They borrow the flattened array slots without allocating a list. Each `next()` returns an `Option<T>` and stays exhausted after reaching the end. Reading a value through a view or iterator has the same copy or deep-clone behavior as `List.get`. See the [native tests](../examples/view_tests.b).
 
 ```bento
 @bake(std.slice)
 declare main() {
-    const items:List<int> = [0, 20, 22]
+    const items:[int; 3] = [0, 20, 22]
     const window = slice.view(ref items, 1, 3)
     var total = 0
     for item in window.iter() { total += item }

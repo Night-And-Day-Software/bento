@@ -883,7 +883,7 @@ fn views_iterators_and_closures() {
         "{}",
         String::from_utf8_lossy(&out.stderr)
     );
-    assert!(String::from_utf8_lossy(&out.stdout).contains("4 passed"));
+    assert!(String::from_utf8_lossy(&out.stdout).contains("7 passed"));
     for (body, expected) in [
         (
             "const v = slice.view(ref xs, 0, 2); xs.push(3); v.len()",
@@ -920,18 +920,34 @@ fn views_iterators_and_closures() {
         );
     }
     for body in [
-        "slice.view(ref xs, -1, 1)",
-        "slice.view(ref xs, 2, 1)",
-        "slice.view(ref xs, 0, 3)",
-        "const v = slice.view(ref xs, 1, 2); v.get(1)",
+        "const v = slice.view(ref xs, 0, 1); xs[1] = 3; v.len()",
+        "var v = slice.view_mut(ref mut xs, 0, 1); const x = xs[1]; v.set(0, 3)",
+        "const v = slice.view(ref xs, 0, 2); var it = v.iter(); xs[1] = 4; it.next()",
+        "var it = slice.iter(ref xs); xs[0] = 3; it.next()",
     ] {
-        let src =
-            format!("@bake(std.slice)\ndeclare main() {{ const xs:List<int> = [1,2]; {body} }}");
-        let out = invoke("run", &src);
+        let src = format!("@bake(std.slice)\ndeclare main() {{ var xs = [1,2]; {body} }}");
+        let out = invoke("check", &src);
+        let error = String::from_utf8_lossy(&out.stderr);
         assert!(
-            !out.status.success() && String::from_utf8_lossy(&out.stderr).contains("bounds"),
-            "{src} {out:?}"
+            !out.status.success() && error.contains("borrowed"),
+            "{src} {error}"
         );
+    }
+    for ty in ["List<int>", "[int; 2]"] {
+        for body in [
+            "var v = slice.view_mut(ref mut xs, 0, 1); v.set(1, 9)",
+            "slice.view(ref xs, -1, 1)",
+            "slice.view(ref xs, 2, 1)",
+            "slice.view(ref xs, 0, 3)",
+            "const v = slice.view(ref xs, 1, 2); v.get(1)",
+        ] {
+            let src = format!("@bake(std.slice)\ndeclare main() {{ var xs:{ty} = [1,2]; {body} }}");
+            let out = invoke("run", &src);
+            assert!(
+                !out.status.success() && String::from_utf8_lossy(&out.stderr).contains("bounds"),
+                "{src} {out:?}"
+            );
+        }
     }
 }
 
@@ -965,4 +981,31 @@ fn test_closures_stay_out_of_production() {
     let src = "declare main() {}\ndeclare test { const f = ():int => missing() }";
     assert!(invoke("run", src).status.success());
     assert!(!invoke("test", src).status.success());
+}
+
+#[test]
+fn array_views_preserve_aggregate_ownership() {
+    runs(
+        r#"@bake(std.slice)
+@bake(std.io)
+declare main() {
+    const matrix = [[1, 2], [3, 4]]
+    const rows = slice.view(ref matrix, 1, 2)
+    const row = rows.get(0)
+    io.println(row[1])
+}"#,
+        "4\n",
+    );
+    let out = invoke(
+        "check",
+        r#"@bake(std.slice)
+declare main() {
+    var xs = ["a", "b"]
+    const moved = move xs[1]
+    var cursor = slice.iter(ref xs)
+    cursor.next()
+}"#,
+    );
+    let error = String::from_utf8_lossy(&out.stderr);
+    assert!(!out.status.success() && error.contains("moved"), "{error}");
 }

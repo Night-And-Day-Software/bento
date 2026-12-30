@@ -63,7 +63,7 @@ impl Sources {
                 message = message.replace(&format!("#{index}#"), &prefix);
             }
         }
-        message
+        message.replace("#slice#", "std.slice.")
     }
     pub fn paths(&self) -> impl Iterator<Item = &Path> {
         self.files.iter().map(|f| f.path.as_path())
@@ -171,7 +171,7 @@ impl Loader<'_> {
             return Ok(Exports::default());
         }
         self.active.push(path.clone());
-        let mut scope = Namespace::new(id, &program, &exports)?;
+        let mut scope = Namespace::new(id, &program, &exports, path == Path::new("<std.slice>"))?;
         if path == Path::new("<std.string>") {
             scope.string_intrinsics();
         }
