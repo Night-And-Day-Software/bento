@@ -12,7 +12,7 @@ struct Body {
 }
 impl Body {
     declare pub binary(ref mut self, inst:string, a:int, b:int):int {
-        if inst == "sadd_overflow" || inst == "smul_overflow" || inst == "ssub_overflow" {
+        if inst == "uadd_overflow" || inst == "usub_overflow" || inst == "umul_overflow" || inst == "sadd_overflow" || inst == "smul_overflow" || inst == "ssub_overflow" {
             const v = self.serial
             const flag = v + 1
             self.serial += 2
@@ -21,6 +21,98 @@ impl Body {
             return v
         }
         return self.value("{inst} v{a}, v{b}")
+    }
+    -- Slots retain a canonical sign- or zero-extended representation.
+    declare pub resize(ref mut self, v:int, ty:string, checked:boolean):int {
+        if ty == "char" {
+            const high = self.value("icmp_imm ugt v{v}, 1114111")
+            const offset = self.value("iadd_imm v{v}, -55296")
+            const surrogate = self.value("icmp_imm ult v{offset}, 2048")
+            const invalid = self.value("bor v{high}, v{surrogate}")
+            self.line(" trapnz v{invalid}, int_ovf")
+            return v
+        }
+        const width = bits(ref ty)
+        if width == 64 { return v }
+        const reduced = self.value("ireduce.i{width} v{v}")
+        var extend = "sextend"
+        if unsigned(ref ty) { extend = "uextend" }
+        const full = self.value("{extend}.i64 v{reduced}")
+        if !checked { return full }
+        const changed = self.value("icmp ne v{v}, v{full}")
+        self.line(" trapnz v{changed}, int_ovf")
+        return full
+    }
+    -- Float slots hold IEEE bits. Only operations use floating registers.
+    declare pub unpack(ref mut self, bits:int, ty:ref string):int {
+        if ty == "number" { return self.value("bitcast.f64 v{bits}") }
+        const small = self.value("ireduce.i32 v{bits}")
+        return self.value("bitcast.f32 v{small}")
+    }
+    declare pub pack(ref mut self, v:int, ty:ref string):int {
+        if ty == "number" { return self.value("bitcast.i64 v{v}") }
+        const bits = self.value("bitcast.i32 v{v}")
+        return self.value("uextend.i64 v{bits}")
+    }
+    declare pub math(ref mut self, inst:string, a:int, b:int, ty:ref string, compare:boolean):int {
+        if inst == "ishl" || inst == "sshr" || inst == "ushr" {
+            const width = bits(ref ty)
+            const bad = self.value("icmp_imm uge v{b}, {width}")
+            self.line(" trapnz v{bad}, int_ovf")
+            const count = self.value("ireduce.i32 v{b}")
+            const shifted = self.binary(inst, a, count)
+            return self.resize(shifted, ty.clone(), false)
+        }
+        if inst == "srem" {
+            const width = bits(ref ty)
+            const shift = width - 1
+            const one = self.value("iconst.i64 1")
+            const mask = self.value("ishl_imm v{one}, {shift}")
+            const min = self.value("ineg v{mask}")
+            const low = self.value("icmp eq v{a}, v{min}")
+            const neg = self.value("icmp_imm eq v{b}, -1")
+            const bad = self.value("band v{low}, v{neg}")
+            self.line(" trapnz v{bad}, int_ovf")
+        }
+        if !floating(ref ty) { return self.binary(inst, a, b) }
+        const x = self.unpack(a, ref ty)
+        const y = self.unpack(b, ref ty)
+        const value = self.binary(inst, x, y)
+        if compare { return value }
+        return self.pack(value, ref ty)
+    }
+    declare pub convert(ref mut self, v:int, from:ref string, to:ref string):int {
+        if from == to { return v }
+        if floating(ref from) {
+            const x = self.unpack(v, ref from)
+            if to == "number" {
+                const wide = self.value("fpromote.f64 v{x}")
+                return self.pack(wide, ref to)
+            }
+            if to == "f32" {
+                const abs = self.value("fabs v{x}")
+                const max = self.value("f64const 0x1.fffffep127")
+                const bad = self.value("fcmp gt v{abs}, v{max}")
+                self.line(" trapnz v{bad}, int_ovf")
+                const small = self.value("fdemote.f32 v{x}")
+                return self.pack(small, ref to)
+            }
+            if unsigned(ref to) { return self.value("fcvt_to_uint.i64 v{x}") }
+            return self.value("fcvt_to_sint.i64 v{x}")
+        }
+        if floating(ref to) {
+            var width = "f64"
+            if to == "f32" { width = "f32" }
+            var op = "fcvt_from_sint"
+            if unsigned(ref from) { op = "fcvt_from_uint" }
+            const x = self.value("{op}.{width} v{v}")
+            return self.pack(x, ref to)
+        }
+        if unsigned(ref from) != unsigned(ref to) {
+            const invalid = self.value("icmp_imm slt v{v}, 0")
+            self.line(" trapnz v{invalid}, int_ovf")
+        }
+        return v
     }
     declare pub line(ref mut self, text:string) {
         self.varcode = "{self.varcode}{text}\n"
@@ -41,8 +133,43 @@ impl Body {
     }
 }
 
+declare bits(ty:ref string):int {
+    if ty == "u8" || ty == "i8" { return 8 }
+    if ty == "u16" || ty == "i16" { return 16 }
+    if ty == "u32" || ty == "i32" { return 32 }
+    return 64
+}
+declare unsigned(ty:ref string):boolean {
+    return ty == "char" || ty == "u8" || ty == "u16" || ty == "u32" || ty == "u64" || ty == "usize"
+}
+declare integral(ty:ref string):boolean {
+    return unsigned(ref ty) || ty == "int" || ty == "isize" || ty == "i8" || ty == "i16" || ty == "i32"
+}
+declare floating(ty:ref string):boolean {
+    return ty == "number" || ty == "f32"
+}
+-- The lexer validated a single scalar or one escape.
+declare codepoint(text:ref string):int {
+    const raw = bytes.from_utf8(ref text)
+    const first = raw.get(1) as int
+    if first == 92 {
+        const escaped = raw.get(2) as int
+        if escaped == 110 { return 10 }
+        if escaped == 114 { return 13 }
+        if escaped == 116 { return 9 }
+        if escaped == 48 { return 0 }
+        return escaped
+    }
+    if first < 128 { return first }
+    var scalar = first & 31
+    if raw.len() == 5 { scalar = first & 15 }
+    if raw.len() == 6 { scalar = first & 7 }
+    for j in 2..raw.len() - 1 { scalar = scalar * 64 + ((raw.get(j) as int) & 63) }
+    return scalar
+}
+
 declare scalar(ty:string):boolean {
-    return ty == "int" || ty == "boolean" || ty == "string"
+    return integral(ref ty) || floating(ref ty) || ty == "boolean" || ty == "string"
 }
 declare signature(m:ref semantic.Module, site:int):Result<string,string> {
     const f = m.nodes.borrow(site)
@@ -66,7 +193,39 @@ declare signature(m:ref semantic.Module, site:int):Result<string,string> {
     return Ok("({args}) -> i64")
 }
 
-declare instruction(kind:string):string {
+declare instruction(kind:string, ty:string):string {
+    if floating(ref ty) {
+        if kind == "Binary.Plus" || kind == "AddAssign" { return "fadd" }
+        if kind == "Binary.Minus" || kind == "SubAssign" { return "fsub" }
+        if kind == "Binary.Star" || kind == "MulAssign" { return "fmul" }
+        if kind == "Binary.Slash" || kind == "DivAssign" { return "fdiv" }
+        if kind == "Binary.Equal" { return "fcmp eq" }
+        if kind == "Binary.NotEqual" { return "fcmp ne" }
+        if kind == "Binary.Less" { return "fcmp lt" }
+        if kind == "Binary.Greater" { return "fcmp gt" }
+        if kind == "Binary.Le" { return "fcmp le" }
+        if kind == "Binary.Ge" { return "fcmp ge" }
+        return ""
+    }
+    if kind == "Binary.Amp" { return "band" }
+    if kind == "Binary.Pipe" { return "bor" }
+    if kind == "Binary.Caret" { return "bxor" }
+    if kind == "Binary.Shl" { return "ishl" }
+    if kind == "Binary.Shr" {
+        if unsigned(ref ty) { return "ushr" }
+        return "sshr"
+    }
+    if unsigned(ref ty) {
+        if kind == "Binary.Plus" || kind == "AddAssign" { return "uadd_overflow" }
+        if kind == "Binary.Minus" || kind == "SubAssign" { return "usub_overflow" }
+        if kind == "Binary.Star" || kind == "MulAssign" { return "umul_overflow" }
+        if kind == "Binary.Slash" || kind == "DivAssign" { return "udiv" }
+        if kind == "Binary.Percent" { return "urem" }
+        if kind == "Binary.Less" { return "icmp ult" }
+        if kind == "Binary.Greater" { return "icmp ugt" }
+        if kind == "Binary.Le" { return "icmp ule" }
+        if kind == "Binary.Ge" { return "icmp uge" }
+    }
     if kind == "Binary.Plus" || kind == "AddAssign" { return "sadd_overflow" }
     if kind == "Binary.Minus" || kind == "SubAssign" { return "ssub_overflow" }
     if kind == "Binary.Star" || kind == "MulAssign" { return "smul_overflow" }
@@ -165,7 +324,7 @@ declare lower(m:ref semantic.Module, graph:ref List<mir.Op>, entry:int, imports:
             body.line(" brif v{cond}, block{op.next}, block{op.other}")
             continue
         }
-        if k == "Eval" && n.kind == "Str" { body.line(" jump block{op.next}"); continue }
+        if k == "Eval" && (n.kind == "Str" || n.kind == "Type") { body.line(" jump block{op.next}"); continue }
         if k == "Read" || k == "Init" || k == "Write" || k == "Eval" || k == "Move" || k == "Shared" || k == "Exclusive" {
             if !scalar(ty.clone()) || op.path.len() > 0 { return Err("unsupported scalar {ty} at {n.start}") }
         }
@@ -214,10 +373,11 @@ declare lower(m:ref semantic.Module, graph:ref List<mir.Op>, entry:int, imports:
             const assignment = m.nodes.borrow(op.holder)
             var v = body.load(operand(ref m, assignment.children.get(1)))
             if assignment.kind != "Assign" {
-                const inst = instruction(assignment.kind.clone())
+                const inst = instruction(assignment.kind.clone(), ty.clone())
                 if inst == "" { return Err("unsupported assignment at {n.start}") }
                 const old = body.load(i)
-                v = body.binary(inst, old, v)
+                v = body.math(inst, old, v, ref ty, false)
+                v = body.resize(v, ty.clone(), true)
             }
             if m.modes.get(op.root) != "" {
                 const ptr = body.load(op.root)
@@ -228,23 +388,55 @@ declare lower(m:ref semantic.Module, graph:ref List<mir.Op>, entry:int, imports:
         if k == "Eval" {
             var v = -1
             if n.kind == "Text" {
-                const ptr = body.value("global_value.i64 gv{i}")
+                const ptr = body.value("global_value.i64 gv{i}0")
                 v = body.value("call fn3(v{ptr})")
                 body.line(" trapz v{v}, user1")
             }
-            if n.kind == "Number" { v = body.value("iconst.i64 {n.text}") }
+            if n.kind == "Number" && !floating(ref ty) { v = body.value("iconst.i64 {n.text}") }
+            if (n.kind == "Decimal" || n.kind == "Number") && floating(ref ty) {
+                const addr = body.value("global_value.i64 gv{i}0")
+                const null = body.value("iconst.i64 0")
+                var fn_id = 7
+                if ty == "f32" { fn_id = 8 }
+                const x = body.value("call fn{fn_id}(v{addr}, v{null})")
+                v = body.pack(x, ref ty)
+            }
+            if n.kind == "Char" {
+                const point = codepoint(ref n.text)
+                v = body.value("iconst.i64 {point}")
+            }
             if n.kind == "True" { v = body.value("iconst.i64 1") }
             if n.kind == "False" { v = body.value("iconst.i64 0") }
             if n.kind == "Unary.Minus" {
                 const zero = body.value("iconst.i64 0")
                 const operand = body.load(n.children.get(0))
-                v = body.binary("ssub_overflow", zero, operand)
+                if floating(ref ty) {
+                    const x = body.unpack(operand, ref ty)
+                    const neg = body.value("fneg v{x}")
+                    v = body.pack(neg, ref ty)
+                } else {
+                    const arg = m.nodes.borrow(n.children.get(0))
+                    if arg.kind == "Number" && arg.text == "9223372036854775808" { v = operand }
+                    else { v = body.binary("ssub_overflow", zero, operand) }
+                }
+            }
+            if n.kind == "Unary.Tilde" {
+                const arg = body.load(n.children.get(0))
+                const inverted = body.value("bnot v{arg}")
+                v = body.resize(inverted, ty.clone(), false)
             }
             if n.kind == "Unary.Bang" {
                 const operand = body.load(n.children.get(0))
                 v = body.value("bxor_imm v{operand}, 1")
             }
-            const inst = instruction(n.kind.clone())
+            var input = ""
+            if n.children.len() > 0 { input = m.types.get(n.children.get(0)) }
+            if n.kind == "Binary.As" {
+                if !scalar(input.clone()) || !scalar(ty.clone()) { return Err("unsupported conversion at {n.start}") }
+                const raw = body.load(n.children.get(0))
+                v = body.convert(raw, ref input, ref ty)
+            }
+            const inst = instruction(n.kind.clone(), input.clone())
             if inst != "" {
                 const a = body.load(n.children.get(0))
                 const b = body.load(n.children.get(1))
@@ -257,10 +449,11 @@ declare lower(m:ref semantic.Module, graph:ref List<mir.Op>, entry:int, imports:
                     const right = m.nodes.borrow(n.children.get(1))
                     if left.kind == "Text" || left.kind == "Call" { body.line(" call fn4(v{a})") }
                     if right.kind == "Text" || right.kind == "Call" { body.line(" call fn4(v{b})") }
-                } else { v = body.binary(inst, a, b) }
+                } else { v = body.math(inst, a, b, ref input, ty == "boolean") }
                 if ty == "boolean" { v = body.value("uextend.i64 v{v}") }
             }
             if v < 0 { return Err("unsupported expression {n.kind} at {n.start}") }
+            if n.kind != "Number" { v = body.resize(v, ty.clone(), true) }
             body.save(i, v)
             handled = true
         }
@@ -284,12 +477,26 @@ declare lower(m:ref semantic.Module, graph:ref List<mir.Op>, entry:int, imports:
                     else {
                         if method != "println" && method != "$println" { return Err("unsupported builtin {method} at {n.start}") }
                         const input = m.types.get(arg)
-                        if input == "int" { body.line(" call fn2(v{v})") }
+                        if input == "char" || input == "boolean" {
+                            if input == "char" { body.line(" call fn9(v{v})") }
+                            else {
+                                const yes = body.value("global_value.i64 gv0")
+                                const no = body.value("global_value.i64 gv1")
+                                const text = body.value("select v{v}, v{yes}, v{no}")
+                                body.value("call fn5(v{text})")
+                            }
+                        } else { if integral(ref input) {
+                            if unsigned(ref input) {
+                                body.line(" call fn1(v{v})")
+                                const lf = body.value("iconst.i32 10")
+                                body.value("call fn0(v{lf})")
+                            } else { body.line(" call fn2(v{v})") }
+                        }
                         else {
                             if input != "string" { return Err("unsupported print type {input}") }
                             body.value("call fn5(v{v})")
                             if value.kind == "Text" || value.kind == "Call" { body.line(" call fn4(v{v})") }
-                        }
+                        } }
                     }
                 }
             } else {
@@ -314,6 +521,45 @@ declare lower(m:ref semantic.Module, graph:ref List<mir.Op>, entry:int, imports:
     return Ok(body.varcode)
 }
 
+-- Build the four UTF-8 output paths once per object.
+declare char_writer():string {
+    var writer = Body { varcode:"function %write_char(i64) {{\n sig0 = (i32) -> i32\n fn0 = u0:0 sig0\nblock0(v0: i64):\n"; serial:1 }
+    var limit = 128
+    for size in 1..5 {
+        const block = size + 4
+        if size < 4 {
+            const fits = writer.value("icmp_imm ult v0, {limit}")
+            writer.line(" brif v{fits}, block{block}, block{size}")
+            if size == 1 { limit = 2048 } else { limit = 65536 }
+        } else { writer.line(" jump block{block}") }
+        writer.line("block{block}:")
+        var remaining = size
+        while remaining > 0 {
+            remaining -= 1
+            const shift = remaining * 6
+            var byte = writer.value("ushr_imm v0, {shift}")
+            if size > 1 {
+                var prefix = 128
+                if remaining + 1 == size {
+                    if size == 2 { prefix = 192 }
+                    if size == 3 { prefix = 224 }
+                    if size == 4 { prefix = 240 }
+                } else { byte = writer.value("band_imm v{byte}, 63") }
+                byte = writer.value("bor_imm v{byte}, {prefix}")
+            }
+            const arg = writer.value("ireduce.i32 v{byte}")
+            writer.value("call fn0(v{arg})")
+        }
+        writer.line(" jump block9")
+        if size < 4 { writer.line("block{size}:") }
+    }
+    writer.line("block9:")
+    const lf = writer.value("iconst.i32 10")
+    writer.value("call fn0(v{lf})")
+    writer.line(" return\n}}")
+    return writer.varcode
+}
+
 declare populate(m:ref semantic.Module, graph:ref List<mir.Op>, h:int):Result<boolean,string> {
     if clif.symbol(h, "putchar", "(i32) -> i32", 1) != 0 { return Err(clif.error()) }
     if clif.symbol(h, "kd_digits", "(i64)", 0) != 1 { return Err(clif.error()) }
@@ -330,15 +576,29 @@ declare populate(m:ref semantic.Module, graph:ref List<mir.Op>, h:int):Result<bo
     imports = "{imports} sig3 = (i64) -> i64\n fn3 = u0:3 sig3\n fn4 = u0:4 sig1\n sig5 = (i64) -> i32\n fn5 = u0:5 sig5\n"
     if clif.symbol(h, "strcmp", "(i64, i64) -> i32", 1) != 6 { return Err(clif.error()) }
     imports = "{imports} sig6 = (i64, i64) -> i32\n fn6 = u0:6 sig6\n"
+    if clif.symbol(h, "strtod", "(i64, i64) -> f64", 1) != 7 { return Err(clif.error()) }
+    if clif.symbol(h, "strtof", "(i64, i64) -> f32", 1) != 8 { return Err(clif.error()) }
+    imports = "{imports} sig7 = (i64, i64) -> f64\n fn7 = u0:7 sig7\n sig8 = (i64, i64) -> f32\n fn8 = u0:8 sig8\n"
+    if clif.symbol(h, "kd_char", "(i64)", 0) != 9 { return Err(clif.error()) }
+    if clif.define(h, 9, char_writer()) < 0 { return Err(clif.error()) }
+    if clif.data(h, "kd_true", "true") != 0 || clif.data(h, "kd_false", "false") != 1 { return Err(clif.error()) }
+    imports = "{imports} fn9 = u0:9 sig1\n gv0 = symbol u1:0\n gv1 = symbol u1:1\n"
     for j in 0..m.nodes.len() {
         const literal = m.nodes.borrow(j)
+        const ty = m.types.get(j)
+        if (literal.kind == "Decimal" || literal.kind == "Number") && floating(ref ty) {
+            const addr = clif.data(h, "float_{j}", literal.text.clone())
+            if addr < 0 { return Err(clif.error()) }
+            imports = "{imports} gv{j}0 = symbol u1:{addr}\n"
+            continue
+        }
         if literal.kind != "Text" { continue }
         const raw = bytes.from_utf8(ref literal.text)
         if literal.children.len() != 0 || raw.len() < 2 { return Err("unsupported interpolation at {literal.start}") }
         for pos in 0..raw.len() { if raw.get(pos) == 92 { return Err("unsupported string escape at {literal.start}") } }
         const data = clif.data(h, "str_{j}", ast.slice(ref raw, 1, raw.len() - 1))
         if data < 0 { return Err(clif.error()) }
-        imports = "{imports} gv{j} = symbol u1:{data}\n"
+        imports = "{imports} gv{j}0 = symbol u1:{data}\n"
     }
     var ids = List<int>.new()
     for i in 0..m.nodes.len() { ids.push(-1) }

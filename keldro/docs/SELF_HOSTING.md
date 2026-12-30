@@ -62,3 +62,7 @@ then compares stdout and success status against Rust-built references.
 If Valgrind is on PATH, the harness checks each independently generated
 program for invalid accesses and leaks. The driver itself does not launch
 the Rust compiler. This harness still supplies the link step.
+
+The numeric fixtures cover signed and unsigned widths, shifts, floating
+arithmetic, conversions, booleans and Unicode output. The native harness
+also compares terminating signals for invalid casts, overflow and shifts.

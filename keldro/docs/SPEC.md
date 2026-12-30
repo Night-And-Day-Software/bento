@@ -1435,3 +1435,15 @@ Guarded cleanup frees only live storage and resets the slot to zero. The
 current emitter supports a subset of scalar functions, branches, loops,
 references, calls and string operations. Unsupported instructions must be
 diagnosed before object emission. This private layout is not a stable ABI.
+
+Integer slots hold sign- or zero-extended values. Checked narrowing reduces
+to the target width and traps if extending back would change the value.
+Shift counts are checked against the declared width before the operation.
+Character casts reject surrogate code points and values above U+10FFFF.
+The output helper encodes a valid scalar as one to four UTF-8 bytes.
+
+The standalone emitter stores IEEE binary32 and binary64 bit patterns in
+integer slots. Arithmetic and comparisons unpack them into floating-point
+registers. Float literals currently use the host C library's strtof and
+strtod under the default C locale. Floating-point formatting, remainder
+and 128-bit integers are still outside this native subset.

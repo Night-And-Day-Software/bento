@@ -27,3 +27,20 @@ if KELDRO_SOURCE="$work/reject.b" KELDRO_OBJECT="$work/reject.o" "$work/driver" 
 fi
 grep -q 'unsupported' "$work/log"
 test ! -e "$work/reject.o"
+
+# The Rust and Keldro versions must both trap, including at narrower widths.
+for statement in 'var x:u8 = 255; x += 1' 'const x:int = -1; const y = x as u32' 'const x:i16 = 128; const y = x as i8' 'const x:u8 = 1; const y = x << 8' 'const n = 55296; const y = n as char'; do
+    base=$(mktemp -d "$work/trap.XXXXXX")/program
+    printf 'declare main() { %s }\n' "$statement" > "$base.b"
+    target/debug/keldro build "$base.b" -o "$base.rust"
+    KELDRO_OBJECT="$base.o" KELDRO_SOURCE="$base.b" "$work/driver"
+    "${CC:-cc}" "$base.o" -o "$base.native"
+    python3 - "$base" <<'PY'
+import subprocess
+import sys
+
+codes = [subprocess.run([sys.argv[1] + suffix]).returncode for suffix in (".rust", ".native")]
+if codes[0] >= 0 or codes[0] != codes[1]:
+    raise SystemExit(f"trap mismatch {codes}")
+PY
+done
