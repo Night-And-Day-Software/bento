@@ -206,7 +206,7 @@ declare flatten(m:ref semantic.Module, ty:string, leaves:ref mut List<layout.Fie
     }
     if container.heap(ty.clone()) {
         const part = container.slot(ty.clone(), 1)
-        if !scalar(part.0.clone()) || part.1 != "" { return Err("unsupported heap element {ty}") }
+        if part.1 != "" { return Err("unsupported heap element {ty}") }
         leaves.push(layout.Field { name:"data"; ty:"usize" })
         leaves.push(layout.Field { name:"size"; ty:"usize" })
         leaves.push(layout.Field { name:"heap"; ty:ty })
@@ -429,6 +429,155 @@ declare operand(m:ref semantic.Module, i:int):int {
     const node = m.nodes.borrow(i)
     if node.kind == "Unary.Move" || node.kind == "Unary.Ref" || node.kind == "Unary.Mut" { return node.children.get(0) }
     return i
+}
+
+declare clear_elements(m:ref semantic.Module, body:ref mut Body, ids:ref List<int>, fresh:ref mut int, descriptor:int, ty:string, depth:int):Result<boolean,string> {
+    if scalar(ty.clone()) {
+        var flag = 0
+        if ty == "string" { flag = 1 }
+        const strings = body.value("iconst.i64 {flag}")
+        body.line(" call fn19(v{descriptor}, v{strings})")
+        return Ok(true)
+    }
+    const fields = shape(ref m, ty.clone())?
+    const width = fields.len() * 8
+    const header = fresh
+    const visit = fresh + 1
+    const done = fresh + 2
+    fresh += 3
+    body.line(" jump block{header}")
+    body.line("block{header}:")
+    const len = body.value("load.i64 v{descriptor}+8")
+    body.line(" brif v{len}, block{visit}, block{done}")
+    body.line("block{visit}:")
+    const last = body.value("iadd_imm v{len}, -1")
+    body.line(" store v{last}, v{descriptor}+8")
+    const data = body.value("load.i64 v{descriptor}")
+    const delta = body.value("imul_imm v{last}, {width}")
+    const ptr = body.value("iadd v{data}, v{delta}")
+    release_value(ref m, ref mut body, ref ids, ref mut fresh, ptr, ty, depth)?
+    body.line(" jump block{header}")
+    body.line("block{done}:")
+    return Ok(true)
+}
+
+declare release_value(m:ref semantic.Module, body:ref mut Body, ids:ref List<int>, fresh:ref mut int, ptr:int, target:string, depth:int):Result<boolean,string> {
+    if depth > 32 { return Err("unsupported recursive heap cleanup {target}") }
+    const fields = shape(ref m, target)?
+    const zero = body.value("iconst.i64 0")
+    var j = fields.len()
+    while j > 0 {
+        j -= 1
+        const field = fields.borrow(j)
+        const offset = j * 8
+        if field.name == "heap" {
+            const start_offset = offset - 16
+            const descriptor = body.value("iadd_imm v{ptr}, {start_offset}")
+            const part = container.slot(field.ty.clone(), 1)
+            clear_elements(ref m, ref mut body, ref ids, ref mut fresh, descriptor, part.0, depth + 1)?
+            const data = body.value("load.i64 v{descriptor}")
+            body.line(" call fn4(v{data})")
+            body.line(" store v{zero}, v{descriptor}")
+            body.line(" store v{zero}, v{descriptor}+16")
+            continue
+        }
+        if field.name == "drop" {
+            const method = mir.destructor(ref m, field.ty.clone())
+            const callee = ids.get(method)
+            if callee < 0 { return Err("missing destructor for {field.ty}") }
+            const parts = shape(ref m, field.ty.clone())?
+            const base = (j + 1 - parts.len()) * 8
+            const live = body.value("load.i64 v{ptr}+{offset}")
+            const invoke = fresh
+            const resume = fresh + 1
+            fresh += 2
+            body.line(" brif v{live}, block{invoke}, block{resume}")
+            body.line("block{invoke}:")
+            body.line(" store v{zero}, v{ptr}+{offset}")
+            const receiver = body.value("iadd_imm v{ptr}, {base}")
+            body.line(" call fn{callee}(v{receiver})")
+            body.line(" jump block{resume}")
+            body.line("block{resume}:")
+            continue
+        }
+        if field.ty != "string" { continue }
+        const old = body.value("load.i64 v{ptr}+{offset}")
+        body.line(" call fn4(v{old})")
+        body.line(" store v{zero}, v{ptr}+{offset}")
+    }
+    return Ok(true)
+}
+
+declare append_element(m:ref semantic.Module, body:ref mut Body, descriptor:int, value:int, ty:string):Result<boolean,string> {
+    const parts = shape(ref m, ty.clone())?
+    const width = parts.len() * 8
+    const stride = body.value("iconst.i64 {width}")
+    const dst = body.value("call fn17(v{descriptor}, v{stride})")
+    if scalar(ty.clone()) { body.line(" store v{value}, v{dst}") }
+    else { body.transfer(dst, value, parts.len()) }
+    return Ok(true)
+}
+
+declare copy_value(m:ref semantic.Module, body:ref mut Body, src:int, ty:string, fresh:ref mut int, depth:int):Result<int,string> {
+    if depth > 32 { return Err("unsupported recursive clone {ty}") }
+    if ty == "string" {
+        const copy = body.value("call fn3(v{src})")
+        body.line(" trapz v{copy}, user1")
+        return Ok(copy)
+    }
+    if scalar(ty.clone()) { return Ok(src) }
+    const fields = shape(ref m, ty.clone())?
+    const dst = body.storage(fields.len())
+    body.transfer(dst, src, fields.len())
+    for j in 0..fields.len() {
+        const field = fields.borrow(j)
+        if field.name == "drop" { return Err("cannot clone destructor owner {ty}") }
+        if field.name == "heap" {
+            const base = (j - 2) * 8
+            const source = body.value("iadd_imm v{src}, {base}")
+            const descriptor = body.value("iadd_imm v{dst}, {base}")
+            const part = container.slot(field.ty.clone(), 1)
+            const parts = shape(ref m, part.0.clone())?
+            const width = parts.len() * 8
+            const stride = body.value("iconst.i64 {width}")
+            const zero = body.value("iconst.i64 0")
+            body.line(" store v{zero}, v{descriptor}")
+            body.line(" store v{zero}, v{descriptor}+8")
+            body.line(" store v{zero}, v{descriptor}+16")
+            const len = body.value("load.i64 v{source}+8")
+            const header = fresh
+            const visit = fresh + 1
+            const done = fresh + 2
+            fresh += 3
+            body.line(" jump block{header}")
+            body.line("block{header}:")
+            const pos = body.value("load.i64 v{descriptor}+8")
+            const more = body.value("icmp ult v{pos}, v{len}")
+            body.line(" brif v{more}, block{visit}, block{done}")
+            body.line("block{visit}:")
+            var element = body.value("call fn18(v{source}, v{pos}, v{stride})")
+            if scalar(part.0.clone()) { element = body.value("load.i64 v{element}") }
+            const copy = copy_value(ref m, ref mut body, element, part.0.clone(), ref mut fresh, depth + 1)?
+            append_element(ref m, ref mut body, descriptor, copy, part.0.clone())?
+            body.line(" jump block{header}")
+            body.line("block{done}:")
+            continue
+        }
+        if field.ty != "string" { continue }
+        const offset = j * 8
+        const value = body.value("load.i64 v{src}+{offset}")
+        const duplicate = fresh
+        const done = fresh + 1
+        fresh += 2
+        body.line(" brif v{value}, block{duplicate}, block{done}")
+        body.line("block{duplicate}:")
+        const copy = body.value("call fn3(v{value})")
+        body.line(" trapz v{copy}, user1")
+        body.line(" store v{copy}, v{dst}+{offset}")
+        body.line(" jump block{done}")
+        body.line("block{done}:")
+    }
+    return Ok(dst)
 }
 
 declare lower(m:ref semantic.Module, graph:ref List<mir.Op>, entry:int, imports:ref string, ids:ref List<int>):Result<string,string> {
@@ -700,10 +849,8 @@ declare lower(m:ref semantic.Module, graph:ref List<mir.Op>, entry:int, imports:
             continue
         }
         if k == "CopyElement" {
-            if ty != "string" { return Err("unsupported element copy {ty}") }
             const src = body.load(i)
-            const copy = body.value("call fn3(v{src})")
-            body.line(" trapz v{copy}, user1")
+            const copy = copy_value(ref m, ref mut body, src, ty.clone(), ref mut fresh, 0)?
             body.save(i, copy)
             body.line(" jump block{op.next}")
             continue
@@ -864,17 +1011,29 @@ declare lower(m:ref semantic.Module, graph:ref List<mir.Op>, entry:int, imports:
             if op.path.len() != 0 || !container.heap(m.types.get(op.root)) { return Err("unsupported nested list index at {n.start}") }
             const descriptor = body.load(op.root)
             const subscript = body.load(n.children.get(1))
-            address = body.value("call fn18(v{descriptor}, v{subscript})")
+            const parts = shape(ref m, ty.clone())?
+            const width = parts.len() * 8
+            const stride = body.value("iconst.i64 {width}")
+            address = body.value("call fn18(v{descriptor}, v{subscript}, v{stride})")
         }
-        if (k == "Call" || (k == "Eval" && n.kind == "Array")) && container.heap(ty.clone()) && m.targets.get(i) < 0 {
-            var first = 0
-            if k == "Call" {
-                const head = m.nodes.borrow(n.children.get(0))
-                if head.kind != "Field" { return Err("unsupported container constructor at {n.start}") }
+        var constructing = k == "Eval" && n.kind == "Array"
+        if k == "Call" && m.targets.get(i) < 0 {
+            const head = m.nodes.borrow(n.children.get(0))
+            if head.kind == "Field" {
                 const member = m.nodes.borrow(head.children.get(1))
-                if member.text != "new" { return Err("unsupported container method {member.text}") }
-                first = 1
+                if member.text == "clone" {
+                    const src = body.load(head.children.get(0))
+                    const copy = copy_value(ref m, ref mut body, src, ty.clone(), ref mut fresh, 0)?
+                    body.save(i, copy)
+                    body.line(" jump block{op.next}")
+                    continue
+                }
+                constructing = member.text == "new"
             }
+        }
+        if constructing && container.heap(ty.clone()) {
+            var first = 0
+            if k == "Call" { first = 1 }
             shape(ref m, ty.clone())?
             const descriptor = body.storage(3)
             const zero = body.value("iconst.i64 0")
@@ -883,7 +1042,7 @@ declare lower(m:ref semantic.Module, graph:ref List<mir.Op>, entry:int, imports:
             body.line(" store v{zero}, v{descriptor}+16")
             for j in first..n.children.len() {
                 const value = body.load(operand(ref m, n.children.get(j)))
-                body.value("call fn17(v{descriptor}, v{value})")
+                append_element(ref m, ref mut body, descriptor, value, m.types.get(n.children.get(j)))?
             }
             body.save(i, descriptor)
             body.line(" jump block{op.next}")
@@ -1016,50 +1175,7 @@ declare lower(m:ref semantic.Module, graph:ref List<mir.Op>, entry:int, imports:
                 var target = m.types.get(slot)
                 var ptr = body.load(slot)
                 if address >= 0 { target = ty.clone(); ptr = address }
-                const fields = shape(ref m, target)?
-                const zero = body.value("iconst.i64 0")
-                var j = fields.len()
-                while j > 0 {
-                    j -= 1
-                    const field = fields.borrow(j)
-                    const offset = j * 8
-                    if field.name == "heap" {
-                        const start_offset = offset - 16
-                        const descriptor = body.value("iadd_imm v{ptr}, {start_offset}")
-                        const part = container.slot(field.ty.clone(), 1)
-                        var strings = zero
-                        if part.0 == "string" { strings = body.value("iconst.i64 1") }
-                        body.line(" call fn19(v{descriptor}, v{strings})")
-                        const data = body.value("load.i64 v{descriptor}")
-                        body.line(" call fn4(v{data})")
-                        body.line(" store v{zero}, v{descriptor}")
-                        body.line(" store v{zero}, v{descriptor}+16")
-                        continue
-                    }
-                    if field.name == "drop" {
-                        const method = mir.destructor(ref m, field.ty.clone())
-                        const callee = ids.get(method)
-                        if callee < 0 { return Err("missing destructor for {field.ty}") }
-                        const parts = shape(ref m, field.ty.clone())?
-                        const base = (j + 1 - parts.len()) * 8
-                        const live = body.value("load.i64 v{ptr}+{offset}")
-                        const invoke = fresh
-                        const resume = fresh + 1
-                        fresh += 2
-                        body.line(" brif v{live}, block{invoke}, block{resume}")
-                        body.line("block{invoke}:")
-                        body.line(" store v{zero}, v{ptr}+{offset}")
-                        const receiver = body.value("iadd_imm v{ptr}, {base}")
-                        body.line(" call fn{callee}(v{receiver})")
-                        body.line(" jump block{resume}")
-                        body.line("block{resume}:")
-                        continue
-                    }
-                    if field.ty != "string" { continue }
-                    const old = body.value("load.i64 v{ptr}+{offset}")
-                    body.line(" call fn4(v{old})")
-                    body.line(" store v{zero}, v{ptr}+{offset}")
-                }
+                release_value(ref m, ref mut body, ref ids, ref mut fresh, ptr, target, 0)?
                 body.line(" jump block{op.next}")
                 continue
             }
@@ -1253,8 +1369,11 @@ declare lower(m:ref semantic.Module, graph:ref List<mir.Op>, entry:int, imports:
                     const owner = m.types.get(base)
                     const part = container.slot(owner.clone(), 1)
                     const list = container.family(owner.clone()) == "List"
+                    const parts = shape(ref m, part.0.clone())?
+                    const width = parts.len() * 8
+                    const stride = body.value("iconst.i64 {width}")
                     if method == "pop" {
-                        const dst = body.storage(2)
+                        const dst = body.storage(1 + parts.len())
                         const len = body.value("load.i64 v{descriptor}+8")
                         const some = fresh
                         const none = fresh + 1
@@ -1265,15 +1384,18 @@ declare lower(m:ref semantic.Module, graph:ref List<mir.Op>, entry:int, imports:
                         body.line("block{none}:")
                         const tag = body.value("iconst.i64 1")
                         body.line(" store v{tag}, v{dst}")
-                        body.line(" store v{zero}, v{dst}+8")
+                        for word in 0..parts.len() {
+                            const delta = (word + 1) * 8
+                            body.line(" store v{zero}, v{dst}+{delta}")
+                        }
                         body.line(" jump block{done}")
                         body.line("block{some}:")
                         const last = body.value("iadd_imm v{len}, -1")
-                        const ptr = body.value("call fn18(v{descriptor}, v{last})")
-                        const value = body.value("load.i64 v{ptr}")
+                        const ptr = body.value("call fn18(v{descriptor}, v{last}, v{stride})")
+                        const payload = body.value("iadd_imm v{dst}, 8")
+                        body.transfer(payload, ptr, parts.len())
                         body.line(" store v{last}, v{descriptor}+8")
                         body.line(" store v{zero}, v{dst}")
-                        body.line(" store v{value}, v{dst}+8")
                         body.line(" jump block{done}")
                         body.line("block{done}:")
                         body.save(i, dst)
@@ -1288,75 +1410,66 @@ declare lower(m:ref semantic.Module, graph:ref List<mir.Op>, entry:int, imports:
                         }
                         body.save(i, len)
                     } else { if method == "clear" {
-                        var flag = 0
-                        if part.0 == "string" { flag = 1 }
-                        const strings = body.value("iconst.i64 {flag}")
-                        body.line(" call fn19(v{descriptor}, v{strings})")
+                        clear_elements(ref m, ref mut body, ref ids, ref mut fresh, descriptor, part.0.clone(), 0)?
                     } else { if method == "push" {
                         const value = body.load(operand(ref m, n.children.get(1)))
-                        body.value("call fn17(v{descriptor}, v{value})")
+                        append_element(ref m, ref mut body, descriptor, value, part.0.clone())?
                     } else {
                         var subscript = -1
                         if list { subscript = body.load(n.children.get(1)) }
                         else { subscript = body.value("iconst.i64 0") }
-                        const ptr = body.value("call fn18(v{descriptor}, v{subscript})")
+                        const ptr = body.value("call fn18(v{descriptor}, v{subscript}, v{stride})")
                         if method == "borrow" || method == "borrow_mut" { body.save(i, ptr) }
                         else { if method == "set" {
                             const value = body.load(operand(ref m, n.children.get(n.children.len() - 1)))
-                            if part.0 == "string" {
-                                const old = body.value("load.i64 v{ptr}")
-                                body.line(" call fn4(v{old})")
-                            }
-                            body.line(" store v{value}, v{ptr}")
+                            release_value(ref m, ref mut body, ref ids, ref mut fresh, ptr, part.0.clone(), 0)?
+                            if scalar(part.0.clone()) { body.line(" store v{value}, v{ptr}") }
+                            else { body.transfer(ptr, value, parts.len()) }
                         } else {
                             if method != "get" && method != "into_inner" { return Err("unsupported container method {method}") }
-                            var value = body.value("load.i64 v{ptr}")
-                            if method == "into_inner" { body.line(" call fn4(v{ptr})") }
-                            else { if part.0 == "string" {
-                                value = body.value("call fn3(v{value})")
-                                body.line(" trapz v{value}, user1")
-                            } }
+                            var value = ptr
+                            if scalar(part.0.clone()) { value = body.value("load.i64 v{ptr}") }
+                            if method == "into_inner" {
+                                if !scalar(part.0.clone()) {
+                                    value = body.storage(parts.len())
+                                    body.transfer(value, ptr, parts.len())
+                                }
+                                body.line(" call fn4(v{ptr})")
+                            } else { value = copy_value(ref m, ref mut body, value, part.0.clone(), ref mut fresh, 0)? }
                             body.save(i, value)
                         } }
                     } } }
                     body.line(" jump block{op.next}")
                     continue
                 }
-                if method == "clone" && ty == "string" && head.kind == "Field" {
-                    const v = body.load(head.children.get(0))
-                    const copy = body.value("call fn3(v{v})")
-                    body.line(" trapz v{copy}, user1")
-                    body.save(i, copy)
-                } else {
-                    if n.children.len() != 2 { return Err("unsupported builtin {method} at {n.start}") }
-                    const arg = n.children.get(1)
-                    const value = m.nodes.borrow(arg)
-                    const v = body.load(arg)
-                    if method == "new" && ty == "string" && value.kind == "Text" { body.save(i, v) }
-                    else {
-                        if method != "println" && method != "$println" { return Err("unsupported builtin {method} at {n.start}") }
-                        const input = m.types.get(arg)
-                        if input == "char" || input == "boolean" {
-                            if input == "char" { body.line(" call fn9(v{v})") }
-                            else {
-                                const yes = body.value("global_value.i64 gv0")
-                                const no = body.value("global_value.i64 gv1")
-                                const text = body.value("select v{v}, v{yes}, v{no}")
-                                body.value("call fn5(v{text})")
-                            }
-                        } else { if integral(ref input) {
-                            if unsigned(ref input) {
-                                body.line(" call fn1(v{v})")
-                                const lf = body.value("iconst.i32 10")
-                                body.value("call fn0(v{lf})")
-                            } else { body.line(" call fn2(v{v})") }
-                        }
+                if n.children.len() != 2 { return Err("unsupported builtin {method} at {n.start}") }
+                const arg = n.children.get(1)
+                const value = m.nodes.borrow(arg)
+                const v = body.load(arg)
+                if method == "new" && ty == "string" && value.kind == "Text" { body.save(i, v) }
+                else {
+                    if method != "println" && method != "$println" { return Err("unsupported builtin {method} at {n.start}") }
+                    const input = m.types.get(arg)
+                    if input == "char" || input == "boolean" {
+                        if input == "char" { body.line(" call fn9(v{v})") }
                         else {
-                            if input != "string" { return Err("unsupported print type {input}") }
-                            body.value("call fn5(v{v})")
-                            if value.kind == "Text" || value.kind == "Call" { body.line(" call fn4(v{v})") }
-                        } }
+                            const yes = body.value("global_value.i64 gv0")
+                            const no = body.value("global_value.i64 gv1")
+                            const text = body.value("select v{v}, v{yes}, v{no}")
+                            body.value("call fn5(v{text})")
+                        }
+                    } else { if integral(ref input) {
+                        if unsigned(ref input) {
+                            body.line(" call fn1(v{v})")
+                            const lf = body.value("iconst.i32 10")
+                            body.value("call fn0(v{lf})")
+                        } else { body.line(" call fn2(v{v})") }
                     }
+                    else {
+                        if input != "string" { return Err("unsupported print type {input}") }
+                        body.value("call fn5(v{v})")
+                        if value.kind == "Text" || value.kind == "Call" { body.line(" call fn4(v{v})") }
+                    } }
                 }
             } else {
                 const callee = ids.get(target)
@@ -1473,10 +1586,10 @@ declare populate(m:ref semantic.Module, graph:ref List<mir.Op>, h:int):Result<bo
     imports = "{imports} fn13 = u0:13 sig3\n sig14 = (i64, i64, i64) -> i64\n fn14 = u0:14 sig14\n fn15 = u0:15 sig14\n"
     if clif.symbol(h, "realloc", "(i64, i64) -> i64", 1) != 16 { return Err(clif.error()) }
     if clif.symbol(h, "kd_append", "(i64, i64) -> i64", 0) != 17 { return Err(clif.error()) }
-    if clif.symbol(h, "kd_element", "(i64, i64) -> i64", 0) != 18 { return Err(clif.error()) }
+    if clif.symbol(h, "kd_element", "(i64, i64, i64) -> i64", 0) != 18 { return Err(clif.error()) }
     if clif.symbol(h, "kd_clear", "(i64, i64)", 0) != 19 { return Err(clif.error()) }
     if clif.define(h, 17, heap.append()) < 0 || clif.define(h, 18, heap.element()) < 0 || clif.define(h, 19, heap.clear()) < 0 { return Err(clif.error()) }
-    imports = "{imports} sig16 = (i64, i64) -> i64\n fn16 = u0:16 sig16\n fn17 = u0:17 sig16\n fn18 = u0:18 sig16\n sig19 = (i64, i64)\n fn19 = u0:19 sig19\n"
+    imports = "{imports} sig16 = (i64, i64) -> i64\n fn16 = u0:16 sig16\n fn17 = u0:17 sig16\n fn18 = u0:18 sig14\n sig19 = (i64, i64)\n fn19 = u0:19 sig19\n"
     for j in 0..m.nodes.len() {
         const literal = m.nodes.borrow(j)
         const global_id = j + 4

@@ -353,3 +353,8 @@
 
 - The heap checkpoint passed 25 successful native programs under Valgrind and eight failure comparisons. Added tagged user enums, Option, Result, match bindings, wildcard cleanup, propagation with distinct success layouts and List.pop. Focused native runs for tags.b, pop.b and examples/generics.b matched Rust under Valgrind. The generics example exercises concrete trait dispatch, generic records and enums and two identity specializations.
 - Current full verification began during tagged-value work. Next extend heap element storage to arbitrary aggregates and test destruction, replacement and cloning. Borrowed enum payloads, function values and closures remain open.
+
+### Step 7 aggregate containers after 1aee076
+
+- Extended heap descriptors with type-specific strides, recursive release and deep clone of records and containers. Focused Valgrind runs matched heap_aggregates.b, deep_clone.b, pop.b, heap_strings.b, containers.b and strings.b. Full verification during tagged-value work passed formatting, 140 Rust tests, 119 Keldro tests in 16 suites, 522 matching and 207 rejected sequences, cleanup comparisons, MVP and all 27 sources then present.
+- Heap code generation limits recursive expansion to 32 levels. Next implement function values and inline capture storage, then run full verification again. Compiler-scale code generation, libraries, linking and independent bootstrap remain open.
