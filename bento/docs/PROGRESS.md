@@ -163,3 +163,9 @@
 - Added [byte buffers](SPEC.md#byte-buffers-and-binary-io) using List<u8> and existing borrowed slices, checked UTF-8 conversion, unsigned 16/32/64-bit endian helpers, binary file operations and length-aware TCP and UDP. Added [native tests](../examples/bytes_tests.b) to the smoke workflow and a compiler diagnostic test for writes during a live slice borrow.
 - On Linux x86-64, workspace formatting, Clippy with warnings denied, 133 Rust tests, 59 Bento tests in 11 separate suites, the spec snippet and whitespace checks passed. The MVP printed 35. The ownership model matched 522 native traces and rejected 207 invalid sequences.
 - Binary writes copy list storage into temporary native buffers. Sockets remain blocking. Native macOS and Windows runs remain unverified locally.
+
+## §19 Socket timeouts, partial reads and datagram senders
+
+- Added [networking APIs](SPEC.md#networking) for per-call read and write timeouts, timed listener acceptance, partial TCP byte reads with explicit EOF, and UDP datagrams with numeric sender addresses and ports. Expanded [loopback tests](../examples/net_tests.b) to cover timeouts, replies, short reads and EOF.
+- On Linux x86-64, formatting, Clippy with warnings denied, 133 Rust tests, all 62 Bento tests across 11 separate suites, the networking snippet, a binary echo variant and whitespace checks passed. The MVP printed 35. The ownership model matched 522 native traces and rejected 207 invalid sequences. Valgrind found no errors or leaks across eight combined network tests and only inherited descriptors remained open.
+- MinGW-w64 compiled the adapter. Native Windows and macOS execution remains unverified locally. DNS and connection establishment still use system defaults. A timeout on one socket call does not impose an overall transfer deadline.

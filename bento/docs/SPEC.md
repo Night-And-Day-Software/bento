@@ -693,7 +693,7 @@ The [runnable example](../examples/stdlib.b) uses these bundled modules. The lar
 | [std.process](../libraries/std/process.b) | `id`, `parent_id`, `run`, `exit_with` |
 | [std.time](../libraries/std/time.b) | `unix_ms`, `monotonic_ms`, `sleep_ms` |
 | [std.bytes](#byte-buffers-and-binary-io) | UTF-8 conversion and unsigned integer encoding |
-| [std.net](#networking) | `resolve`, `TcpListener`, `TcpStream`, `UdpSocket` |
+| [std.net](#networking) | `resolve`, `TcpListener`, `TcpStream`, `UdpSocket`, `Datagram` |
 | [std.fs](../libraries/std/fs.b) | `read_bytes`, `write_bytes`, `append_bytes`, `read_to_string`, `write`, `append`, `exists`, `create_dir`, `remove_dir`, `remove_file`, `move_file` |
 | [std.path](../libraries/std/path.b) | `join`, `is_absolute`, `parent`, `file_name`, `extension` |
 | [std.fmt](#string-interpolation-and-formatting) | `format`, `to_string` |
@@ -794,7 +794,11 @@ declare main() {
 - `net.resolve(ref host)` returns the first numeric address as `Result<string,string>`. Connect and bind also accept hostnames, IPv4 and IPv6 literals. Ports range from 0 through 65535. Bind to 0 to request an available port.
 - `net.TcpListener.bind(ref host, port)`, `listener.accept()`, `net.TcpStream.connect(ref host, port)` and `net.UdpSocket.bind(ref host, port)` return owners. Check `is_open()` before use. Failure produces a closed owner because enum payloads cannot hold custom destructors. `local_port()` returns -1 on failure. Moving transfers responsibility for closing the socket. Cloning a socket or a record containing one is a compile error. The listener's raw handle is borrowed and must never be closed by the caller.
 - `stream.write_all(ref text)` returns a boolean and may send a prefix on failure. `stream.read_exact(bytes)` blocks for the requested byte count, up to 16 MiB. Early EOF is an error. Choose a byte count ending on a UTF-8 boundary.
-- `socket.send_to(ref host, port, ref text)` sends one datagram of at most 65507 bytes and returns a boolean. `socket.recv()` receives one datagram without its sender address. Both read APIs return `Result<string,string>` and reject embedded NUL and invalid UTF-8. Operations are blocking with no application timeout.
+- `socket.send_to(ref host, port, ref text)` sends one datagram of at most 65507 bytes and returns a boolean. `socket.recv()` receives one datagram without its sender address. Both read APIs return `Result<string,string>` and reject embedded NUL and invalid UTF-8. Operations block by default.
+- `stream.read_bytes(limit)` returns `Result<List<u8>,string>` after one receive, with 1 to `limit` bytes or an empty list at EOF. The limit must be 1 through 16777216. A chunk can split a UTF-8 character. Assemble complete messages before decoding.
+- `socket.recv_from()` returns `Result<net.Datagram,string>`. Each packet owns its numeric sender address (`host`), sender port (`port`) and binary payload (`data`). An empty datagram still has a sender. Reply with `socket.send_bytes_to(ref packet.host, packet.port, ref packet.data)`.
+- TCP streams and UDP sockets accept `set_read_timeout(ms)` and `set_write_timeout(ms)`. Both return a boolean. Zero disables the timeout. The range is 0 through 2147483647 milliseconds. Timeouts apply to individual operating system calls. They do not bound DNS resolution, connecting or a whole transfer. A read timeout returns `Err("socket read timed out")`. Exact reads can consume a prefix before failing. Writes return false on failure. On Windows, close the affected stream after a timeout because its state may be indeterminate.
+- `listener.accept_timeout(ms)` waits up to the same maximum for a connection. Zero polls immediately. Timeout, an invalid duration or an accept failure returns a closed stream. Check `is_open()` before use.
 
 ### Files and paths
 
