@@ -92,8 +92,7 @@ int64_t bt_net_port(int64_t fd) {
     return ntohs(((struct sockaddr_in *)&addr)->sin_port);
 }
 
-int32_t bt_net_write(int64_t fd, const char *text) {
-    size_t left = strlen(text);
+int32_t bt_net_write(int64_t fd, const char *text, size_t left) {
     while (left) {
         int n = send((bt_socket)fd, text, left > 65536 ? 65536 : (int)left,
 #ifdef MSG_NOSIGNAL
@@ -109,9 +108,8 @@ int32_t bt_net_write(int64_t fd, const char *text) {
     return 0;
 }
 
-int32_t bt_net_send_to(int64_t fd, const char *host, int64_t port, const char *text) {
+int32_t bt_net_send_to(int64_t fd, const char *host, int64_t port, const char *text, size_t len) {
     struct sockaddr_storage addr;
-    size_t len = strlen(text);
     if (len > 65507 || bt_local((bt_socket)fd, &addr)) return -1;
     struct addrinfo *list = bt_addresses(host, port, SOCK_DGRAM, addr.ss_family);
     if (!list) return -1;
@@ -120,23 +118,18 @@ int32_t bt_net_send_to(int64_t fd, const char *host, int64_t port, const char *t
     return n == (int)len ? 0 : -1;
 }
 
-char *bt_net_read(int64_t fd, int64_t size, int32_t udp) {
-    if (fd == -1) return NULL;
-    if (size < 0 || size > 16777216) return NULL;
-    char *buf = malloc((size_t)size + 1);
-    if (!buf) return NULL;
+int64_t bt_net_read(int64_t fd, char *buf, int64_t size, int32_t udp) {
+    if (fd == -1 || size < 0 || size > 16777216) return -1;
     int used = 0;
     while (used < size) {
         int n = recv((bt_socket)fd, buf + used, (int)size - used, 0);
-        if (n < 0 || (!udp && !n) || memchr(buf + used, 0, n)) {
-            free(buf);
-            return NULL;
+        if (n < 0 || (!udp && !n)) {
+            return -1;
         }
         used += n;
         if (udp) break;
     }
-    buf[used] = 0;
-    return buf;
+    return used;
 }
 
 char *bt_net_resolve(const char *host) {

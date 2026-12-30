@@ -110,8 +110,17 @@ fn standard(name: &str) -> Option<&'static str> {
         "std.collections" => include_str!("../../../libraries/std/collections.b"),
         "std.time" => include_str!("../../../libraries/std/time.b"),
         "std.process" => include_str!("../../../libraries/std/process.b"),
+        "std.bytes" => concat!(
+            include_str!("../../../libraries/std/bytes.b"),
+            "\n",
+            include_str!("../../../libraries/std/byte_copy.b"),
+            "\n",
+            include_str!("../../../libraries/std/valid_text.b")
+        ),
         "std.net" => concat!(
             include_str!("../../../libraries/std/net.b"),
+            "\n",
+            include_str!("../../../libraries/std/byte_copy.b"),
             "\n",
             include_str!("../../../libraries/std/valid_text.b")
         ),
@@ -122,6 +131,8 @@ fn standard(name: &str) -> Option<&'static str> {
         ),
         "std.fs" => concat!(
             include_str!("../../../libraries/std/fs.b"),
+            "\n",
+            include_str!("../../../libraries/std/byte_copy.b"),
             "\n",
             include_str!("../../../libraries/std/valid_text.b")
         ),
@@ -198,7 +209,14 @@ impl Loader<'_> {
         } else if id != 0
             && matches!(
                 path.to_str(),
-                Some("<std.net>" | "<std.fs>" | "<std.path>" | "<std.env>" | "<std.process>")
+                Some(
+                    "<std.bytes>"
+                        | "<std.net>"
+                        | "<std.fs>"
+                        | "<std.path>"
+                        | "<std.env>"
+                        | "<std.process>"
+                )
             )
         {
             scope.native_string_intrinsics();

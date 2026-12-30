@@ -650,6 +650,7 @@ The bootstrap runner discovers tests in the specified entry file in source order
 |---|---|
 | std.core | Fundamental types and traits |
 | std.io | Console and streams |
+| std.bytes | Byte buffers and endian conversion |
 | std.fs | Filesystem |
 | std.path | Paths |
 | std.math | Mathematics |
@@ -691,8 +692,9 @@ The [runnable example](../examples/stdlib.b) uses these bundled modules. The lar
 | [std.env](../libraries/std/env.b) | `get`, `current_dir` |
 | [std.process](../libraries/std/process.b) | `id`, `parent_id`, `run`, `exit_with` |
 | [std.time](../libraries/std/time.b) | `unix_ms`, `monotonic_ms`, `sleep_ms` |
+| [std.bytes](#byte-buffers-and-binary-io) | UTF-8 conversion and unsigned integer encoding |
 | [std.net](#networking) | `resolve`, `TcpListener`, `TcpStream`, `UdpSocket` |
-| [std.fs](../libraries/std/fs.b) | `read_to_string`, `write`, `append`, `exists`, `create_dir`, `remove_dir`, `remove_file`, `move_file` |
+| [std.fs](../libraries/std/fs.b) | `read_bytes`, `write_bytes`, `append_bytes`, `read_to_string`, `write`, `append`, `exists`, `create_dir`, `remove_dir`, `remove_file`, `move_file` |
 | [std.path](../libraries/std/path.b) | `join`, `is_absolute`, `parent`, `file_name`, `extension` |
 | [std.fmt](#string-interpolation-and-formatting) | `format`, `to_string` |
 | [std.math](../libraries/std/math.b) | `min`, `max`, `clamp`, `abs`, `square`, `sqrt` |
@@ -752,6 +754,27 @@ The [system tests](../examples/system_tests.b) exercise the [native adapter](../
 - `process.id()` and `process.parent_id()` return integer process IDs. `process.exit_with(status)` calls C exit immediately and skips Bento cleanup.
 - `process.run(ref path, ref args)` waits for an executable at the given path and returns `Result<int,string>`. Supply a `List<string>` without the executable name. Arguments pass literally with inherited environment and standard streams. There is no shell expansion or PATH search. On POSIX, execution failure yields status 127, indistinguishable from a program returning 127. On Windows, creation failure yields `Err` and argument quoting follows Microsoft C runtime rules. Creation or wait failures and signal termination yield `Err`.
 - `time.unix_ms()` returns milliseconds since the Unix epoch. Use differences between `time.monotonic_ms()` readings for elapsed time. Clock failures panic. `time.sleep_ms(ms)` returns false for negative durations, interruption or failure. Windows rejects sleep durations of 4294967295 ms or more.
+
+### Byte buffers and binary I/O
+
+An owned buffer is a `List<u8>`. Use `slice.view(ref data, start, end)` for a borrowed, half-open range. Finish using the view before modifying the list. The [byte helpers](../libraries/std/bytes.b) and [binary tests](../examples/bytes_tests.b) use the same representation.
+
+```bento
+@bake(std.bytes)
+@bake(std.fs)
+
+declare save(path:ref string):Result<int,string> {
+    var data:List<u8> = []
+    bytes.push_u16_be(ref mut data, 258)
+    data.push(0)
+    return fs.write_bytes(ref path, ref data)
+}
+```
+
+- `bytes.from_utf8(ref text)` copies the encoded bytes. `bytes.to_utf8(ref data)` returns `Result<string,string>` and rejects malformed UTF-8 and embedded NUL.
+- `push_u16_be` appends two bytes, most significant first. `read_u16_be(ref data, offset)` returns `Result<u16,string>` and rejects negative offsets and incomplete values. Both families support `u16`, `u32` and `u64` with suffixes `_le` (little endian) and `_be` (big endian).
+- `fs.read_bytes(ref path)` returns the whole file as `Result<List<u8>,string>`. `fs.write_bytes(ref path, ref data)` replaces the contents and `fs.append_bytes(ref path, ref data)` appends. Both create missing files and return the byte count as `Result<int,string>`.
+- `stream.write_bytes(ref data)` and `socket.send_bytes_to(ref host, port, ref data)` return a boolean. `stream.read_exact_bytes(size)` and `socket.recv_bytes()` return `Result<List<u8>,string>`. The blocking behavior and size limits below apply. Binary operations preserve all byte values and empty datagrams.
 
 ### Networking
 

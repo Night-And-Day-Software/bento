@@ -29,4 +29,6 @@ jobs:
       - run: target/debug/bento test examples/files_tests.b
       - run: target/debug/bento test examples/net_tests.b
         timeout-minutes: 2
+      - run: target/debug/bento test examples/bytes_tests.b
+        timeout-minutes: 2
       - run: cargo test --locked --test files native_filesystem_operations

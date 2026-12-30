@@ -105,3 +105,49 @@ declare pub read_to_string(name:ref string):Result<string,string> {
         return Ok(take_utf8(data))
     }
 }
+
+declare save_bytes(name:ref string, items:ref List<u8>, mode:cstr):Result<int,string> {
+    unsafe {
+        const data = copy_out(ref items)
+        if data as usize == 0 { return Err("allocation failed") }
+        const stream = bt_host_open(string_data(ref name), mode)
+        if stream as usize == 0 { free(data); return Err("cannot open for writing: {name}") }
+        const count = fwrite(data as cstr, 1, items.len() as usize, stream)
+        free(data)
+        const status = fclose(stream)
+        if count != items.len() as usize || status != 0 { return Err("cannot write: {name}") }
+        return Ok(count as int)
+    }
+}
+
+declare pub write_bytes(name:ref string, items:ref List<u8>):Result<int,string> {
+    unsafe { return save_bytes(ref name, ref items, c"wb") }
+}
+
+declare pub append_bytes(name:ref string, items:ref List<u8>):Result<int,string> {
+    unsafe { return save_bytes(ref name, ref items, c"ab") }
+}
+
+declare pub read_bytes(name:ref string):Result<List<u8>,string> {
+    unsafe {
+        const stream = bt_host_open(string_data(ref name), c"rb")
+        if stream as usize == 0 { return Err("cannot open for reading: {name}") }
+        const data = malloc(8192)
+        if data as usize == 0 { fclose(stream); return Err("allocation failed") }
+        var items:List<u8> = []
+        while true {
+            const count = fread(data, 1, 8192, stream)
+            var i:usize = 0
+            while i < count {
+                items.push(*ptr_offset(data, i))
+                i += 1
+            }
+            if count < 8192 { break }
+        }
+        free(data)
+        const failed = ferror(stream)
+        const status = fclose(stream)
+        if failed != 0 || status != 0 { return Err("cannot read: {name}") }
+        return Ok(items)
+    }
+}

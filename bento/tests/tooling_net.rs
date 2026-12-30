@@ -121,3 +121,27 @@ fn package_format_checks_each_source_without_writing() {
             .contains("    assert(true)")
     );
 }
+
+#[test]
+fn byte_push_respects_live_slices() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("borrow.b");
+    fs::write(
+        &path,
+        r#"@bake(std.bytes)
+@bake(std.slice)
+declare main() {
+    var data:List<u8> = [1]
+    const view = slice.view(ref data, 0, 1)
+    bytes.push_u16_be(ref mut data, 42)
+    const first = view.get(0)
+}"#,
+    )
+    .unwrap();
+    let output = bento().arg("check").arg(path).output().unwrap();
+    let error = String::from_utf8_lossy(&output.stderr);
+    assert!(
+        !output.status.success() && error.contains("conflicting access to borrowed binding 'data'"),
+        "{error}"
+    );
+}
