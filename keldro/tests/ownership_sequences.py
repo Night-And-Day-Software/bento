@@ -60,6 +60,7 @@ def check_mir(driver, source, body, accepted):
     source.write_text(PRELUDE + "declare main() { " + body + " }")
     env = dict(os.environ, KELDRO_SOURCE=str(source), KELDRO_MIR="1")
     env.pop("KELDRO_AST_ONLY", None)
+    env.pop("KELDRO_CLEANUP", None)
     dump = subprocess.check_output([driver], env=env, text=True)
     if accepted:
         if " Entry " not in dump:
@@ -82,6 +83,7 @@ def check_exit_paths(driver, source):
 }""")
     env = dict(os.environ, KELDRO_SOURCE=str(source), KELDRO_MIR="1")
     env.pop("KELDRO_AST_ONLY", None)
+    env.pop("KELDRO_CLEANUP", None)
     dump = subprocess.check_output([driver], env=env, text=True)
     rows = [line.split() for line in dump.splitlines()]
     entry, = (int(row[0]) for row in rows if row[1] == "Entry")

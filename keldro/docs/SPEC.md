@@ -1364,3 +1364,15 @@ slots already released or never initialized. Only live projections participate,
 and each guard consumes their liveness. `DropTemp` identifies a discarded
 owned expression result by its source node. These are MIR semantics. Native
 execution still uses the Rust compiler.
+
+The [destruction plan](../bootstrap/mir/destruction.b) describes one level
+at a time. An owner with a custom method calls it before releasing its
+fields in reverse order. Borrowed storage stays with its owner. Recursive
+containers request a child plan for each initialized element before freeing
+the allocation. For an enum the caller supplies the active variant, and for
+an erased callable it supplies the concrete environment type.
+
+To inspect statically known actions, build the standalone checker and run
+`KELDRO_SOURCE=tests/fixtures/classes.b KELDRO_MIR=1 KELDRO_CLEANUP=1 target/bootstrap-check`.
+The extra rows precede the normal graph. Dynamic payload selection needs
+a runtime tag and is omitted from this static listing.

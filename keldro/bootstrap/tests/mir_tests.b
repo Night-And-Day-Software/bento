@@ -1,3 +1,5 @@
+@bake("../mir/destruction.b")
+@bake("../semantic/semantic.b")
 @bake("../mir/mir.b")
 @bake("../mir/ownership.b")
 
@@ -241,4 +243,47 @@ declare test "uninitialized storage starts empty and discarded calls drop their 
     }
     assert_eq(reserved, 1)
     assert_eq(discarded, 1)
+}
+
+declare test "destructors precede reverse fields and only active payloads participate" {
+    const source = "declare class Pair {{ pub a:string; pub b:string; declare drop(ref mut self) {{}} }}\ndeclare enum Choice {{ Text(value:string); Empty }}"
+    match semantic.check(ref source) {
+        case Err(e) { panic(e.message) }
+        case Ok(m) {
+            const pair = destruction.plan(ref m, "Pair", "")
+            assert_eq(pair.len(), 3)
+            const first = pair.borrow(0)
+            assert_eq(first.kind.clone(), "CallDrop")
+            assert(first.target >= 0)
+            const second = pair.borrow(1)
+            assert_eq(second.name.clone(), "b")
+            const last = pair.borrow(2)
+            assert_eq(last.name.clone(), "a")
+            const empty = destruction.plan(ref m, "Choice", "Empty")
+            assert_eq(empty.len(), 0)
+            const text = destruction.plan(ref m, "Choice", "Text")
+            assert_eq(text.len(), 1)
+            const payload = text.borrow(0)
+            assert_eq(payload.ty.clone(), "string")
+        }
+    }
+}
+
+declare test "fixed arrays and tuple cleanup preserve element type and order" {
+    const source = "declare main() {{}}"
+    match semantic.check(ref source) {
+        case Err(e) { panic(e.message) }
+        case Ok(m) {
+            const array = destruction.plan(ref m, "[string;4]", "")
+            const each = array.borrow(0)
+            assert_eq(each.name.clone(), "4")
+            assert_eq(each.ty.clone(), "string")
+            const tuple = destruction.plan(ref m, "(string,ref string,Box<int>)", "")
+            assert_eq(tuple.len(), 2)
+            const first = tuple.borrow(0)
+            assert_eq(first.name.clone(), "2")
+            const last = tuple.borrow(1)
+            assert_eq(last.name.clone(), "0")
+        }
+    }
 }

@@ -18,7 +18,7 @@ The [bootstrap stages](SPEC.md#26-self-hosting) define the overall goal. The tab
 
 The [comparison suite](../tests/bootstrap_semantic.rs) checks the three drivers and four bootstrap test files separately. It also exercises standard library imports, private helpers, aliases and diagnostics. See the [standalone checker commands](SPEC.md#standalone-standard-library-integration) to reproduce the check.
 
-For step 5, compare cleanup paths with the Rust compiler's native destruction traces and rerun the [independent ownership model](../tests/ownership_sequences.py). Checking the compiler's source is one part of bootstrap verification. Building the compiler with itself requires steps 6–10.
+For step 5, the [cleanup comparison](../tests/cleanup_paths.py) replays two guarded paths against native destructor output. Also run the [independent ownership model](../tests/ownership_sequences.py). Checking the compiler's source is one part of bootstrap verification. Building the compiler with itself requires steps 6–10.
 
 ## 6–10. Build and verify a self-hosted compiler
 

@@ -1,3 +1,5 @@
+@bake("../semantic/container.b")
+@bake("../mir/destruction.b")
 @bake("../semantic/ffi.b")
 @bake("../mir/mir.b")
 @bake("../syntax/parser.b")
@@ -47,12 +49,42 @@ declare dump_foreign(m:ref semantic.Module) {
     }
 }
 
+declare dump_cleanup(m:ref semantic.Module, graph:ref List<mir.Op>) {
+    for pc in 0..graph.len() {
+        const op = graph.borrow(pc)
+        if op.kind != "DropLive" && op.kind != "DropTemp" { continue }
+        const ty = destruction.type_of(ref m, ref op)
+        io.println("{pc} {op.kind} {op.root} {ty}")
+        const family = container.family(ty.clone())
+        if family == "Option" || family == "Result" || family == "fn" || family == "fnmut" { continue }
+        var dynamic = false
+        for j in 0..m.nodes.len() {
+            const node = m.nodes.borrow(j)
+            if node.kind == "Enum" && node.text == ty { dynamic = true; break }
+        }
+        if dynamic { continue }
+        const actions = destruction.plan(ref m, ty, "")
+        for j in 0..actions.len() {
+            const action = actions.borrow(j)
+            io.println("{pc} {action.kind} {action.target} {action.name} {action.ty}")
+        }
+    }
+}
+
 declare check_mir(file:ref string):Result<List<mir.Op>,parser.Diagnostic> {
     const m = semantic.check_file(ref file)?
     var graph = mir.lower(ref m)
     match ownership.verify(ref m, ref graph) {
         case Some(e) { return Err(e) }
-        case None { mir.cleanup(ref m, ref mut graph); return Ok(graph) }
+        case None {
+            mir.cleanup(ref m, ref mut graph)
+            const option = "KELDRO_CLEANUP"
+            match env.get(ref option) {
+                case Some(_) { dump_cleanup(ref m, ref graph) }
+                case None {}
+            }
+            return Ok(graph)
+        }
     }
 }
 

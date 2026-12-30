@@ -12,6 +12,7 @@ done
 printf '35\n' | cmp - "$work/output"
 "$compiler" build bootstrap/drivers/check.b -o "$work/check"
 python3 tests/ownership_sequences.py "$compiler" --mir-driver "$work/check"
+python3 tests/cleanup_paths.py "$compiler" "$work/check"
 for source in bootstrap/*/*.b; do
     echo "Checking $source"
     KELDRO_MIR=1 KELDRO_SOURCE="$source" "$work/check" > "$work/mir"
