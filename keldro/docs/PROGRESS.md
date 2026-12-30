@@ -333,3 +333,8 @@
 
 - Expanded storage recursively to nested records, tuples and fixed arrays. Implemented method receivers, omitted scalar defaults, custom destructor live flags and projected replacement. The reference compiler aborts on bounds failure. Replaced the initial mismatching trap with the same diagnostic and abort. The comparison now checks stdout, stderr and signals on six invalid programs.
 - Under nix develop ./nix, bash bootstrap/tools/native.sh matched 17 successful programs with Valgrind and all six failures. Formatting, 140 workspace tests, 118 Keldro tests across 16 suites, exact MVP, 522 matching and 207 rejected sequences, cleanup comparisons and all 24 bootstrap sources passed during aggregate development. Rerunning after method/default support. Links and whitespace passed. Next implement runtime contract checks and discarded-result cleanup.
+
+### Step 7 contracts and C interoperability after 05c2041
+
+- Added explicit Candidate and Contract MIR, fallback cleanup, panic output, scalar C calls, C strings, pointer casts, scaled offsets, loads, stores and callback wrappers. The driver now reuses compatible host imports. Variadic declarations remain unsupported.
+- In the Nix shell, bash bootstrap/tools/native.sh matched 22 successful programs under Valgrind and seven failure cases including panic. The focused MIR suite passed 31 tests, including discard before fallback. The full verification run is in progress. Next implement escaped strings and interpolation, then collections and tagged layouts. Step 7 remains partial and unmerged.

@@ -346,7 +346,7 @@ declare conditions(m:ref semantic.Module, g:ref mut List<Op>, contract_id:int, p
         j -= 1
         const condition = n.children.get(j)
         if has_result(ref m, condition) != post { continue }
-        at = emit(ref mut g, "Branch", condition, at, failure)
+        at = emit(ref mut g, "Contract", condition, at, failure)
         at = expr(ref m, ref mut g, condition, "Read", -1, at)
     }
     return at
@@ -419,7 +419,14 @@ declare stmt(m:ref semantic.Module, g:ref mut List<Op>, i:int, next:int, stop:in
     }
     if k == "Return" {
         at = emit(ref mut g, "Return", i, -1, -1)
-        at = conditions(ref m, ref mut g, contract_id, true, at, failure)
+        if contract_id >= 0 && a >= 0 {
+            var rejected = failure
+            if m.modes.get(fn_id) == "" && owned(ref m, m.types.get(a)) {
+                rejected = emit(ref mut g, "DropTemp", a, failure, -1)
+            }
+            const checks = conditions(ref m, ref mut g, contract_id, true, at, rejected)
+            if checks != at { at = emit(ref mut g, "Candidate", a, checks, -1) }
+        }
         const function = m.nodes.borrow(fn_id)
         if m.modes.get(fn_id) != "" || (function.kind == "Closure" && function.mode != "") { return expr(ref m, ref mut g, a, "Escape", i, at) }
         return expr(ref m, ref mut g, a, "Take", i, at)

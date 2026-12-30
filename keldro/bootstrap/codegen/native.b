@@ -1,4 +1,5 @@
 @bake(layout)
+@bake("../semantic/ffi.b")
 @bake(std.bytes)
 @bake("../syntax/ast.b")
 @bake("../backend/clif.b")
@@ -186,7 +187,7 @@ declare codepoint(text:ref string):int {
 }
 
 declare scalar(ty:string):boolean {
-    return integral(ref ty) || floating(ref ty) || ty == "boolean" || ty == "string"
+    return integral(ref ty) || floating(ref ty) || ty == "boolean" || ty == "string" || ffi.pointer(ty.clone())
 }
 declare shape(m:ref semantic.Module, ty:string):Result<List<layout.Field>,string> {
     var leaves = List<layout.Field>.new()
@@ -223,6 +224,94 @@ declare displacement(m:ref semantic.Module, fields:ref List<layout.Field>, index
         offset += leaves.len() * 8
     }
     return Ok(offset)
+}
+
+declare abi(ty:string):Result<string,string> {
+    if !ffi.scalar(ty.clone()) { return Err("unsupported C type {ty}") }
+    if ty == "number" { return Ok("f64") }
+    if ty == "f32" { return Ok("f32") }
+    const width = bits(ref ty)
+    return Ok("i{width}")
+}
+
+declare external(m:ref semantic.Module, site:int):Result<string,string> {
+    const decl = m.nodes.borrow(site)
+    var args = ""
+    for j in 1..decl.children.len() {
+        const id = decl.children.get(j)
+        const part = m.nodes.borrow(id)
+        if part.kind == "Number" { return Err("unsupported variadic call at {part.start}") }
+        if part.kind != "Parameter" { continue }
+        const ty = abi(m.types.get(id))?
+        if args != "" { args = "{args}, " }
+        args = "{args}{ty}"
+    }
+    if m.types.get(site) == "void" { return Ok("({args})") }
+    const returned = abi(m.types.get(site))?
+    return Ok("({args}) -> {returned}")
+}
+
+-- Convert C register values to internal slots and back at callback boundaries.
+declare wrapper(m:ref semantic.Module, site:int, callee:int, imports:ref string):Result<string,string> {
+    const sig = external(ref m, site)?
+    const decl = m.nodes.borrow(site)
+    var body = Body { varcode:""; serial:0; slots:""; next_slot:1 }
+    var params = ""
+    for j in 1..decl.children.len() {
+        const arg = decl.children.get(j)
+        const node = m.nodes.borrow(arg)
+        if node.kind != "Parameter" { continue }
+        const repr = abi(m.types.get(arg))?
+        if params != "" { params = "{params}, " }
+        params = "{params}v{body.serial}: {repr}"
+        body.serial += 1
+    }
+    if params != "" { params = "({params})" }
+    body.line("block0{params}:")
+    var args = ""
+    var index = 0
+    for j in 1..decl.children.len() {
+        const arg = decl.children.get(j)
+        const node = m.nodes.borrow(arg)
+        if node.kind != "Parameter" { continue }
+        const ty = m.types.get(arg)
+        var v = index
+        if floating(ref ty) { v = body.pack(v, ref ty) }
+        else { if bits(ref ty) < 64 {
+            var extend = "sextend"
+            if unsigned(ref ty) { extend = "uextend" }
+            v = body.value("{extend}.i64 v{v}")
+        } }
+        if args != "" { args = "{args}, " }
+        args = "{args}v{v}"
+        index += 1
+    }
+    const output = m.types.get(site)
+    if output == "void" {
+        body.line(" call fn{callee}({args})")
+        body.line(" return")
+    } else {
+        var v = body.value("call fn{callee}({args})")
+        const width = bits(ref output)
+        if floating(ref output) { v = body.unpack(v, ref output) }
+        else { if width < 64 { v = body.value("ireduce.i{width} v{v}") } }
+        body.line(" return v{v}")
+    }
+    return Ok("function %callback{sig} {{{imports}{body.varcode}}}")
+}
+
+declare runtime_import(name:string, sig:string):int {
+    if name == "putchar" && sig == "(i32) -> i32" { return 0 }
+    if name == "strdup" && sig == "(i64) -> i64" { return 3 }
+    if name == "free" && sig == "(i64)" { return 4 }
+    if name == "puts" && sig == "(i64) -> i32" { return 5 }
+    if name == "strcmp" && sig == "(i64, i64) -> i32" { return 6 }
+    if name == "strtod" && sig == "(i64, i64) -> f64" { return 7 }
+    if name == "strtof" && sig == "(i64, i64) -> f32" { return 8 }
+    if name == "write" && sig == "(i32, i64, i64) -> i64" { return 10 }
+    if name == "abort" && sig == "()" { return 11 }
+    if name == "strlen" && sig == "(i64) -> i64" { return 12 }
+    return -1
 }
 
 declare signature(m:ref semantic.Module, site:int):Result<string,string> {
@@ -394,8 +483,97 @@ declare lower(m:ref semantic.Module, graph:ref List<mir.Op>, entry:int, imports:
             } else { body.line(" return v{v}") }
             continue
         }
+        if k == "Call" && op.next < 0 {
+            const head = m.nodes.borrow(n.children.get(0))
+            if head.text != "panic" || n.children.len() != 2 { return Err("unsupported terminal call at {n.start}") }
+            const message = body.load(n.children.get(1))
+            const len = body.value("call fn12(v{message})")
+            const fd = body.value("iconst.i32 2")
+            body.value("call fn10(v{fd}, v{message}, v{len})")
+            const newline = body.value("global_value.i64 gv3")
+            const one = body.value("iconst.i64 1")
+            body.value("call fn10(v{fd}, v{newline}, v{one})")
+            body.line(" call fn11()")
+            body.line(" trap user3")
+            continue
+        }
         if op.next < 0 { return Err("unsupported terminal {k} at {n.start}") }
         pending.push(op.next)
+        if k == "Callback" {
+            const id = ids.get(i)
+            if id < 0 { return Err("missing callback at {n.start}") }
+            const address = body.value("func_addr.i64 fn{id}")
+            body.save(i, address)
+            body.line(" jump block{op.next}")
+            continue
+        }
+        if k == "CString" || k == "RawCast" || k == "Offset" || k == "RawLoad" || k == "RawStore" || k == "ForeignCall" {
+            var returned = -1
+            if k == "CString" {
+                const global_id = n.children.get(0) + 4
+                returned = body.value("global_value.i64 gv{global_id}")
+            }
+            if k == "RawCast" { returned = body.load(n.children.get(0)) }
+            if k == "Offset" {
+                const ptr = body.load(n.children.get(1))
+                const subscript = body.load(n.children.get(2))
+                const element = ffi.element(ty.clone())
+                var stride = bits(ref element) / 8
+                if element == "f32" { stride = 4 }
+                const offset = body.value("imul_imm v{subscript}, {stride}")
+                returned = body.value("iadd v{ptr}, v{offset}")
+            }
+            if k == "RawLoad" {
+                const ptr = body.load(n.children.get(0))
+                const repr = abi(ty.clone())?
+                returned = body.value("load.{repr} v{ptr}")
+            }
+            if k == "RawStore" {
+                const lhs = m.nodes.borrow(n.children.get(0))
+                const ptr = body.load(lhs.children.get(0))
+                const arg = n.children.get(1)
+                const input = m.types.get(arg)
+                const width = bits(ref input)
+                var value = body.load(arg)
+                if floating(ref input) { value = body.unpack(value, ref input) }
+                else { if width < 64 { value = body.value("ireduce.i{width} v{value}") } }
+                body.line(" store v{value}, v{ptr}")
+            }
+            if k == "ForeignCall" {
+                const id = ids.get(m.targets.get(i))
+                if id < 0 { return Err("unknown import at {n.start}") }
+                var args = ""
+                for j in 1..n.children.len() {
+                    const arg = n.children.get(j)
+                    const input = m.types.get(arg)
+                    const width = bits(ref input)
+                    var value = body.load(arg)
+                    if floating(ref input) { value = body.unpack(value, ref input) }
+                    else { if width < 64 { value = body.value("ireduce.i{width} v{value}") } }
+                    if args != "" { args = "{args}, " }
+                    args = "{args}v{value}"
+                }
+                if ty == "void" { body.line(" call fn{id}({args})") }
+                else { returned = body.value("call fn{id}({args})") }
+            }
+            if returned >= 0 {
+                if floating(ref ty) { returned = body.pack(returned, ref ty) }
+                else { if bits(ref ty) < 64 {
+                    var extend = "sextend"
+                    if unsigned(ref ty) { extend = "uextend" }
+                    returned = body.value("{extend}.i64 v{returned}")
+                } }
+                body.save(i, returned)
+            }
+            body.line(" jump block{op.next}")
+            continue
+        }
+        if k == "Candidate" {
+            const candidate = body.load(operand(ref m, i))
+            body.save(start.site, candidate)
+            body.line(" jump block{op.next}")
+            continue
+        }
         if k == "RangeInit" || k == "RangeStep" {
             const id = n.children.get(0)
             var v = -1
@@ -417,7 +595,13 @@ declare lower(m:ref semantic.Module, graph:ref List<mir.Op>, entry:int, imports:
             body.line(" jump block{op.next}")
             continue
         }
-        if k == "Branch" {
+        if k == "Branch" || k == "Contract" {
+            if k == "Contract" {
+                const condition = body.load(i)
+                pending.push(op.other)
+                body.line(" brif v{condition}, block{op.next}, block{op.other}")
+                continue
+            }
             if n.kind == "For" {
                 const current = body.load(n.children.get(0))
                 const end = body.load(n.children.get(2))
@@ -677,7 +861,8 @@ declare lower(m:ref semantic.Module, graph:ref List<mir.Op>, entry:int, imports:
         }
         if k == "Eval" {
             var v = -1
-            const global_id = i + 3
+            if n.kind == "ResultValue" { v = body.load(start.site) }
+            const global_id = i + 4
             if n.kind == "Text" {
                 const ptr = body.value("global_value.i64 gv{global_id}")
                 v = body.value("call fn3(v{ptr})")
@@ -895,9 +1080,12 @@ declare populate(m:ref semantic.Module, graph:ref List<mir.Op>, h:int):Result<bo
     if clif.symbol(h, "abort", "()", 1) != 11 { return Err(clif.error()) }
     if clif.data(h, "kd_bounds", "array index out of bounds\n") != 2 { return Err(clif.error()) }
     imports = "{imports} sig10 = (i32, i64, i64) -> i64\n fn10 = u0:10 sig10\n sig11 = ()\n fn11 = u0:11 sig11\n gv2 = symbol u1:2\n"
+    if clif.symbol(h, "strlen", "(i64) -> i64", 1) != 12 { return Err(clif.error()) }
+    if clif.data(h, "kd_newline", "\n") != 3 { return Err(clif.error()) }
+    imports = "{imports} fn12 = u0:12 sig3\n gv3 = symbol u1:3\n"
     for j in 0..m.nodes.len() {
         const literal = m.nodes.borrow(j)
-        const global_id = j + 3
+        const global_id = j + 4
         const ty = m.types.get(j)
         if (literal.kind == "Decimal" || literal.kind == "Number") && floating(ref ty) {
             const addr = clif.data(h, "float_{j}", literal.text.clone())
@@ -915,6 +1103,19 @@ declare populate(m:ref semantic.Module, graph:ref List<mir.Op>, h:int):Result<bo
     }
     var ids = List<int>.new()
     for i in 0..m.nodes.len() { ids.push(-1) }
+    for i in 0..m.nodes.len() {
+        const decl = m.nodes.borrow(i)
+        if decl.kind != "Foreign" { continue }
+        const symbol = m.nodes.borrow(decl.children.get(0))
+        const sig = external(ref m, i)?
+        var id = runtime_import(symbol.text.clone(), sig.clone())
+        if id < 0 {
+            id = clif.symbol(h, symbol.text.clone(), sig.clone(), 1)
+            if id < 0 { return Err(clif.error()) }
+            imports = "{imports} sig{id} = {sig}\n fn{id} = u0:{id} sig{id}\n"
+        }
+        ids.set(i, id)
+    }
     var found = false
     for pc in 0..graph.len() {
         const op = graph.borrow(pc)
@@ -927,6 +1128,24 @@ declare populate(m:ref semantic.Module, graph:ref List<mir.Op>, h:int):Result<bo
         if id < 0 { return Err(clif.error()) }
         ids.set(op.site, id)
         imports = "{imports} sig{id} = {sig}\n fn{id} = u0:{id} sig{id}\n"
+    }
+    var callbacks = List<int>.new()
+    for i in 0..m.nodes.len() { callbacks.push(-1) }
+    for pc in 0..graph.len() {
+        const op = graph.borrow(pc)
+        if op.kind != "Callback" { continue }
+        const target = m.targets.get(op.site)
+        var id = callbacks.get(target)
+        if id < 0 {
+            const sig = external(ref m, target)?
+            id = clif.symbol(h, "kd_callback_{target}", sig.clone(), 0)
+            if id < 0 { return Err(clif.error()) }
+            const source = wrapper(ref m, target, ids.get(target), ref imports)?
+            if clif.define(h, id, source) < 0 { return Err(clif.error()) }
+            imports = "{imports} sig{id} = {sig}\n fn{id} = u0:{id} sig{id}\n"
+            callbacks.set(target, id)
+        }
+        ids.set(op.site, id)
     }
     if !found { return Err("missing main") }
     for pc in 0..graph.len() {

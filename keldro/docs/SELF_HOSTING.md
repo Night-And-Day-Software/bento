@@ -75,3 +75,10 @@ destructor. Moving a projection clears its entire range. Reverse cleanup
 visits an enclosing flag before its members. A zero string pointer is empty.
 These layouts are internal to generated Keldro code and do not define a C ABI.
 The current limits are 64 nested levels and 4096 words per aggregate.
+
+Runtime contracts use a candidate slot per invocation. Failed postconditions
+discard owned candidates before entering the fallback handler. Native C calls
+convert internal slots to the declared scalar register types. Callbacks share
+one generated C wrapper per target. The [callback test](../tests/fixtures/native/callback.b)
+passes a Keldro comparator to the host qsort. Variadic declarations are
+currently rejected by this backend.

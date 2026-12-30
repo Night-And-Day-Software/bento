@@ -348,3 +348,20 @@ declare test "only a selected match arm initializes its owned payload" {
     }
     assert_eq(selected, 1)
 }
+
+declare test "postcondition failure discards the candidate before fallback" {
+    const graph = checked("declare choose():string {{ proof {{ result != \"bad\" }} incorrect {{ return \"fallback\" }}; return \"bad\" }}")
+    var candidates = 0
+    var discarded = 0
+    for i in 0..graph.len() {
+        const op = graph.borrow(i)
+        if op.kind == "Candidate" { candidates += 1 }
+        if op.kind == "Contract" {
+            const failure = graph.borrow(op.other)
+            assert_eq(failure.kind.clone(), "DropTemp")
+            discarded += 1
+        }
+    }
+    assert_eq(candidates, 1)
+    assert_eq(discarded, 1)
+}
