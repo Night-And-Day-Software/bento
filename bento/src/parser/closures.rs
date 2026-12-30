@@ -1,4 +1,4 @@
-//! Lift expression closures to ordinary records and shared receiver methods.
+//! Lift closures to ordinary records and receiver methods.
 use super::*;
 use std::collections::HashSet;
 
@@ -31,7 +31,7 @@ fn block(
     use Statement::*;
     for stmt in body {
         match stmt {
-            Closure(name, params, result, expr) => {
+            Closure(mutable, name, borrows, params, result, body) => {
                 let span = name.1;
                 let owner = format!("$closure{}", span.start);
                 let mut visible = locals.clone();
@@ -42,20 +42,43 @@ fn block(
                     visible.remove(&n.0);
                 }
                 let mut captures = vec![];
-                capture(expr, &visible, &mut captures);
+                capture_block(body, visible, &mut captures)?;
+                let mut modes = std::collections::HashMap::new();
+                for (mode, n) in borrows.iter() {
+                    if *mode == Mode::Exclusive && !*mutable {
+                        return Err((n.1, "mutable capture requires a var closure".into()));
+                    }
+                    if !captures.iter().any(|c| c.0 == n.0) {
+                        return Err((n.1, "expected a captured local".into()));
+                    }
+                    if modes.insert(n.0.clone(), *mode).is_some() {
+                        return Err((n.1, "duplicate closure capture".into()));
+                    }
+                }
+                let mut lifetimes = vec![];
                 let mut fields = vec![];
                 let mut generics = vec![];
                 let mut init = vec![];
                 for (i, n) in captures.into_iter().enumerate() {
                     let ty = (format!("$Capture{i}"), span);
                     generics.push((ty.clone(), None));
+                    let mode = modes.get(&n.0).copied().unwrap_or(Mode::Owned);
+                    let mut field = annotation(ty, mode);
+                    let value = if mode == Mode::Owned {
+                        Expr::Local(n.clone())
+                    } else {
+                        let lifetime = (format!("$capture{i}"), n.1);
+                        field.lifetime = Some(lifetime.clone());
+                        lifetimes.push(lifetime);
+                        Expr::Borrow(n.clone(), mode)
+                    };
                     fields.push(Field {
                         name: n.clone(),
-                        annotation: annotation(ty, Mode::Owned),
+                        annotation: field,
                         public: true,
                         default: None,
                     });
-                    init.push((n.clone(), Expr::Local(n)));
+                    init.push((n, value));
                 }
                 let receiver = if fields.is_empty() {
                     owner.clone()
@@ -80,34 +103,42 @@ fn block(
                     implements: vec![],
                     variants: vec![],
                     class: false,
-                    lifetimes: vec![],
+                    lifetimes,
                     destructor: None,
                 });
                 params.insert(
                     0,
                     (
                         ("self".into(), span),
-                        annotation((receiver, span), Mode::Shared),
+                        annotation(
+                            (receiver, span),
+                            if *mutable {
+                                Mode::Exclusive
+                            } else {
+                                Mode::Shared
+                            },
+                        ),
                     ),
                 );
+                let (result, never) = function_result(Some(result.clone()));
                 out.functions.push(Function {
                     name: (format!("{owner}.call"), span),
                     owner: Some(owner.clone()),
                     public: true,
                     params: std::mem::take(params),
-                    result: Some(result.clone()),
-                    body: vec![Return(span, Some(expr.clone()))],
+                    result,
+                    body: std::mem::take(body),
                     foreign: None,
                     hybrid_conditions: vec![],
                     test: None,
                     generics: vec![],
-                    never: false,
+                    never,
                     lifetimes: vec![],
                     bounds: vec![],
                 });
                 locals.insert(name.0.clone());
                 *stmt = Bind(
-                    false,
+                    *mutable,
                     name.clone(),
                     None,
                     Some(Expr::Record((owner, span), init)),
@@ -148,21 +179,94 @@ fn annotation(name: Name, mode: Mode) -> Annotation {
     }
 }
 
+fn capture_place(n: &mut Name, locals: &HashSet<String>, captures: &mut Vec<Name>) {
+    let root = n.0.split('.').next().unwrap();
+    if locals.contains(root) {
+        if !captures.iter().any(|v| v.0 == root) {
+            captures.push((root.to_owned(), n.1));
+        }
+        n.0.insert_str(0, "self.");
+    }
+}
+
+fn capture_block(
+    body: &mut [Statement],
+    mut visible: HashSet<String>,
+    captures: &mut Vec<Name>,
+) -> Result<(), Error> {
+    use Statement::*;
+    for stmt in body {
+        match stmt {
+            Closure(_, n, ..) => return Err((n.1, "nested closures are not supported".into())),
+            Bind(_, n, _, init) => {
+                if let Some(e) = init {
+                    capture(e, &visible, captures);
+                }
+                visible.remove(&n.0);
+            }
+            Assign(n, _, e) | IndexedAssign(n, _, _, e) => {
+                capture_place(n, &visible, captures);
+                capture(e, &visible, captures);
+                if let IndexedAssign(_, indices, ..) = stmt {
+                    for i in indices {
+                        capture(i, &visible, captures);
+                    }
+                }
+            }
+            Call(n, args) => {
+                capture_place(n, &visible, captures);
+                for arg in args {
+                    capture(arg, &visible, captures);
+                }
+            }
+            Return(_, Some(e)) | Print(_, e) | IndexedCall(e) => capture(e, &visible, captures),
+            If(e, a, b) => {
+                capture(e, &visible, captures);
+                capture_block(a, visible.clone(), captures)?;
+                capture_block(b, visible.clone(), captures)?;
+            }
+            While(e, b) => {
+                if let Some(e) = e {
+                    capture(e, &visible, captures);
+                }
+                capture_block(b, visible.clone(), captures)?;
+            }
+            For(n, a, b, _, body) => {
+                capture(a, &visible, captures);
+                capture(b, &visible, captures);
+                let mut inner = visible.clone();
+                inner.remove(&n.0);
+                capture_block(body, inner, captures)?;
+            }
+            Match(_, e, arms) => {
+                capture(e, &visible, captures);
+                for arm in arms {
+                    let mut inner = visible.clone();
+                    for n in &arm.bindings {
+                        inner.remove(&n.0);
+                    }
+                    capture_block(&mut arm.body, inner, captures)?;
+                }
+            }
+            Proof(_, conditions, b) => {
+                for (e, _) in conditions {
+                    capture(e, &visible, captures);
+                }
+                capture_block(b, visible.clone(), captures)?;
+            }
+            Block(b) | Unsafe(b) => capture_block(b, visible.clone(), captures)?,
+            Return(_, None) | Jump(..) => {}
+        }
+    }
+    Ok(())
+}
+
 fn capture(e: &mut Expr, locals: &HashSet<String>, captures: &mut Vec<Name>) {
     use Expr::*;
-    let place = |n: &mut Name, captures: &mut Vec<Name>| {
-        let root = n.0.split('.').next().unwrap();
-        if locals.contains(root) {
-            if !captures.iter().any(|v| v.0 == root) {
-                captures.push((root.to_owned(), n.1));
-            }
-            n.0.insert_str(0, "self.");
-        }
-    };
     match e {
-        Local(n) | Clone(n) | Move(n) | Borrow(n, _) => place(n, captures),
+        Local(n) | Clone(n) | Move(n) | Borrow(n, _) => capture_place(n, locals, captures),
         Call(n, args) => {
-            place(n, captures);
+            capture_place(n, locals, captures);
             for a in args {
                 capture(a, locals, captures);
             }

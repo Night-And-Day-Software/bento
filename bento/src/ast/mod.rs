@@ -283,7 +283,14 @@ pub struct Function {
 }
 #[derive(Clone)]
 pub enum Statement {
-    Closure(Name, Vec<(Name, Annotation)>, Annotation, Expr),
+    Closure(
+        bool,
+        Name,
+        Vec<(Mode, Name)>,
+        Vec<(Name, Annotation)>,
+        Annotation,
+        Vec<Statement>,
+    ),
     Match(Span, Expr, Vec<Arm>),
     Proof(Span, Vec<(Expr, Span)>, Vec<Statement>),
     Bind(bool, Name, Option<Annotation>, Option<Expr>),

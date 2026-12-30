@@ -149,13 +149,30 @@ declare main() {
 
 ### Local closures
 
-A local immutable binding can hold a typed expression closure. Write parameter and result types explicitly. The compiler creates a record with a shared receiver method. Calls evaluate arguments once. Captures take their values at definition time, copying scalars and moving owners into the record. A later assignment to the original scalar does not change the capture. The body can read or clone captured owners. Moving one out or mutating it through the shared receiver is an error. Each closure has a distinct inferred type. There is no erased function type or mutable capture syntax.
+Local closures have explicit parameter and result types. Use an expression after `=>` or a block with ordinary statements and explicit returns. A `void` block can fall through. Calls evaluate arguments once. Each closure has a distinct inferred record type. Nested closure declarations and erased function types are unsupported.
+
+A `const` closure has a shared receiver. A `var` closure has an exclusive receiver and can update captured state across calls. By default, closures copy scalars and move owners at definition time. Updating a captured copy leaves the original binding unchanged. Neither receiver permits moving an owner out of the closure.
 
 ```bento
 declare main() {
     const offset = 2
     const add = (x:int):int => x + offset
     const answer = add(40)
+}
+```
+
+For access to the original binding, put a capture list before the parameters. Use `[ref name]` for shared access or `[ref mut name]` for exclusive access. Exclusive captures require a `var` closure and a mutable source. Each listed local must be used and may appear once. Unlisted locals still capture by value. Ordinary borrowing rules apply until the last use of the closure or a reference derived from it. See the [closure tests](../examples/closure_tests.b).
+
+```bento
+declare main() {
+    var total = 0
+    var add = [ref mut total] (amount:int):int => {
+        total += amount
+        return total
+    }
+    add(20)
+    add(22)
+    if total != 42 { panic("expected 42") }
 }
 ```
 

@@ -109,3 +109,11 @@
 - Ran all four Bento suites separately (2 original, 5 heap, 4 formatting and 10 view tests), the new spec example and the native MVP (35). Valgrind reported no errors or leaks for list and array string replacement or the independent ownership model (522 traces matched, 207 rejected).
 - Mutable cursors use advance and current. A reference-bearing Option and a length-independent array slice ABI remain open.
 - Passed all 117 workspace tests including native cleanup, workspace formatting, Clippy with warnings denied, 87 local links and anchors, and staged whitespace checks.
+
+## Mutable closure captures
+
+- Added [mutable closures](SPEC.md#local-closures) with expression and block bodies. A var closure gets an exclusive receiver. Unlisted captures keep their value semantics. Explicit shared and exclusive captures use ordinary reference fields and lifetime checks.
+- Added [native closure tests](../examples/closure_tests.b) for persistent state, shared and mutable borrows, indexed updates across branches and loops, owned lists, void calls and string replacement. Added compiler rejection cases for moves, conflicting loans, invalid capture lists and immutable writes.
+- Nested closure declarations and erased function types remain unsupported.
+- Passed 118 workspace tests including native cleanup, formatting, Clippy with warnings denied, 90 local links and anchors, and staged whitespace checks. Ran the new spec example, the native MVP (35) and all five Bento suites separately (2 original, 5 heap, 4 formatting, 10 view and 6 closure tests).
+- Valgrind found no errors or leaks in the captured list and borrowed string program or the independent ownership model (522 native traces matched, 207 invalid sequences rejected).

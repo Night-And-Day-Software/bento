@@ -1064,3 +1064,60 @@ fn mutable_iteration_loans() {
         }
     }
 }
+
+#[test]
+fn mutable_closure_captures() {
+    let out = invoke("test", include_str!("../examples/closure_tests.b"));
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    assert!(String::from_utf8_lossy(&out.stdout).contains("6 passed"));
+    for (body, expected) in [
+        ("const f = ():int => { n += 1; return n }; f()", "immutable"),
+        ("const f = [ref mut n] ():int => n", "var closure"),
+        (
+            "var f = [ref n] ():int => { n += 1; return n }; f()",
+            "immutable",
+        ),
+        (
+            "const x = 0; var f = [ref mut x] ():int => x; f()",
+            "immutable",
+        ),
+        ("var f = [ref mut n] ():int => n; n = 3; f()", "borrowed"),
+        (
+            "var f = [ref mut n] ():int => n; const copy = n; f()",
+            "borrowed",
+        ),
+        (
+            "var f = [ref mut n] ():int => n; var g = [ref mut n] ():int => n; f(); g()",
+            "borrowed",
+        ),
+        (
+            "var f = [ref mut n] ():int => n; var g = f; f(); g()",
+            "moved",
+        ),
+        (
+            "var f = [ref mut n, ref n] ():int => n",
+            "duplicate closure capture",
+        ),
+        ("var f = [ref mut n] (n:int):int => n", "captured local"),
+        (
+            "var s = string.new(\"x\"); var f = ():string => move s; f()",
+            "borrowed",
+        ),
+        (
+            "var s = string.new(\"x\"); var f = ():string => s.clone(); const t = s; f()",
+            "moved",
+        ),
+    ] {
+        let src = format!("declare main() {{ var n = 1; {body} }}");
+        let out = invoke("check", &src);
+        let error = String::from_utf8_lossy(&out.stderr);
+        assert!(
+            !out.status.success() && error.contains(expected),
+            "{src} {error}"
+        );
+    }
+}

@@ -93,6 +93,20 @@ where
         .boxed()
 }
 
+fn function_result(result: Option<Annotation>) -> (Option<Annotation>, bool) {
+    let special = result
+        .as_ref()
+        .filter(|t| t.mode == Mode::Owned && t.args.is_empty())
+        .map(|t| t.name.0.as_str());
+    let never = special == Some("never");
+    let result = if never || special == Some("void") {
+        None
+    } else {
+        result
+    };
+    (result, never)
+}
+
 fn parser<'a, I>(
     record_names: std::collections::HashSet<String>,
 ) -> impl Parser<'a, I, Result<Module, Error>, extra::Err<Simple<'a, Token>>>
@@ -363,9 +377,21 @@ where
         level
     })
     .boxed();
-    let closure = just(Const)
-        .ignore_then(name)
+    let closure = just(Var)
+        .to(true)
+        .or(just(Const).to(false))
+        .then(name)
         .then_ignore(just(Assign))
+        .then(
+            borrow
+                .clone()
+                .then(name)
+                .separated_by(just(Comma))
+                .at_least(1)
+                .collect::<Vec<_>>()
+                .delimited_by(just(LeftBracket), just(RightBracket))
+                .or_not(),
+        )
         .then(
             name.then(annotation.clone())
                 .separated_by(just(Comma))
@@ -375,8 +401,6 @@ where
         .then(result_type.clone())
         .then_ignore(just(Assign))
         .then_ignore(just(Greater))
-        .then(expr.clone())
-        .map(|(((n, params), result), body)| Statement::Closure(n, params, result, body))
         .boxed();
     let bind = just(Var)
         .to(true)
@@ -422,9 +446,26 @@ where
         .then_ignore(just(Assign))
         .then(expr.clone())
         .map(|((s, p), v)| Statement::Call(("#store".into(), s), vec![p, v]));
-    let simple = choice((closure, bind, store, assign, print, ret, call)).boxed();
+    let simple = choice((bind, store, assign, print, ret, call)).boxed();
     let body =
         recursive(|block| {
+            let closure = closure
+                .then(
+                    block.clone().or(expr
+                        .clone()
+                        .map_with(|e, extra| vec![Statement::Return(extra.span(), Some(e))])),
+                )
+                .map(|(((((mutable, n), captures), params), result), body)| {
+                    Statement::Closure(
+                        mutable,
+                        n,
+                        captures.unwrap_or_default(),
+                        params,
+                        result,
+                        body,
+                    )
+                })
+                .boxed();
             let pattern = qualified.or(path.clone()).then(
                 name.separated_by(just(Comma))
                     .collect::<Vec<_>>()
@@ -544,6 +585,7 @@ where
                 word("unsafe")
                     .ignore_then(block.clone())
                     .map(Statement::Unsafe),
+                closure,
                 simple,
                 proof,
                 matching,
@@ -621,16 +663,7 @@ where
             .then(params(method))
             .then(result_type.clone().or_not())
             .map(|(((name, (lt, generics)), params), result)| {
-                let special = result
-                    .as_ref()
-                    .filter(|t| t.mode == Mode::Owned && t.args.is_empty())
-                    .map(|t| t.name.0.as_str());
-                let never = special == Some("never");
-                let result = if never || special == Some("void") {
-                    None
-                } else {
-                    result
-                };
+                let (result, never) = function_result(result);
                 Function {
                     foreign: None,
                     hybrid_conditions: vec![],
