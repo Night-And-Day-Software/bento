@@ -23,7 +23,7 @@
           src = pkgs.lib.fileset.toSource {
             root = ../.;
             fileset = pkgs.lib.fileset.unions [
-              ../keldro/Cargo.toml ../keldro/src ../keldro/examples/generics.b ../keldro/libraries
+              ../keldro/Cargo.toml ../keldro/bootstrap ../keldro/src ../keldro/examples/generics.b ../keldro/libraries
               ../keldro/editor/lsp/Cargo.toml ../keldro/editor/lsp/Cargo.lock ../keldro/editor/lsp/src ../keldro/editor/lsp/tests
             ];
           };
@@ -39,7 +39,7 @@
           src = pkgs.lib.fileset.toSource {
             root = ../keldro;
             fileset = pkgs.lib.fileset.unions [
-              ../keldro/Cargo.toml ../keldro/Cargo.lock ../keldro/src ../keldro/libraries ../keldro/tests ../keldro/examples
+              ../keldro/Cargo.toml ../keldro/bootstrap ../keldro/Cargo.lock ../keldro/src ../keldro/libraries ../keldro/tests ../keldro/examples
             ];
           };
           cargoLock.lockFile = ../keldro/Cargo.lock;

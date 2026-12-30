@@ -1,0 +1,22 @@
+#ifndef KELDRO_CLIF_H
+#define KELDRO_CLIF_H
+#include <stdint.h>
+#include <stddef.h>
+#ifdef __cplusplus
+extern "C" {
+#endif
+/* Handles belong to the calling thread. Negative results indicate failure.
+   Pass UTF-8 C strings. All inputs are borrowed for the duration of the call. */
+int64_t kc_new(int32_t optimize);
+int64_t kc_declare(int64_t handle, const char *name, const char *signature, int32_t imported);
+int64_t kc_define(int64_t handle, int64_t function, const char *clif);
+int64_t kc_data(int64_t handle, const char *name, const uint8_t *bytes, size_t size);
+/* Both operations consume the handle, including on output errors. */
+int64_t kc_emit(int64_t handle, const char *path);
+int64_t kc_free(int64_t handle);
+/* Borrowed until the next failed operation or thread exit. */
+const char *kc_error(void);
+#ifdef __cplusplus
+}
+#endif
+#endif

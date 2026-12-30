@@ -1043,6 +1043,7 @@ Maintain a dedicated MIR rather than lowering directly from AST to Cranelift. Cr
 | cranelift-frontend | IR construction and SSA |
 | cranelift-module | Module and symbol management |
 | cranelift-object | Native object emission |
+| cranelift-reader | Parse backend IR supplied through the C ABI |
 | clap | CLI |
 | target-lexicon | Target architecture management |
 | thiserror | Structured errors |
@@ -1395,3 +1396,25 @@ its body. The arm releases owned slots in reverse order after the body's
 locals, including on loop jumps. Borrowed slots require no destruction.
 The optional cleanup dump prints a `Projection` row in source order for
 each projected operation.
+
+### Native Cranelift bridge
+
+The [C interface](../bootstrap/backend/bridge/keldro_clif.h) accepts native
+signatures and complete textual Cranelift functions. Keldro constructs
+blocks, block parameters, instructions and edges. The bridge uses the
+Cranelift 0.121.2 reader and verifier, the host calling convention, PIC
+and optional speed optimization. It has no dependency on the Rust Keldro
+compiler. CLIF syntax is version-specific.
+
+Each thread owns its handles. Declare imports and definitions before use.
+The function and data indices returned by the bridge identify symbols in
+CLIF namespaces u0 and u1 respectively. A data definition copies its input.
+A caller must either release its module or emit it once. Emission consumes
+the handle even on failure and requires a new output path. Copy error text
+before another failing call. C pointers must be valid for the specified
+length. The interface assumes trusted compiler-generated IR.
+
+The [Keldro bindings](../bootstrap/backend/clif.b) copy strings to temporary
+C buffers and release them after use. The [smoke driver](../bootstrap/drivers/bridge.b)
+targets Linux x86-64. Its object calls puts and returns 35. Run
+`bash bootstrap/tools/bridge.sh` in the workspace under the Nix shell.

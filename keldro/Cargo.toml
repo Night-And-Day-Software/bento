@@ -23,3 +23,7 @@ tempfile = "3"
 
 [profile.dev]
 debug = 0
+
+[workspace]
+members = ["bootstrap/backend/bridge"]
+exclude = ["editor/lsp"]

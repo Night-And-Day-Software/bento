@@ -2,7 +2,7 @@
 
 Step 4.5 adopts [Keldro](NAME.md). Run `bash bootstrap/tools/verify.sh` from the workspace after `cargo build --locked` to exercise the native suites, MVP, ownership model and checker.
 
-**Current status** — The Keldro-written frontend parses [its own source tree](../bootstrap/), resolves imports, checks types and verifies ownership through MIR. Rust still builds the checker and handles native execution. The checker emits guarded cleanup MIR. Native execution of these operations requires the backend in step 7.
+**Current status** — The Keldro-written frontend parses [its own source tree](../bootstrap/), resolves imports, checks types and verifies ownership through MIR. Rust builds the checker. A Keldro smoke driver emits a native object through the bridge. The checker emits guarded cleanup MIR. Native execution of these operations requires the backend in step 7.
 
 The [bootstrap stages](SPEC.md#26-self-hosting) define the overall goal. The tables give a proposed implementation order. The [progress log](PROGRESS.md) records completed work and verification results.
 
@@ -24,7 +24,7 @@ For step 5, the [cleanup comparison](../tests/cleanup_paths.py) replays branches
 
 | Step | Work | Completion check |
 | --- | --- | --- |
-| 6 | Cranelift C ABI bridge | Call Cranelift from Keldro through a small C interface and emit an object file for a simple function. |
+| 6 | [Cranelift C ABI bridge](SPEC.md#native-cranelift-bridge) — verified on Linux x86-64 | Call Cranelift from Keldro through a small C interface and emit an object file for a simple function. |
 | 7 | Native code generation | Lower checked MIR to Cranelift IR, including calls, branches and cleanup. Exercise generated code with the existing native tests. |
 | 8 | Linker integration | Link and run the [MVP](../examples/mvp.b) through the Keldro-written pipeline and verify that it prints `35`. |
 | 9 | Compiler CLI | Support `check`, `build`, `run` and `test` from the Keldro-written driver. Automate building that driver with the Rust bootstrap compiler. |
@@ -43,3 +43,12 @@ The step 5 comparison also checks field initialization and rejected
 sibling reads. A conditional write followed by an unconditional read yields
 a dead-slot diagnostic in Rust and an uninitialized-binding diagnostic in
 Keldro. Both reject the program.
+
+### Running the bridge smoke test
+
+From the repository root, run `nix develop ./nix`, then `cd keldro` and
+`bash bootstrap/tools/bridge.sh`. The script builds the shared library,
+builds a Keldro driver with the Rust compiler and runs the driver to emit
+a new object. The platform linker produces a program that prints
+`bridge` and exits with 35. The bridge accepts CLIF and symbol definitions.
+It never receives Keldro source or invokes the Rust compiler.

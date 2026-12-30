@@ -420,6 +420,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "cranelift-reader"
+version = "0.121.2"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "2300c2656bbfe7a8c49695798af7286ef50769147f1dc6457c973a334d43b1bc"
+dependencies = [
+ "anyhow",
+ "cranelift-codegen",
+ "smallvec",
+ "target-lexicon",
+]
+
+[[package]]
 name = "cranelift-srcgen"
 version = "0.121.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -615,6 +627,18 @@ dependencies = [
  "semver",
  "tempfile",
  "toml_edit",
+]
+
+[[package]]
+name = "keldro-clif"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "cranelift-codegen",
+ "cranelift-module",
+ "cranelift-native",
+ "cranelift-object",
+ "cranelift-reader",
 ]
 
 [[package]]

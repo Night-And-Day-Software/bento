@@ -306,3 +306,10 @@
 - Linux x86-64 under nix develop ./nix passed cargo fmt --all -- --check, cargo test --workspace (138), bash bootstrap/tools/verify.sh (118 tests across 16 separate suites, exact MVP stdout, 522 matching sequences, 207 rejections, cleanup comparisons and 19 source checks), local links and whitespace.
 - This evidence covers the tested paths at MIR level. Dynamic destruction plans require runtime selectors. The Rust compiler still executes native traces. Native lowering must implement guard state and payload selection and repeat the comparisons. macOS and Windows remain unverified.
 - Next, expose host Cranelift 0.121.2 through an isolated C ABI on feature/bootstrap-cranelift-bridge.
+
+## Step 6 — host object bridge
+
+- feature/bootstrap-cranelift-bridge starts at verified main 2441eb2. Added a standalone cdylib crate, C header, Keldro FFI bindings and Keldro smoke driver. The bridge reads CLIF using cranelift-reader 0.121.2 and verifies and emits native PIC objects. No compiler crate dependency. Existing dependencies retained their versions. Updated Nix sources and kept the editor workspace separate.
+- In nix develop ./nix on Linux x86-64, cargo fmt --all -- --check and cargo test --workspace passed (140 tests). bash bootstrap/tools/bridge.sh linked and executed a fresh object with a data relocation, puts import, arithmetic, stack operations, block arguments and branches. It printed bridge and exited 35. Invalid IR, mismatched signatures, missing definitions and stale handles were tested. C syntax, editor Cargo metadata, links and whitespace passed.
+- bash bootstrap/tools/verify.sh passed 118 tests across 16 suites, 522 matching sequences and 207 rejections, native cleanup comparisons, the exact MVP and all 21 bootstrap sources. Other targets and Nix package builds remain unverified.
+- Next, lower checked MIR into CLIF on feature/bootstrap-native-codegen. Start with integer functions, calls and control flow and reject unsupported instructions explicitly. This smoke driver supplies CLIF directly and does not compile Keldro source.
