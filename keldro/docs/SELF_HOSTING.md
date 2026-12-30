@@ -2,7 +2,7 @@
 
 Step 4.5 adopts [Keldro](NAME.md). Run `bash bootstrap/tools/verify.sh` from the workspace after `cargo build --locked` to exercise the native suites, MVP, ownership model and checker.
 
-**Current status** — The Keldro-written frontend parses [its own source tree](../bootstrap/), resolves imports, checks types and verifies ownership through MIR. Rust builds the checker. A Keldro smoke driver emits a native object through the bridge. The checker emits guarded cleanup MIR. Native execution of these operations requires the backend in step 7.
+**Current status** — The Keldro-written frontend parses [its own source tree](../bootstrap/), resolves imports, checks types and verifies ownership through MIR. The Keldro object driver emits native code for the lexer and parser, including guarded cleanup. The harness still links the objects with the host compiler. Independent self-compilation remains unverified.
 
 The [bootstrap stages](SPEC.md#26-self-hosting) define the overall goal. The tables give a proposed implementation order. The [progress log](PROGRESS.md) records completed work and verification results.
 
@@ -88,3 +88,15 @@ ranges. Matching transfers selected bindings and clears their old storage.
 The remaining subject is destroyed before the arm body, including discarded
 payloads. Error propagation remaps the error range when the success type
 changes. This representation favors explicit ownership over compactness.
+
+Run `bash bootstrap/tools/frontend.sh` to compile the bootstrap lexer and
+parser and checker through the Keldro-written object driver. This [comparison](../bootstrap/tools/frontend.sh)
+links each fresh object with the C host runtime and compares complete token
+or node dumps and checked MIR. Valgrind is optional. The Rust-built drivers
+supply the expected output. They are independent reference programs.
+
+Callable values use a body identifier and inline capture ranges. Each
+signature has a closed set of targets. Dispatch checks the identifier
+before passing the capture address to a closure. Mutable captures persist
+across calls, and borrowed captures hold the original address. Stack frames
+allocate slots only for nodes used in that body.

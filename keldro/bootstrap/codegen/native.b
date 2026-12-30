@@ -1,6 +1,8 @@
 @bake(layout)
 @bake(heap)
 @bake(tags)
+@bake(callable)
+@bake(wide)
 @bake("../semantic/container.b")
 @bake("../semantic/ffi.b")
 @bake(std.bytes)
@@ -13,9 +15,13 @@
 -- block for each reachable MIR vertex keeps joins independent of emission order.
 struct Body {
     pub varcode:string
+    pub chunks:List<string>
+    pub lines:int
     pub serial:int
     pub slots:string
     pub next_slot:int
+    pub nodes:List<int>
+    pub globals:List<int>
 }
 impl Body {
     declare pub storage(ref mut self, words:int):int {
@@ -137,6 +143,20 @@ impl Body {
     }
     declare pub line(ref mut self, text:string) {
         self.varcode = "{self.varcode}{text}\n"
+        self.lines += 1
+        if self.lines == 64 {
+            self.chunks.push(self.varcode.clone())
+            self.varcode = ""
+            self.lines = 0
+        }
+    }
+    declare pub finish(ref self):string {
+        var prefix = ""
+        for j in 0..self.chunks.len() {
+            const chunk = self.chunks.borrow(j)
+            prefix = "{prefix}{chunk}"
+        }
+        return "{prefix}{self.varcode}"
     }
     declare pub value(ref mut self, text:string):int {
         const id = self.serial
@@ -144,12 +164,28 @@ impl Body {
         self.line(" v{id} = {text}")
         return id
     }
+    -- A frame only needs storage for nodes used in this body. Module-wide
+    -- indices can otherwise consume the host stack in a few recursive calls.
+    declare pub constant(ref mut self, node:int):int {
+        for j in 0..self.globals.len() {
+            if self.globals.get(j) == node { return j + 4 }
+        }
+        self.globals.push(node)
+        return self.globals.len() + 3
+    }
+    declare pub offset(ref mut self, node:int):int {
+        for j in 0..self.nodes.len() {
+            if self.nodes.get(j) == node { return j * 8 }
+        }
+        self.nodes.push(node)
+        return (self.nodes.len() - 1) * 8
+    }
     declare pub load(ref mut self, node:int):int {
-        const offset = node * 8
+        const offset = self.offset(node)
         return self.value("stack_load.i64 ss0+{offset}")
     }
     declare pub save(ref mut self, node:int, id:int) {
-        const offset = node * 8
+        const offset = self.offset(node)
         self.line(" stack_store v{id}, ss0+{offset}")
     }
 }
@@ -200,6 +236,11 @@ declare shape(m:ref semantic.Module, ty:string):Result<List<layout.Field>,string
 
 declare flatten(m:ref semantic.Module, ty:string, leaves:ref mut List<layout.Field>, depth:int):Result<boolean,string> {
     if depth > 64 || leaves.len() >= 4096 { return Err("aggregate layout too large for {ty}") }
+    if ty == "u128" || ty == "i128" {
+        leaves.push(layout.Field { name:"lo"; ty:"u64" })
+        leaves.push(layout.Field { name:"hi"; ty:"u64" })
+        return Ok(true)
+    }
     if scalar(ty.clone()) {
         leaves.push(layout.Field { name:""; ty:ty })
         return Ok(true)
@@ -210,6 +251,21 @@ declare flatten(m:ref semantic.Module, ty:string, leaves:ref mut List<layout.Fie
         leaves.push(layout.Field { name:"data"; ty:"usize" })
         leaves.push(layout.Field { name:"size"; ty:"usize" })
         leaves.push(layout.Field { name:"heap"; ty:ty })
+        return Ok(true)
+    }
+    const family = container.family(ty.clone())
+    if family == "fn" || family == "fnmut" || semantic.closure_type(ref ty) {
+        leaves.push(layout.Field { name:"body"; ty:"int" })
+        const targets = callable.targets(ref m, ty)
+        for j in 0..targets.len() {
+            const slots = callable.captures(ref m, targets.get(j))
+            for k in 0..slots.len() {
+                const id = slots.get(k)
+                const slot = m.nodes.borrow(id)
+                if slot.mode != "" { leaves.push(layout.Field { name:"loan"; ty:"usize" }) }
+                else { flatten(ref m, m.types.get(id), ref mut leaves, depth + 1)? }
+            }
+        }
         return Ok(true)
     }
     const variants = tags.variants(ref m, ty.clone())
@@ -289,7 +345,7 @@ declare external(m:ref semantic.Module, site:int):Result<string,string> {
 declare wrapper(m:ref semantic.Module, site:int, callee:int, imports:ref string):Result<string,string> {
     const sig = external(ref m, site)?
     const decl = m.nodes.borrow(site)
-    var body = Body { varcode:""; serial:0; slots:""; next_slot:1 }
+    var body = Body { varcode:""; serial:0; slots:""; next_slot:1; nodes:List<int>.new(); globals:List<int>.new(); chunks:List<string>.new(); lines:0 }
     var params = ""
     for j in 1..decl.children.len() {
         const arg = decl.children.get(j)
@@ -331,7 +387,7 @@ declare wrapper(m:ref semantic.Module, site:int, callee:int, imports:ref string)
         else { if width < 64 { v = body.value("ireduce.i{width} v{v}") } }
         body.line(" return v{v}")
     }
-    return Ok("function %callback{sig} {{{imports}{body.varcode}}}")
+    return Ok("function %callback{sig} {{{imports}{body.finish()}}}")
 }
 
 declare runtime_import(name:string, sig:string):int {
@@ -351,10 +407,30 @@ declare runtime_import(name:string, sig:string):int {
     return -1
 }
 
+declare environment_offset(m:ref semantic.Module, ty:string, target:int):Result<int,string> {
+    const targets = callable.targets(ref m, ty.clone())
+    var offset = 8
+    for j in 0..targets.len() {
+        if targets.get(j) == target { return Ok(offset) }
+        const slots = callable.captures(ref m, targets.get(j))
+        for k in 0..slots.len() {
+            const id = slots.get(k)
+            const slot = m.nodes.borrow(id)
+            if slot.mode != "" { offset += 8 }
+            else {
+                const fields = shape(ref m, m.types.get(id))?
+                offset += fields.len() * 8
+            }
+        }
+    }
+    return Err("unknown callable body {target} for {ty}")
+}
+
 declare signature(m:ref semantic.Module, site:int):Result<string,string> {
     const f = m.nodes.borrow(site)
-    if f.kind != "Function" && f.kind != "Method" { return Err("unsupported native body {f.kind} at {f.start}") }
+    if f.kind != "Closure" && f.kind != "Function" && f.kind != "Method" { return Err("unsupported native body {f.kind} at {f.start}") }
     var args = ""
+    if f.kind == "Closure" { args = "i64" }
     for j in 0..f.children.len() {
         const id = f.children.get(j)
         const arg = m.nodes.borrow(id)
@@ -363,13 +439,13 @@ declare signature(m:ref semantic.Module, site:int):Result<string,string> {
         if args != "" { args = "{args}, " }
         args = "{args}i64"
     }
-    const ty = m.types.get(site)
-    if f.text == "main" {
+    const ty = callable.output(ref m, site)
+    if f.text == "main" || f.text == "M0$main" {
         if args != "" || ty != "void" { return Err("expected main() returning void") }
         return Ok("() -> i32")
     }
     if ty == "void" { return Ok("({args})") }
-    if m.modes.get(site) != "" { return Err("unsupported borrowed return {ty}") }
+    if m.modes.get(site) != "" || (f.kind == "Closure" && f.mode != "") { return Ok("({args}) -> i64") }
     if !scalar(ty.clone()) {
         shape(ref m, ty.clone())?
         if args == "" { return Ok("(i64)") }
@@ -397,10 +473,10 @@ declare instruction(kind:string, ty:string):string {
     if kind == "Binary.Caret" { return "bxor" }
     if kind == "Binary.Shl" { return "ishl" }
     if kind == "Binary.Shr" {
-        if unsigned(ref ty) { return "ushr" }
+        if unsigned(ref ty) || ty == "u128" { return "ushr" }
         return "sshr"
     }
-    if unsigned(ref ty) {
+    if unsigned(ref ty) || ty == "u128" {
         if kind == "Binary.Plus" || kind == "AddAssign" { return "uadd_overflow" }
         if kind == "Binary.Minus" || kind == "SubAssign" { return "usub_overflow" }
         if kind == "Binary.Star" || kind == "MulAssign" { return "umul_overflow" }
@@ -423,6 +499,30 @@ declare instruction(kind:string, ty:string):string {
     if kind == "Binary.Le" { return "icmp sle" }
     if kind == "Binary.Ge" { return "icmp sge" }
     return ""
+}
+
+declare wide_math(body:ref mut Body, inst:string, left:int, right:int, comparison:boolean):Result<int,string> {
+    const dst = body.storage(2)
+    if inst == "umul_overflow" {
+        body.line(" call fn20(v{left}, v{right}, v{dst})")
+        return Ok(dst)
+    }
+    if inst == "" || inst == "smul_overflow" || inst == "sdiv" || inst == "udiv" || inst == "srem" || inst == "urem" {
+        return Err("unsupported wide operation {inst}")
+    }
+    const a = body.value("load.i128 v{left}")
+    var b = body.value("load.i128 v{right}")
+    if inst == "ishl" || inst == "ushr" || inst == "sshr" {
+        const limit = body.value("iconst.i64 128")
+        const bound = body.value("uextend.i128 v{limit}")
+        const invalid = body.value("icmp uge v{b}, v{bound}")
+        body.line(" trapnz v{invalid}, int_ovf")
+        b = body.value("ireduce.i32 v{b}")
+    }
+    const v = body.binary(inst, a, b)
+    if comparison { return Ok(body.value("uextend.i64 v{v}")) }
+    body.line(" store v{v}, v{dst}")
+    return Ok(dst)
 }
 
 declare operand(m:ref semantic.Module, i:int):int {
@@ -580,16 +680,20 @@ declare copy_value(m:ref semantic.Module, body:ref mut Body, src:int, ty:string,
     return Ok(dst)
 }
 
-declare lower(m:ref semantic.Module, graph:ref List<mir.Op>, entry:int, imports:ref string, ids:ref List<int>):Result<string,string> {
+declare lower(m:ref semantic.Module, graph:ref List<mir.Op>, entry:int, imports:ref string, ids:ref List<int>, data_ids:ref List<int>):Result<string,string> {
     const start = graph.borrow(entry)
     const f = m.nodes.borrow(start.site)
     const sig = signature(ref m, start.site)?
-    const size = m.nodes.len() * 8
-    var body = Body { varcode:""; serial:0; slots:""; next_slot:1 }
-    const output = m.types.get(start.site)
-    const aggregate = output != "void" && !scalar(output.clone())
+    var body = Body { varcode:""; serial:0; slots:""; next_slot:1; nodes:List<int>.new(); globals:List<int>.new(); chunks:List<string>.new(); lines:0 }
+    const output = callable.output(ref m, start.site)
+    const aggregate = output != "void" && !scalar(output.clone()) && m.modes.get(start.site) == "" && (f.kind != "Closure" || f.mode == "")
     var params = ""
     if aggregate { params = "v0: i64"; body.serial = 1 }
+    if f.kind == "Closure" {
+        if params != "" { params = "{params}, " }
+        params = "{params}v{body.serial}: i64"
+        body.serial += 1
+    }
     for j in 0..f.children.len() {
         const arg = m.nodes.borrow(f.children.get(j))
         if arg.kind != "Parameter" { continue }
@@ -601,6 +705,22 @@ declare lower(m:ref semantic.Module, graph:ref List<mir.Op>, entry:int, imports:
     body.line("block{entry}{params}:")
     var index = 0
     if aggregate { index = 1 }
+    if f.kind == "Closure" {
+        const slots = callable.captures(ref m, start.site)
+        var offset = 0
+        for j in 0..slots.len() {
+            const id = slots.get(j)
+            const slot = m.nodes.borrow(id)
+            var ptr = body.value("iadd_imm v{index}, {offset}")
+            if slot.mode != "" { ptr = body.value("load.i64 v{ptr}"); offset += 8 }
+            else {
+                const parts = shape(ref m, m.types.get(id))?
+                offset += parts.len() * 8
+            }
+            body.save(id, ptr)
+        }
+        index += 1
+    }
     for j in 0..f.children.len() {
         const id = f.children.get(j)
         const arg = m.nodes.borrow(id)
@@ -748,14 +868,17 @@ declare lower(m:ref semantic.Module, graph:ref List<mir.Op>, entry:int, imports:
             continue
         }
         if k == "Return" {
-            if f.text == "main" {
+            if f.text == "main" || f.text == "M0$main" {
                 const zero = body.value("iconst.i32 0")
                 body.line(" return v{zero}")
                 continue
             }
-            if m.types.get(start.site) == "void" { body.line(" return"); continue }
-            if n.kind != "Return" || n.children.len() != 1 { return Err("missing return value at {n.start}") }
-            const v = body.load(operand(ref m, n.children.get(0)))
+            if output == "void" { body.line(" return"); continue }
+            var source = -1
+            if n.kind == "Return" && n.children.len() == 1 { source = n.children.get(0) }
+            if n.kind == "Closure" { source = n.children.get(n.children.len() - 1) }
+            if source < 0 { return Err("missing return value at {n.start}") }
+            const v = body.load(operand(ref m, source))
             if aggregate {
                 const fields = shape(ref m, output.clone())?
                 body.transfer(0, v, fields.len())
@@ -790,7 +913,7 @@ declare lower(m:ref semantic.Module, graph:ref List<mir.Op>, entry:int, imports:
         if k == "CString" || k == "RawCast" || k == "Offset" || k == "RawLoad" || k == "RawStore" || k == "ForeignCall" {
             var returned = -1
             if k == "CString" {
-                const global_id = n.children.get(0) + 4
+                const global_id = body.constant(n.children.get(0))
                 returned = body.value("global_value.i64 gv{global_id}")
             }
             if k == "RawCast" { returned = body.load(n.children.get(0)) }
@@ -900,6 +1023,87 @@ declare lower(m:ref semantic.Module, graph:ref List<mir.Op>, entry:int, imports:
                 body.line(" jump block{op.next}")
                 continue
             }
+        }
+        if k == "FunctionValue" || k == "Closure" {
+            var target = i
+            if k == "FunctionValue" { target = m.targets.get(i) }
+            const fields = shape(ref m, ty.clone())?
+            const dst = body.storage(fields.len())
+            const tag = body.value("iconst.i64 {target}")
+            body.line(" store v{tag}, v{dst}")
+            const zero = body.value("iconst.i64 0")
+            for word in 1..fields.len() {
+                const delta = word * 8
+                body.line(" store v{zero}, v{dst}+{delta}")
+            }
+            const slots = callable.captures(ref m, target)
+            var offset = environment_offset(ref m, ty.clone(), target)?
+            for j in 0..slots.len() {
+                const id = slots.get(j)
+                const slot = m.nodes.borrow(id)
+                const value = body.load(id)
+                if slot.mode != "" || scalar(m.types.get(id)) {
+                    body.line(" store v{value}, v{dst}+{offset}")
+                    offset += 8
+                } else {
+                    const parts = shape(ref m, m.types.get(id))?
+                    const ptr = body.value("iadd_imm v{dst}, {offset}")
+                    body.transfer(ptr, value, parts.len())
+                    offset += parts.len() * 8
+                }
+            }
+            body.save(i, dst)
+            body.line(" jump block{op.next}")
+            continue
+        }
+        if k == "Dispatch" {
+            const receiver = n.children.get(0)
+            const ptr = body.load(receiver)
+            const tag = body.value("load.i64 v{ptr}")
+            const signature_key = m.types.get(receiver)
+            const targets = callable.targets(ref m, signature_key.clone())
+            if targets.len() == 0 { return Err("unresolved callable {signature_key}") }
+            var out = -1
+            if ty != "void" && !scalar(ty.clone()) && m.modes.get(i) == "" {
+                const fields = shape(ref m, ty.clone())?
+                out = body.storage(fields.len())
+            }
+            for j in 0..targets.len() {
+                const target = targets.get(j)
+                const callee = ids.get(target)
+                if callee < 0 { return Err("missing callable body {target}") }
+                const function = m.nodes.borrow(target)
+                const selected = body.value("icmp_imm eq v{tag}, {target}")
+                const invoke = fresh
+                const other = fresh + 1
+                fresh += 2
+                body.line(" brif v{selected}, block{invoke}, block{other}")
+                body.line("block{invoke}:")
+                var args = ""
+                if out >= 0 { args = "v{out}" }
+                if function.kind == "Closure" {
+                    const offset = environment_offset(ref m, signature_key.clone(), target)?
+                    const env = body.value("iadd_imm v{ptr}, {offset}")
+                    if args != "" { args = "{args}, " }
+                    args = "{args}v{env}"
+                }
+                for pos in 1..n.children.len() {
+                    const value = body.load(operand(ref m, n.children.get(pos)))
+                    if args != "" { args = "{args}, " }
+                    args = "{args}v{value}"
+                }
+                if ty == "void" || out >= 0 {
+                    body.line(" call fn{callee}({args})")
+                    if out >= 0 { body.save(i, out) }
+                } else {
+                    const value = body.value("call fn{callee}({args})")
+                    body.save(i, value)
+                }
+                body.line(" jump block{op.next}")
+                body.line("block{other}:")
+            }
+            body.line(" trap user5")
+            continue
         }
         if k == "Candidate" {
             const candidate = body.load(operand(ref m, i))
@@ -1125,8 +1329,8 @@ declare lower(m:ref semantic.Module, graph:ref List<mir.Op>, entry:int, imports:
             body.save(i, right)
             handled = true
         }
-        if k == "Shared" || k == "Exclusive" {
-            const offset = op.root * 8
+        if k == "Shared" || k == "Exclusive" || k == "Escape" {
+            const offset = body.offset(op.root)
             var addr = -1
             if address >= 0 { addr = address }
             else {
@@ -1144,10 +1348,26 @@ declare lower(m:ref semantic.Module, graph:ref List<mir.Op>, entry:int, imports:
                     if address >= 0 { v = address }
                     const fields = shape(ref m, ty.clone())?
                     const dst = body.storage(fields.len())
-                    body.transfer(dst, v, fields.len())
+                    const original = m.types.get(op.root)
+                    var words = fields.len()
+                    if address < 0 && original != ty && semantic.closure_type(ref original) {
+                        const targets = callable.targets(ref m, original.clone())
+                        const offset = environment_offset(ref m, ty.clone(), targets.get(0))?
+                        const previous = shape(ref m, original)?
+                        words = previous.len()
+                        const zero = body.value("iconst.i64 0")
+                        for word in 1..fields.len() {
+                            const delta = word * 8
+                            body.line(" store v{zero}, v{dst}+{delta}")
+                        }
+                        body.transfer(dst, v, 1)
+                        const from = body.value("iadd_imm v{v}, 8")
+                        const to = body.value("iadd_imm v{dst}, {offset}")
+                        body.transfer(to, from, words - 1)
+                    } else { body.transfer(dst, v, words) }
                     if k == "Move" {
                         const zero = body.value("iconst.i64 0")
-                        for j in 0..fields.len() {
+                        for j in 0..words {
                             const offset = j * 8
                             body.line(" store v{zero}, v{v}+{offset}")
                         }
@@ -1179,6 +1399,15 @@ declare lower(m:ref semantic.Module, graph:ref List<mir.Op>, entry:int, imports:
                 body.line(" jump block{op.next}")
                 continue
             }
+            if op.path.len() == 0 && m.types.get(slot) == "string" && m.modes.get(slot) == "mut" {
+                const location = body.load(slot)
+                const old = body.value("load.i64 v{location}")
+                body.line(" call fn4(v{old})")
+                const empty = body.value("iconst.i64 0")
+                body.line(" store v{empty}, v{location}")
+                body.line(" jump block{op.next}")
+                continue
+            }
             if op.path.len() != 0 || m.types.get(slot) != "string" || m.modes.get(slot) != "" {
                 return Err("unsupported cleanup at {n.start}")
             }
@@ -1200,8 +1429,11 @@ declare lower(m:ref semantic.Module, graph:ref List<mir.Op>, entry:int, imports:
                 const inst = instruction(assignment.kind.clone(), ty.clone())
                 if inst == "" { return Err("unsupported assignment at {n.start}") }
                 const old = body.load(i)
-                v = body.math(inst, old, v, ref ty, false)
-                v = body.resize(v, ty.clone(), true)
+                if ty == "u128" || ty == "i128" { v = wide_math(ref mut body, inst, old, v, false)? }
+                else {
+                    v = body.math(inst, old, v, ref ty, false)
+                    v = body.resize(v, ty.clone(), true)
+                }
             }
             if address >= 0 && scalar(ty.clone()) { body.line(" store v{v}, v{address}") }
             else { if !scalar(ty.clone()) {
@@ -1251,11 +1483,11 @@ declare lower(m:ref semantic.Module, graph:ref List<mir.Op>, entry:int, imports:
             var lengths = List<int>.new()
             for j in 0..n.children.len() {
                 const part = n.children.get(j)
-                const id = part + 4
+                const id = body.constant(part)
                 chunks.push(body.value("global_value.i64 gv{id}"))
                 chunks.push(body.load(part))
             }
-            const suffix = i + 4
+            const suffix = body.constant(i)
             chunks.push(body.value("global_value.i64 gv{suffix}"))
             var total = body.value("iconst.i64 1")
             for j in 0..chunks.len() {
@@ -1283,17 +1515,71 @@ declare lower(m:ref semantic.Module, graph:ref List<mir.Op>, entry:int, imports:
             body.line(" jump block{op.next}")
             continue
         }
+        if k == "Eval" && (ty == "u128" || ty == "i128" || (n.children.len() > 0 && (m.types.get(n.children.get(0)) == "u128" || m.types.get(n.children.get(0)) == "i128"))) {
+            var value = -1
+            if n.kind == "Number" {
+                const halves = wide.halves(ref n.text)
+                const lo = body.value("iconst.i64 {halves.0}")
+                const hi = body.value("iconst.i64 {halves.1}")
+                value = body.storage(2)
+                body.line(" store v{lo}, v{value}")
+                body.line(" store v{hi}, v{value}+8")
+            } else {
+                const input = m.types.get(n.children.get(0))
+                const left = body.load(n.children.get(0))
+                if n.kind == "Binary.As" {
+                    if floating(ref input) || floating(ref ty) { return Err("unsupported wide float conversion") }
+                    var v = -1
+                    if input == "u128" || input == "i128" { v = body.value("load.i128 v{left}") }
+                    else {
+                        var ext = "sextend"
+                        if unsigned(ref input) { ext = "uextend" }
+                        v = body.value("{ext}.i128 v{left}")
+                    }
+                    if ty == "u128" || ty == "i128" {
+                        if (input == "u128" && ty == "i128") || (input != "u128" && !unsigned(ref input) && ty == "u128") {
+                            const z = body.value("iconst.i64 0")
+                            const zero = body.value("uextend.i128 v{z}")
+                            const bad = body.value("icmp slt v{v}, v{zero}")
+                            body.line(" trapnz v{bad}, int_ovf")
+                        }
+                        value = body.storage(2)
+                        body.line(" store v{v}, v{value}")
+                    } else {
+                        value = body.value("ireduce.i64 v{v}")
+                        var ext = "sextend"
+                        if unsigned(ref ty) { ext = "uextend" }
+                        const restored = body.value("{ext}.i128 v{value}")
+                        const bad = body.value("icmp ne v{v}, v{restored}")
+                        body.line(" trapnz v{bad}, int_ovf")
+                        if input == "u128" && !unsigned(ref ty) {
+                            const negative = body.value("icmp_imm slt v{value}, 0")
+                            body.line(" trapnz v{negative}, int_ovf")
+                        }
+                        value = body.resize(value, ty.clone(), true)
+                    }
+                } else {
+                    if n.children.len() != 2 { return Err("unsupported wide expression {n.kind}") }
+                    const right = body.load(n.children.get(1))
+                    value = wide_math(ref mut body, instruction(n.kind.clone(), input), left, right, ty == "boolean")?
+                }
+            }
+            body.save(i, value)
+            body.line(" jump block{op.next}")
+            continue
+        }
         if k == "Eval" {
             var v = -1
             if n.kind == "ResultValue" { v = body.load(start.site) }
-            const global_id = i + 4
             if n.kind == "Text" {
+                const global_id = body.constant(i)
                 const ptr = body.value("global_value.i64 gv{global_id}")
                 v = body.value("call fn3(v{ptr})")
                 body.line(" trapz v{v}, user1")
             }
             if n.kind == "Number" && !floating(ref ty) { v = body.value("iconst.i64 {n.text}") }
             if (n.kind == "Decimal" || n.kind == "Number") && floating(ref ty) {
+                const global_id = body.constant(i)
                 const addr = body.value("global_value.i64 gv{global_id}")
                 const null = body.value("iconst.i64 0")
                 var fn_id = 7
@@ -1363,6 +1649,30 @@ declare lower(m:ref semantic.Module, graph:ref List<mir.Op>, entry:int, imports:
                 const head = m.nodes.borrow(n.children.get(0))
                 var method = head.text.clone()
                 if head.kind == "Field" { const member = m.nodes.borrow(head.children.get(1)); method = member.text.clone() }
+                if method == "$take_utf8" || method == "$byte_count" || method == "$string_data" || method == "$join_strings" {
+                    const arg = body.load(operand(ref m, n.children.get(1)))
+                    var value = arg
+                    if method != "$take_utf8" { value = body.value("load.i64 v{arg}") }
+                    if method == "$byte_count" { value = body.value("call fn12(v{value})") }
+                    if method == "$join_strings" {
+                        const other = body.load(operand(ref m, n.children.get(2)))
+                        const b = body.value("load.i64 v{other}")
+                        const first = body.value("call fn12(v{value})")
+                        const second = body.value("call fn12(v{b})")
+                        const one = body.value("iconst.i64 1")
+                        const suffix = body.binary("uadd_overflow", second, one)
+                        const total = body.binary("uadd_overflow", first, suffix)
+                        const dst = body.value("call fn13(v{total})")
+                        body.line(" trapz v{dst}, user1")
+                        body.value("call fn14(v{dst}, v{value}, v{first})")
+                        const tail = body.value("iadd v{dst}, v{first}")
+                        body.value("call fn14(v{tail}, v{b}, v{suffix})")
+                        value = dst
+                    }
+                    body.save(i, value)
+                    body.line(" jump block{op.next}")
+                    continue
+                }
                 if head.kind == "Field" && container.heap(m.types.get(head.children.get(0))) {
                     const base = head.children.get(0)
                     const descriptor = body.load(base)
@@ -1476,7 +1786,7 @@ declare lower(m:ref semantic.Module, graph:ref List<mir.Op>, entry:int, imports:
                 if callee < 0 { return Err("unresolved call at {n.start}") }
                 var args = ""
                 var out = -1
-                if ty != "void" && !scalar(ty.clone()) {
+                if ty != "void" && !scalar(ty.clone()) && m.modes.get(i) == "" {
                     const fields = shape(ref m, ty.clone())?
                     out = body.storage(fields.len())
                     args = "v{out}"
@@ -1507,12 +1817,20 @@ declare lower(m:ref semantic.Module, graph:ref List<mir.Op>, entry:int, imports:
         body.line(" jump block{op.next}")
     }
     body.line("}}")
-    return Ok("function %body{sig} {{\n ss0 = explicit_slot {size}\n{body.slots}{imports}{body.varcode}")
+    var symbols = ""
+    for j in 0..body.globals.len() {
+        const addr = data_ids.get(body.globals.get(j))
+        if addr < 0 { return Err("missing constant in {f.text}") }
+        const id = j + 4
+        symbols = "{symbols} gv{id} = symbol u1:{addr}\n"
+    }
+    const size = (body.nodes.len() + 1) * 8
+    return Ok("function %body{sig} {{\n ss0 = explicit_slot {size}\n{body.slots}{imports}{symbols}{body.finish()}")
 }
 
 -- Build the four UTF-8 output paths once per object.
 declare char_writer():string {
-    var writer = Body { varcode:"function %write_char(i64) {{\n sig0 = (i32) -> i32\n fn0 = u0:0 sig0\nblock0(v0: i64):\n"; serial:1; slots:""; next_slot:1 }
+    var writer = Body { varcode:"function %write_char(i64) {{\n sig0 = (i32) -> i32\n fn0 = u0:0 sig0\nblock0(v0: i64):\n"; serial:1; slots:""; next_slot:1; nodes:List<int>.new(); globals:List<int>.new(); chunks:List<string>.new(); lines:0 }
     var limit = 128
     for size in 1..5 {
         const block = size + 4
@@ -1546,7 +1864,7 @@ declare char_writer():string {
     const lf = writer.value("iconst.i32 10")
     writer.value("call fn0(v{lf})")
     writer.line(" return\n}}")
-    return writer.varcode
+    return writer.finish()
 }
 
 declare populate(m:ref semantic.Module, graph:ref List<mir.Op>, h:int):Result<boolean,string> {
@@ -1590,14 +1908,18 @@ declare populate(m:ref semantic.Module, graph:ref List<mir.Op>, h:int):Result<bo
     if clif.symbol(h, "kd_clear", "(i64, i64)", 0) != 19 { return Err(clif.error()) }
     if clif.define(h, 17, heap.append()) < 0 || clif.define(h, 18, heap.element()) < 0 || clif.define(h, 19, heap.clear()) < 0 { return Err(clif.error()) }
     imports = "{imports} sig16 = (i64, i64) -> i64\n fn16 = u0:16 sig16\n fn17 = u0:17 sig16\n fn18 = u0:18 sig14\n sig19 = (i64, i64)\n fn19 = u0:19 sig19\n"
+    if clif.symbol(h, "kd_multiply", "(i64, i64, i64)", 0) != 20 { return Err(clif.error()) }
+    if clif.define(h, 20, wide.multiply()) < 0 { return Err(clif.error()) }
+    imports = "{imports} sig20 = (i64, i64, i64)\n fn20 = u0:20 sig20\n"
+    var data_ids = List<int>.new()
+    for j in 0..m.nodes.len() { data_ids.push(-1) }
     for j in 0..m.nodes.len() {
         const literal = m.nodes.borrow(j)
-        const global_id = j + 4
         const ty = m.types.get(j)
         if (literal.kind == "Decimal" || literal.kind == "Number") && floating(ref ty) {
             const addr = clif.data(h, "float_{j}", literal.text.clone())
             if addr < 0 { return Err(clif.error()) }
-            imports = "{imports} gv{global_id} = symbol u1:{addr}\n"
+            data_ids.set(j, addr)
             continue
         }
         if literal.kind != "Text" { continue }
@@ -1617,13 +1939,12 @@ declare populate(m:ref semantic.Module, graph:ref List<mir.Op>, h:int):Result<bo
             const prefix = text.decode(ref raw, begin, field.start - literal.start)?
             const addr = clif.data(h, "prefix_{part}", prefix)
             if addr < 0 { return Err(clif.error()) }
-            const id = part + 4
-            imports = "{imports} gv{id} = symbol u1:{addr}\n"
+            data_ids.set(part, addr)
             begin = field.end - literal.start
         }
         const data = clif.data(h, "str_{j}", text.decode(ref raw, begin, raw.len() - 1)?)
         if data < 0 { return Err(clif.error()) }
-        imports = "{imports} gv{global_id} = symbol u1:{data}\n"
+        data_ids.set(j, data)
     }
     var ids = List<int>.new()
     for i in 0..m.nodes.len() { ids.push(-1) }
@@ -1647,7 +1968,7 @@ declare populate(m:ref semantic.Module, graph:ref List<mir.Op>, h:int):Result<bo
         const f = m.nodes.borrow(op.site)
         const sig = signature(ref m, op.site)?
         var name = "kd_{op.site}"
-        if f.text == "main" { name = "main"; found = true }
+        if f.text == "main" || f.text == "M0$main" { name = "main"; found = true }
         const id = clif.symbol(h, name, sig.clone(), 0)
         if id < 0 { return Err(clif.error()) }
         ids.set(op.site, id)
@@ -1675,8 +1996,16 @@ declare populate(m:ref semantic.Module, graph:ref List<mir.Op>, h:int):Result<bo
     for pc in 0..graph.len() {
         const op = graph.borrow(pc)
         if op.kind != "Entry" { continue }
-        const source = lower(ref m, ref graph, pc, ref imports, ref ids)?
-        if clif.define(h, ids.get(op.site), source) < 0 { return Err(clif.error()) }
+        const decl = m.nodes.borrow(op.site)
+        match lower(ref m, ref graph, pc, ref imports, ref ids, ref data_ids) {
+            case Err(e) { return Err("{decl.file}:{decl.start} {decl.text}: {e}") }
+            case Ok(source) {
+                if clif.define(h, ids.get(op.site), source) < 0 {
+                    const reason = clif.error()
+                    return Err("{decl.file}:{decl.start} {decl.text}: {reason}")
+                }
+            }
+        }
     }
     return Ok(true)
 }

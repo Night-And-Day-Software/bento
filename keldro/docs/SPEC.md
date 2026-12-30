@@ -1425,7 +1425,7 @@ The [object driver](../bootstrap/drivers/object.b) reads `KELDRO_SOURCE` and
 `KELDRO_OBJECT`. It resolves and checks the source and verifies ownership
 before inserting cleanup operations. The [native emitter](../bootstrap/codegen/native.b)
 uses one Cranelift block per reachable MIR vertex. Its initial Linux x86-64
-layout uses eight-byte slots indexed by node, with shared and exclusive
+layout uses eight-byte slots assigned per body, with shared and exclusive
 references represented as addresses. Integer add, subtract, multiply and
 negation trap on signed overflow. Logical operators branch around the right
 operand and copy its value only on the evaluating path.
@@ -1446,4 +1446,15 @@ The standalone emitter stores IEEE binary32 and binary64 bit patterns in
 integer slots. Arithmetic and comparisons unpack them into floating-point
 registers. Float literals currently use the host C library's strtof and
 strtod under the default C locale. Floating-point formatting, remainder
-and 128-bit integers are still outside this native subset.
+and some wide operations remain outside this native subset. Wide integers
+use two words. Unsigned multiplication checks each addition and doubling.
+Wide division, signed wide multiplication and wide float conversions are
+currently rejected.
+
+Records, fixed arrays and tuples use consecutive words. A list descriptor
+holds its data address, length and capacity in elements. Boxes use the
+same private representation with one live element. Aggregate return values
+use caller-provided storage. A borrowed result returns an address directly.
+Tags select disjoint variant or closure environment ranges. See the
+[native comparisons](SELF_HOSTING.md#step-7-native-comparisons) for the
+tested subset and the independent frontend comparison commands.
