@@ -4,6 +4,10 @@ mod callables;
 use super::*;
 use syntax::{Program, TypeParam};
 
+pub(super) fn is_callable(name: &str) -> bool {
+    name.starts_with("$fn<") || name.starts_with("$fn_mut<")
+}
+
 type Types = HashMap<String, String>;
 
 pub(super) fn parts(name: &str) -> (&str, Vec<&str>) {
@@ -78,7 +82,7 @@ fn check_type(
     has_self: bool,
 ) -> Result<()> {
     let (base, args) = parts(name);
-    if base == "$fn" {
+    if matches!(base, "$fn" | "$fn_mut") {
         for (i, arg) in args.iter().enumerate() {
             if i + 1 != args.len() || *arg != "void" {
                 check_type(p, arg, span, params, has_self)?;
@@ -349,7 +353,7 @@ impl Expansion<'_> {
             return Err((span, "generic type expansion limit exceeded".into()));
         }
         let (base, args) = parts(name);
-        if base == "$fn" {
+        if matches!(base, "$fn" | "$fn_mut") {
             return self.declare_callable(name, span);
         }
         if base == "$tuple" || base.starts_with("$array") {
@@ -551,7 +555,7 @@ impl Expansion<'_> {
         hint: Option<&str>,
     ) -> Result<Option<String>> {
         if self.place(&n.0, locals).is_some_and(|ty| {
-            ty.starts_with("$fn<")
+            is_callable(&ty)
                 || parts(&ty)
                     .0
                     .rsplit('#')
@@ -848,7 +852,7 @@ impl Expansion<'_> {
             return self.wrap(e, target, false, hint).map(Some);
         }
         let actual = self.expr_inner(e, locals, types, hint)?;
-        if hint.is_some_and(|h| h.starts_with("$fn<"))
+        if hint.is_some_and(is_callable)
             && let Some(ty) = &actual
             && parts(ty)
                 .0

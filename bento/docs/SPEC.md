@@ -196,7 +196,25 @@ declare main() {
 }
 ```
 
-The bootstrap compiler uses a private tagged representation per signature with inline capture storage. Moving or copying the value follows the ownership rules for that representation. Parameters and non-void results must be owned. Mutable closures, borrowed environments and captures containing custom destructors cannot convert to `fn`. Recursive inline layouts, including a closure capturing a function value of its own signature, are unsupported. The representation has no stable C ABI. See the [function tests](../examples/function_tests.b).
+Use `fn mut(int):int` for a callable that can update its captures. Each call borrows the callable exclusively. Call it through a `var` binding or a `ref mut` parameter. To call an owned parameter, bind it to a local `var` first. A named function or a shared closure also works where a `fn mut` signature is expected. A mutable closure cannot convert to shared `fn`.
+
+```bento
+declare counter(start:int):fn mut(int):int {
+    var add = (step:int):int => {
+        start += step
+        return start
+    }
+    return add
+}
+declare advance(f:ref mut fn mut(int):int):int { return f(2) }
+declare main() {
+    var count = counter(39)
+    if count(1) != 40 { panic("expected 40") }
+    if advance(ref mut count) != 42 { panic("expected 42") }
+}
+```
+
+The bootstrap compiler uses a private tagged representation per signature and receiver mode with inline capture storage. Moving or copying the value follows the ownership rules for that representation. Parameters and non-void results must be owned. Both `fn` and `fn mut` reject borrowed environments and captures containing custom destructors. Recursive inline layouts, including a closure capturing a function value of its own signature, are unsupported. The representation has no stable C ABI. See the [function tests](../examples/function_tests.b).
 
 ## 8. Mathematical contracts
 

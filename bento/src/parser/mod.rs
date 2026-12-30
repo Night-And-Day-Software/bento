@@ -196,7 +196,8 @@ where
                 application(("$tuple".into(), e.span()), Some(rest))
             });
         let callable = word("fn")
-            .ignore_then(
+            .ignore_then(just(Mut).or_not())
+            .then(
                 inner
                     .clone()
                     .separated_by(just(Comma))
@@ -205,9 +206,10 @@ where
             )
             .then_ignore(just(Colon))
             .then(inner.clone())
-            .map_with(|(mut args, result), e| {
+            .map_with(|((mutable, mut args), result), e| {
                 args.push(result);
-                application(("$fn".into(), e.span()), Some(args))
+                let base = if mutable.is_some() { "$fn_mut" } else { "$fn" };
+                application((base.into(), e.span()), Some(args))
             });
         callable.or(array).or(tuple).or(ty
             .clone()
@@ -250,6 +252,7 @@ where
         .or_not()
         .then(
             word("fn")
+                .then(just(Mut).or_not())
                 .then(just(Open))
                 .rewind()
                 .ignore_then(applied.clone())

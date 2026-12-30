@@ -124,3 +124,10 @@
 - Added [native tests](../examples/function_tests.b) for runtime selection, higher-order calls, returned nested closures, shadowing, mutable reborrows, owned strings, multiple arguments and void results. CLI tests cover mismatched signatures, arity, moved values, invalid captures and conflicting borrows.
 - Passed formatting, Clippy with warnings denied, 93 local links and anchors, staged whitespace checks, 119 workspace tests, all six Bento suites separately (34 tests), the new §7 example and the §27 MVP (35). The independent ownership model matched 522 native traces and rejected 207 invalid sequences.
 - Function values require owned inputs and owned or void results. Mutable and borrowed closures remain local. Recursive inline environments and captures with custom destructors remain unsupported.
+
+## First-class mutable closures
+
+- Added `fn mut` to §7 and the compiler. Calls borrow the inline environment exclusively. Named functions and shared closures can also initialize mutable function values.
+- Extended the function suite with independent returned counters, higher-order calls, reassignment and moving an owned string environment. CLI tests reject immutable calls, overlapping loans, borrowed captures, signature mismatches and use after move.
+- Passed formatting, Clippy with warnings denied, 119 workspace tests, all six Bento suites separately (37 tests), the §7 counter example, 93 documentation links and anchors, and whitespace checks. The native MVP printed 35. The ownership model matched 522 traces and rejected 207 invalid sequences. Valgrind reported no errors or leaks for a returned, moved and replaced string environment.
+- Borrowed captures, custom destructors in captures and recursive inline environments remain unsupported for both function types. Owned callable parameters require a mutable local binding to invoke an exclusive receiver.

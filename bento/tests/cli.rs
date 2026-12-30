@@ -1130,8 +1130,28 @@ fn first_class_functions_and_nested_closures() {
         "{}",
         String::from_utf8_lossy(&out.stderr)
     );
-    assert!(String::from_utf8_lossy(&out.stdout).contains("7 passed"));
+    assert!(String::from_utf8_lossy(&out.stdout).contains("10 passed"));
     for (body, expected) in [
+        (
+            "const f:fn mut():int = value; f()",
+            "cannot mutably borrow immutable binding",
+        ),
+        (
+            "var f:fn mut():int = value; var g = ref mut f; f(); g()",
+            "conflicting access to borrowed binding",
+        ),
+        (
+            "var f:fn mut():int = [ref mut x] ():int => x",
+            "fn captures must be owned",
+        ),
+        (
+            "var f:fn mut():int = ():boolean => true",
+            "expected fn mut():int, found fn mut():boolean",
+        ),
+        (
+            "const text = string.new(\"a\"); var f:fn mut():string = ():string => text.clone(); var g = f; f()",
+            "use of moved binding",
+        ),
         (
             "const f:fn(int):int = ():int => x",
             "expected fn(int):int, found fn():int",

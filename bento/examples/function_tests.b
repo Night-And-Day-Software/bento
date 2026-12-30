@@ -67,3 +67,48 @@ declare test "nested shadowing" {
     }
     assert_eq(outer(40), 42)
 }
+
+declare counter(start:int):fn mut(int):int {
+    var add = (step:int):int => {
+        start += step
+        return start
+    }
+    return add
+}
+declare advance(f:ref mut fn mut(int):int):int { return f(2) }
+declare run_once(f:fn mut(int):int):int {
+    var local = f
+    return local(1)
+}
+declare test "returned counters keep independent state" {
+    var a = counter(39)
+    var b = counter(0)
+    assert_eq(a(1), 40)
+    assert_eq(advance(ref mut a), 42)
+    assert_eq(b(1), 1)
+    assert_eq(run_once(a), 43)
+}
+declare test "mutable dispatch and reassignment" {
+    const base = 10
+    var f:fn mut(int):int = (x:int):int => {
+        base += x
+        return base
+    }
+    assert_eq(f(2), 12)
+    f = twice
+    assert_eq(f(21), 42)
+    const plus = (x:int):int => x + base
+    f = plus
+    assert_eq(f(1), 11)
+}
+declare test "moving an owned mutable environment" {
+    const text = string.new("first")
+    var replace:fn mut(string):string = (next:string):string => {
+        const old = text.clone()
+        text = next
+        return old
+    }
+    assert_eq(replace("second"), "first")
+    var moved = replace
+    assert_eq(moved("third"), "second")
+}

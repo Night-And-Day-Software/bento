@@ -38,7 +38,7 @@ pub(super) fn validate(p: &syntax::Program, layouts: &HashMap<String, Layout>) -
             }
         }
         if layouts[&r.name.0].iter().any(|f| f.2 != Mode::Owned) || has_drop(p, &r.name.0) {
-            if r.name.0.starts_with("$fn<") {
+            if generics::is_callable(&r.name.0) {
                 return Err((
                     r.name.1,
                     "fn captures must be owned and cannot contain custom destructors".into(),

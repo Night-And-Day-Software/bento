@@ -1,6 +1,6 @@
 //! Closed-world dispatch. Each signature is a private enum. Named functions
 //! have unit variants and lifted closures carry their concrete environment.
-//! Generate the shared receiver body only once all targets have been seen.
+//! Generate the receiver body only once all targets have been seen.
 use super::*;
 use syntax::{Arm, Field, Function, Record, Variant};
 
@@ -15,7 +15,7 @@ fn annotation(ty: &str, span: Span, mode: Mode) -> Annotation {
 
 fn display(ty: &str) -> String {
     let (base, args) = parts(ty);
-    if base == "$fn"
+    if is_callable(ty)
         && let Some((result, params)) = args.split_last()
     {
         let inputs = params
@@ -23,12 +23,13 @@ fn display(ty: &str) -> String {
             .map(|t| display(t))
             .collect::<Vec<_>>()
             .join(", ");
-        return format!("fn({inputs}):{}", display(result));
+        let kind = if base == "$fn_mut" { "fn mut" } else { "fn" };
+        return format!("{kind}({inputs}):{}", display(result));
     }
     ty.into()
 }
 
-fn signature(f: &Function, receiver: bool, span: Span) -> Result<String> {
+fn signature(f: &Function, receiver: bool, mutable: bool, span: Span) -> Result<String> {
     let params = &f.params[usize::from(receiver)..];
     if f.never
         || f.foreign.is_some()
@@ -46,12 +47,17 @@ fn signature(f: &Function, receiver: bool, span: Span) -> Result<String> {
             .as_ref()
             .map_or("void".into(), |t| t.name.0.clone()),
     );
-    Ok(apply("$fn", &args))
+    Ok(apply(if mutable { "$fn_mut" } else { "$fn" }, &args))
 }
 
 impl Expansion<'_> {
     pub(super) fn declare_callable(&mut self, name: &str, span: Span) -> Result<()> {
-        let (_, types) = parts(name);
+        let (base, types) = parts(name);
+        let mode = if base == "$fn_mut" {
+            Mode::Exclusive
+        } else {
+            Mode::Shared
+        };
         let (&result, params) = types.split_last().expect("fn includes a result");
         self.out.records.push(Record {
             name: (name.into(), span),
@@ -69,7 +75,7 @@ impl Expansion<'_> {
             lifetimes: vec![],
             destructor: None,
         });
-        let mut args = vec![(("self".into(), span), annotation(name, span, Mode::Shared))];
+        let mut args = vec![(("self".into(), span), annotation(name, span, mode))];
         for (i, ty) in params.iter().enumerate() {
             args.push((
                 (format!("$arg{i}"), span),
@@ -112,11 +118,12 @@ impl Expansion<'_> {
             .iter()
             .find(|f| f.name.0 == key)
             .ok_or((s, "unknown callable".to_owned()))?;
-        if environment && f.params[0].1.mode != Mode::Shared {
+        let mutable = hint.is_some_and(|h| h.starts_with("$fn_mut<"));
+        if environment && !mutable && f.params[0].1.mode != Mode::Shared {
             return Err((s, "mutable closure cannot be used as fn".into()));
         }
-        let ty = signature(f, environment, s)?;
-        if let Some(expected) = hint.filter(|h| h.starts_with("$fn<"))
+        let ty = signature(f, environment, mutable, s)?;
+        if let Some(expected) = hint.filter(|h| is_callable(h))
             && expected != ty
         {
             return Err((
