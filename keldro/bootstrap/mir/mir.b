@@ -139,15 +139,17 @@ declare place(m:ref semantic.Module, g:ref mut List<Op>, i:int, action:string, h
     if kind(ref m, p) != "Id" { return expr(ref m, ref mut g, p, "Read", -1, next) }
     const root = m.targets.get(p)
     if root < 0 || kind(ref m, root) == "Function" || kind(ref m, root) == "Import" || kind(ref m, root) == "Enum" || kind(ref m, root) == "RecordDecl" { return next }
+    var after = next
     var k = action
     if k == "Take" {
         k = "Read"
         const list_read = kind(ref m, i) == "Index" && container.heap(m.types.get(child(ref m, i, 0)))
+        if list_read && m.modes.get(i) == "" && owned(ref m, m.types.get(i)) { after = emit(ref mut g, "CopyElement", i, next, -1) }
         const shared = kind(ref m, i) == "Field" && m.modes.get(i) == "ref"
         if !list_read && !shared && owned(ref m, m.types.get(i)) { k = "Move" }
     }
     const writing = k == "Write" || k == "Rebind"
-    g.push(Op { kind:k; site:i; root:root; path:path; holder:holder; next:next; other:-1 })
+    g.push(Op { kind:k; site:i; root:root; path:path; holder:holder; next:after; other:-1 })
     const at = g.len() - 1
     if writing { return at }
     return indices(ref m, ref mut g, i, at)

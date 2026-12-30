@@ -343,3 +343,8 @@
 
 - Implemented string escape decoding, doubled braces, string snapshots and default boolean and decimal integer interpolation with checked output sizing. Both 64-bit integer limits and UTF-8 matched the reference. Native harness passed 23 successful programs with Valgrind and seven failure cases. Independent frontend accepted text.b, native.b and object.b. The contracts and C changes passed 140 workspace and 119 Keldro tests, 522 matching and 207 rejected ownership sequences, cleanup comparisons and exact MVP.
 - Next implement List and Box descriptors. Character and floating interpolation, explicit format specifiers, and positional formatting remain unsupported.
+
+### Step 7 heap storage after 75d1bd9
+
+- Added List and Box descriptors, checked capacity growth and indexing, scalar reads, loans, replacement, transfer and reverse release of owned strings. Valgrind exposed an indexed string alias surviving replacement. CopyElement now distinguishes taking an independent element from a short read. Both fixtures pass under Valgrind.
+- Remaining work includes tagged layouts and propagation, aggregate elements, clone, pop, closures, specialization, libraries and scaling. Next lower enum construction and match dispatch. Full bootstrap checks must be repeated with heap.b.

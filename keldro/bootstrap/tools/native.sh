@@ -29,7 +29,7 @@ grep -q 'unsupported' "$work/log"
 test ! -e "$work/reject.o"
 
 # The Rust and Keldro versions must both trap, including at narrower widths.
-for statement in 'panic("failed")' 'const xs = [1, 2]; const i = 2; const y = xs[i]' 'var x:u8 = 255; x += 1' 'const x:int = -1; const y = x as u32' 'const x:i16 = 128; const y = x as i8' 'const x:u8 = 1; const y = x << 8' 'const n = 55296; const y = n as char'; do
+for statement in 'var xs = List<int>.new(); const y = xs.get(0)' 'panic("failed")' 'const xs = [1, 2]; const i = 2; const y = xs[i]' 'var x:u8 = 255; x += 1' 'const x:int = -1; const y = x as u32' 'const x:i16 = 128; const y = x as i8' 'const x:u8 = 1; const y = x << 8' 'const n = 55296; const y = n as char'; do
     base=$(mktemp -d "$work/trap.XXXXXX")/program
     printf 'declare main() { %s }\n' "$statement" > "$base.b"
     target/debug/keldro build "$base.b" -o "$base.rust"
