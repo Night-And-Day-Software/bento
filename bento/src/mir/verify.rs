@@ -295,7 +295,11 @@ fn body(f: &Body, functions: &[Body], at: &mut usize) -> Result<()> {
                     }
                     out = Some(Value(Ty::String));
                 }
-                Inst::StringBytes(a) | Inst::StringConcat(a, _) => {
+                Inst::TakeUtf8(a) => {
+                    consume(&mut regs, a, Ty::parse("*mut u8").unwrap())?;
+                    out = Some(Value(Ty::String));
+                }
+                Inst::StringData(a) | Inst::StringBytes(a) | Inst::StringConcat(a, _) => {
                     let check = |loan: Loan| -> Result<()> {
                         ensure!(
                             loan.ty == Ty::String && loan.mode == Mode::Shared,
@@ -307,6 +311,8 @@ fn body(f: &Body, functions: &[Body], at: &mut usize) -> Result<()> {
                     out = Some(Value(if let Inst::StringConcat(_, b) = inst {
                         check(address(&mut regs, *b)?)?;
                         Ty::String
+                    } else if matches!(inst, Inst::StringData(_)) {
+                        Ty::parse("cstr").unwrap()
                     } else {
                         Ty::Int
                     }));

@@ -105,6 +105,13 @@ impl Namespace {
         }
         Ok(ns)
     }
+    // Only trusted bundled modules may borrow raw bytes or adopt validated UTF-8.
+    pub fn native_string_intrinsics(&mut self) {
+        self.string_intrinsics();
+        for name in ["string_data", "take_utf8"] {
+            self.symbols.insert(name.into(), format!("#{name}"));
+        }
+    }
     pub fn string_intrinsics(&mut self) {
         self.symbols
             .insert("byte_count".into(), "#byte_count".into());

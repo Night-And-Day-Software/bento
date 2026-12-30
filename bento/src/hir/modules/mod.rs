@@ -107,6 +107,8 @@ struct Loader<'a> {
 
 fn standard(name: &str) -> Option<&'static str> {
     Some(match name {
+        "std.fs" => include_str!("../../../libraries/std/fs.b"),
+        "std.path" => include_str!("../../../libraries/std/path.b"),
         "std.math" => include_str!("../../../libraries/std/math.b"),
         "std.string" => include_str!("../../../libraries/std/string.b"),
         "std.test" => include_str!("../../../libraries/std/test.b"),
@@ -174,6 +176,8 @@ impl Loader<'_> {
         let mut scope = Namespace::new(id, &program, &exports, path == Path::new("<std.slice>"))?;
         if path == Path::new("<std.string>") {
             scope.string_intrinsics();
+        } else if id != 0 && (path == Path::new("<std.fs>") || path == Path::new("<std.path>")) {
+            scope.native_string_intrinsics();
         }
         for import in imports {
             let (name, members) = self.import(&path, &import)?;

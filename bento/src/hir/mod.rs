@@ -105,6 +105,8 @@ pub enum Value {
     Boolean(bool),
     Literal(Ty, u128),
     StringEqual(Box<Value>, Box<Value>),
+    StringData(Box<Value>),
+    TakeUtf8(Box<Value>),
     StringBytes(Box<Value>),
     StringConcat(Box<Value>, Box<Value>),
     Unary(Op, Ty, Box<Value>),
@@ -666,7 +668,12 @@ impl<'a> Scope<'a> {
             Expr::Call(n, args) if matches!(n.0.as_str(), "#render" | "#interpolate") => {
                 Ok(("string".into(), Mode::Owned, vec![self.render(n, args)?]))
             }
-            Expr::Call(n, args) if matches!(n.0.as_str(), "#byte_count" | "#join_strings") => {
+            Expr::Call(n, args)
+                if matches!(
+                    n.0.as_str(),
+                    "#byte_count" | "#join_strings" | "#string_data" | "#take_utf8"
+                ) =>
+            {
                 let loan = |e: &Expr| -> Result<Box<Value>> {
                     let (ty, mode, mut v) = self.pack(e, n.1)?;
                     if ty != "string" || mode != Mode::Shared {
@@ -675,6 +682,14 @@ impl<'a> Scope<'a> {
                     Ok(Box::new(v.pop().unwrap()))
                 };
                 let (ty, v) = match (n.0.as_str(), args.as_slice()) {
+                    ("#string_data", [a]) => {
+                        (Ty::parse("cstr").unwrap(), Value::StringData(loan(a)?))
+                    }
+                    ("#take_utf8", [a]) => {
+                        let (ty, ptr) = self.scalar(a, n.1)?;
+                        expect(Ty::parse("*mut u8").unwrap(), ty, n.1)?;
+                        (Ty::String, Value::TakeUtf8(Box::new(ptr)))
+                    }
                     ("#byte_count", [a]) => (Ty::Int, Value::StringBytes(loan(a)?)),
                     ("#join_strings", [a, b]) => {
                         (Ty::String, Value::StringConcat(loan(a)?, loan(b)?))

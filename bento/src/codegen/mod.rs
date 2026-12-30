@@ -424,6 +424,10 @@ fn emit(module: &mut ObjectModule, program: &mir::Program, runtime: bool) -> Res
                         Some(types::I64),
                     )?
                 }
+                Inst::StringData(a) => Some(b.ins().load(types::I64, MemFlags::new(), get(a), 0)),
+                Inst::TakeUtf8(a) => {
+                    helper(module, &mut b, "bento_finish", &[get(a)], Some(types::I64))?
+                }
                 Inst::StringBytes(a) => {
                     let a = b.ins().load(types::I64, MemFlags::new(), get(a), 0);
                     helper(module, &mut b, "strlen", &[a], Some(types::I64))?

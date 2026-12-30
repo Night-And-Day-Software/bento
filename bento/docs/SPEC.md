@@ -687,6 +687,8 @@ The [runnable example](../examples/stdlib.b) uses these bundled modules. The lar
 |---|---|
 | [std.compile](#compile-time-checks) | `prevent`, `assert` |
 | `std.io` | `println` for scalar values |
+| [std.fs](../libraries/std/fs.b) | `read_to_string`, `write`, `append`, `exists`, `create_dir`, `remove_dir`, `remove_file`, `move_file` |
+| [std.path](../libraries/std/path.b) | `join`, `is_absolute`, `parent`, `file_name`, `extension` |
 | [std.fmt](#string-interpolation-and-formatting) | `format`, `to_string` |
 | [std.math](../libraries/std/math.b) | `min`, `max`, `clamp`, `abs`, `square`, `sqrt` |
 | [std.string](../libraries/std/string.b) | `len`, `concat`, `copy`, `equals`, `is_empty`, `or_default` |
@@ -695,6 +697,30 @@ The [runnable example](../examples/stdlib.b) uses these bundled modules. The lar
 | [std.test](../libraries/std/test.b) | `assert`, `assert_eq`, `assert_ne` |
 
 Use `string.len(ref text)` for the UTF-8 byte count. `string.concat(ref a, ref b)` and `string.copy(ref a)` allocate independent strings. Option and Result predicates borrow their input. Both `unwrap_or` functions consume the enum and evaluate the fallback before the call. `math.sqrt` accepts a `number` and panics for negative inputs. Reversed clamp bounds and failed assertions also panic. Assertions are ordinary calls. See [§18](#18-testing) for their use in test blocks.
+
+### Files and paths
+
+The [file example](../examples/files.b) reads the MVP source when run from the workspace root with `bento run examples/files.b`. The [test suite](../examples/files_tests.b) covers path components and missing files.
+
+```bento
+@bake(std.fs)
+@bake(std.path)
+
+declare load(dir:ref string, name:ref string):Result<string,string> {
+    const source = path.join(ref dir, ref name)
+    return fs.read_to_string(ref source)
+}
+```
+
+Both modules borrow each argument as `ref string`. Their string results are independent owners. Paths use POSIX separators. Relative file operations start at the process working directory.
+
+- `path.join(base, child)` inserts a slash when needed. An absolute child replaces the base. An empty argument leaves the other path unchanged.
+- `path.is_absolute(text)` checks for a leading slash. `path.parent(text)` and `path.file_name(text)` ignore trailing slashes. The parent of `/` is `/`. Missing components return `""`.
+- `path.extension(text)` returns the suffix after the final dot in the file name. A leading dot alone does not introduce an extension. Path functions preserve literal `.` and `..` components and never access the filesystem.
+- `fs.read_to_string(name)` returns `Result<string,string>`. The whole file must be valid UTF-8 without NUL bytes. Empty files produce an empty string.
+- `fs.write(name, text)` creates or truncates a file. `fs.append(name, text)` creates or appends. Both return `Result<int,string>` with the byte count on success. A failed write can leave partial contents.
+- `fs.create_dir(name)`, `fs.remove_dir(name)`, `fs.remove_file(name)` and `fs.move_file(src, dst)` return `Result<boolean,string>` with `Ok(true)` on success. Directory operations affect one level and removal requires an empty directory. Moves use POSIX rename semantics and can replace an existing destination.
+- `fs.exists(name)` returns a boolean. Missing and inaccessible paths can both produce false. Handle the operation's own error even after checking existence.
 
 ### String interpolation and formatting
 

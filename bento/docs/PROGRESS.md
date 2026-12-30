@@ -131,3 +131,9 @@
 - Extended the function suite with independent returned counters, higher-order calls, reassignment and moving an owned string environment. CLI tests reject immutable calls, overlapping loans, borrowed captures, signature mismatches and use after move.
 - Passed formatting, Clippy with warnings denied, 119 workspace tests, all six Bento suites separately (37 tests), the §7 counter example, 93 documentation links and anchors, and whitespace checks. The native MVP printed 35. The ownership model matched 522 traces and rejected 207 invalid sequences. Valgrind reported no errors or leaks for a returned, moved and replaced string environment.
 - Borrowed captures, custom destructors in captures and recursive inline environments remain unsupported for both function types. Owned callable parameters require a mutable local binding to invoke an exclusive receiver.
+
+## §19 Files and paths
+
+- Added [std.fs and std.path](SPEC.md#files-and-paths) in Bento with private compiler support for borrowing string bytes and adopting validated allocations. Added a [read example](../examples/files.b), [path and error tests](../examples/files_tests.b) and native integration tests for temporary directories, file operations, invalid text, ownership and private helpers.
+- Passed formatting, Clippy with warnings denied, 122 workspace tests, all seven Bento suites separately (40 tests), the §19 snippet, spec links and anchors, and staged whitespace checks. The MVP printed 35. Valgrind found no errors or leaks in the filesystem exercise or the ownership model (522 traces matched, 207 invalid sequences rejected).
+- Verified on x86-64 Linux. Paths use POSIX rules. Reads require NUL-free UTF-8. Binary streams, directory listing and Windows support remain open.

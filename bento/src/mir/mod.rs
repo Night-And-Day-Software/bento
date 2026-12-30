@@ -17,6 +17,8 @@ pub enum Inst {
     Boolean(bool),
     Literal(Ty, u128),
     StringEqual([(Reg, bool); 2]),
+    StringData(Reg),
+    TakeUtf8(Reg),
     StringBytes(Reg),
     StringConcat(Reg, Reg),
     Unary(Op, Ty, Reg),
@@ -158,6 +160,14 @@ impl Builder<'_> {
             Value::JoinStrings(values) => {
                 let regs = self.operands(values);
                 self.emit(Inst::JoinStrings(regs))
+            }
+            Value::StringData(a) => {
+                let r = self.expr(a);
+                self.emit(Inst::StringData(r))
+            }
+            Value::TakeUtf8(a) => {
+                let r = self.expr(a);
+                self.emit(Inst::TakeUtf8(r))
             }
             Value::StringBytes(a) => {
                 let r = self.expr(a);
