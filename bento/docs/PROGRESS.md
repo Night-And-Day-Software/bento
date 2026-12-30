@@ -182,3 +182,9 @@
 - On Linux x86-64, GDB stopped at `mvp.b:3` in `add` and showed the caller. The program printed 35. Editing an imported arithmetic function changed the result from 5 to 6, compiled one function and reused 68. GDB stopped in the edited module. The resulting executable matched the uncached build byte for byte.
 - Passed workspace formatting, Clippy with warnings denied, all 135 Rust tests, 10 LSP tests and 70 Bento tests across 12 separate suites. The ownership model matched 522 native traces and rejected 207 invalid sequences. Checked the new documentation links and staged whitespace.
 - Source loading and parsing still run on cache hits. Edits repeat semantic analysis. Explicit native library flags bypass caching. Local variable inspection, eviction and native macOS and Windows verification remain open.
+
+## §26 Lexer in Bento
+
+- Added the [Bento lexer](../bootstrap/lexer.b), a [token dumper](../bootstrap/main.b), [native tests](../bootstrap/lexer_tests.b) and [Rust comparison tests](../tests/bootstrap_lexer.rs). Added both test commands to native CI.
+- On Linux x86-64, token kinds and byte spans matched Logos across 66 Bento files in the examples, libraries and bootstrap directories plus focused valid and malformed inputs. Passed formatting, Clippy with warnings denied, 136 workspace tests and 73 Bento tests in 13 separate suites. The native MVP printed 35. The ownership model matched 522 traces and rejected 207 invalid sequences.
+- The compiler still uses Logos. The standalone lexer accepts NUL-free UTF-8 strings and leaves literal decoding to a future Bento parser. Native macOS and Windows execution remains unverified locally.

@@ -1158,6 +1158,16 @@ The following tools accept a source path or use the nearest package.
 
 Stage 0: Rust compiler. Stage 1: Rust-based Bento compiler. Stage 2: Bento-based compiler. Stage 3: compile Bento with itself. Stage 4: verify bootstrap. Initially retain Cranelift through a custom C ABI bridge rather than rewriting the backend.
 
+The [Bento lexer](../bootstrap/lexer.b) is the first standalone Stage 2 component. The Rust compiler still uses Logos. From `bento/`, run the [token dumper](../bootstrap/main.b) and [lexer tests](../bootstrap/lexer_tests.b) with a built compiler on PATH.
+
+```sh
+BENTO_SOURCE=examples/mvp.b bento run bootstrap/main.b
+bento test bootstrap/lexer_tests.b
+cargo test --test bootstrap_lexer
+```
+
+`lexer.lex(ref source)` takes a UTF-8 string without NUL and returns `Result<List<Token>,Token>`. Each token carries a kind name and a half-open byte range into the input. The dumper prints one `kind start end` line per token, or a single `Invalid` or `UnterminatedComment` line for the first error. Keep the original source to recover identifier and literal spellings. Contextual words such as `class` and `test` remain identifiers at this stage. The [comparison test](../tests/bootstrap_lexer.rs) checks kinds and byte ranges against the Rust lexer.
+
 ## 27. MVP
 
 ```bento
