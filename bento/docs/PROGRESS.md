@@ -216,3 +216,10 @@
 - Added [native tests](../bootstrap/mir_tests.b) and [Rust comparisons](../tests/bootstrap_semantic.rs) for shortening, mismatched returns, undeclared bounds, independent nested loans and record replacement.
 - Linux x86-64 checks passed for formatting, 138 Rust workspace tests, 87 Bento tests across 16 suites, the native MVP (35), documentation links and whitespace. Both checkers agreed with the sequence model on 522 valid and 207 invalid cases. Native output matched all valid traces.
 - Whole-record references remain conservative. Generic containers with borrowed elements, full receiver lifetime inference, executable cleanup and native backend integration remain open. macOS and Windows were not run locally.
+
+## §26 Borrowed generic containers in Bento
+
+- Added [container type handling](../bootstrap/container.b), type parameter inference for simple functions and records, and [standalone borrowed payloads](SPEC.md#borrowed-containers-in-the-standalone-checker) in Option, Result, Box and List. MIR now distinguishes match arms and propagation paths. Ownership tracks loans through extraction, forwarding, replacement and clearing.
+- Extended the [Rust comparison](../tests/bootstrap_semantic.rs) with the heap example, element borrows and generic views. Added [Bento tests](../bootstrap/mir_tests.b) for nested payloads, local escapes, named lifetimes, access modes and surviving aliases. Verified the documented example and its rejected variant.
+- Linux x86-64 checks passed for workspace formatting, 138 Rust tests, 92 Bento tests across 16 suites, the native MVP (35), links and whitespace. Both checkers matched 522 valid and 207 invalid model sequences. Native output matched all valid traces.
+- Stored references inside heap and enum payloads are a standalone extension. The Rust backend retains its existing restrictions. List loans remain conservative across individual replacements and pops. Full generic specialization, trait bounds and native execution of the extension remain open. macOS and Windows were not run locally.

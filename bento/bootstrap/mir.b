@@ -1,3 +1,4 @@
+@bake(container)
 @bake(semantic)
 
 -- One instruction per control-flow vertex. A place is a declaration plus
@@ -39,9 +40,31 @@ declare owned(m:ref semantic.Module, ty:string):boolean {
         for j in 0..pos { if pending.get(j) == name { visited = true; break } }
         pos += 1
         if visited || name == "" { continue }
-        if name == "string" { return true }
+        if name == "string" || container.heap(name.clone()) || container.exclusive(name.clone()) { return true }
+        -- Expanding recursive specializations cannot prove copyability.
+        if pos > m.nodes.len() + 128 { return true }
+        const family = container.family(name.clone())
+        if family == "Option" || family == "Result" {
+            for j in 1..3 {
+                const slot = container.slot(name.clone(), j)
+                if slot.1 == "" { pending.push(slot.0) }
+            }
+            continue
+        }
         for i in 0..m.nodes.len() {
-            if m.types.get(i) != name { continue }
+            if family != "" && kind(ref m, i) == "RecordDecl" && m.types.get(i) == family {
+                const params = semantic.parameters(ref m, i)
+                const args = container.arguments(name.clone(), params.len())
+                const decl = m.nodes.borrow(i)
+                for j in 1..decl.children.len() {
+                    const f = decl.children.get(j)
+                    if kind(ref m, f) != "Member" || m.modes.get(f) == "ref" { continue }
+                    if m.modes.get(f) == "mut" { return true }
+                    pending.push(container.substitute(m.types.get(f), ref params, ref args))
+                }
+                break
+            }
+            if family != "" || m.types.get(i) != name { continue }
             const n = m.nodes.borrow(i)
             const record = n.kind == "RecordDecl"
             const variant = n.kind == "Variant"
@@ -64,6 +87,11 @@ declare place(m:ref semantic.Module, g:ref mut List<Op>, i:int, action:string, h
     var p = i
     var path = List<string>.new()
     while kind(ref m, p) == "Field" || kind(ref m, p) == "Index" {
+        const parent = child(ref m, p, 0)
+        if kind(ref m, p) == "Index" && container.family(m.types.get(parent)) == "List" {
+            p = parent
+            continue
+        }
         const field = m.nodes.borrow(child(ref m, p, 1))
         if kind(ref m, p) == "Index" && field.kind != "Number" { path.push("*") }
         else { path.push(field.text.clone()) }
@@ -75,7 +103,9 @@ declare place(m:ref semantic.Module, g:ref mut List<Op>, i:int, action:string, h
     var k = action
     if k == "Take" {
         k = "Read"
-        if owned(ref m, m.types.get(i)) && !(kind(ref m, i) == "Field" && m.modes.get(i) == "ref") { k = "Move" }
+        const list_read = kind(ref m, i) == "Index" && container.heap(m.types.get(child(ref m, i, 0)))
+        const shared = kind(ref m, i) == "Field" && m.modes.get(i) == "ref"
+        if !list_read && !shared && owned(ref m, m.types.get(i)) { k = "Move" }
     }
     const writing = k == "Write" || k == "Rebind"
     g.push(Op { kind:k; site:i; root:root; path:path; holder:holder; next:next; other:-1 })
@@ -107,17 +137,30 @@ declare expr(m:ref semantic.Module, g:ref mut List<Op>, i:int, action:string, ho
     var j = n.children.len()
     if k == "Call" {
         if m.types.get(i) == "never" { at = -1 }
-        at = emit(ref mut g, "Call", i, at, -1)
         const loan = i
-        if holder >= 0 {
-            -- The call uses every argument even when its result is dead.
-            g.set(at, Op { kind:"Call"; site:i; root:-1; path:List<string>.new(); holder:holder; next:next; other:-1 })
+        var dest = holder
+        var method = ""
+        var heap = false
+        if kind(ref m, a) == "Field" {
+            const field = m.nodes.borrow(child(ref m, a, 1))
+            method = field.text.clone()
+            const base = child(ref m, a, 0)
+            heap = container.heap(m.types.get(base))
+            if heap && (method == "set" || method == "push") {
+                var root = base
+                while kind(ref m, root) == "Field" { root = child(ref m, root, 0) }
+                dest = m.targets.get(root)
+            }
         }
+        -- The call uses every argument even when its result is dead.
+        g.push(Op { kind:"Call"; site:i; root:-1; path:List<string>.new(); holder:dest; next:at; other:-1 })
+        at = g.len() - 1
         var use = "Take"
         if m.targets.get(i) < 0 {
             const callee = m.nodes.borrow(a)
             if callee.text != "Some" && callee.text != "Ok" && callee.text != "Err" { use = "Read" }
         }
+        if (heap && (method == "set" || method == "push")) || (method == "new" && container.heap(m.types.get(i))) { use = "Take" }
         while j > 1 {
             j -= 1
             at = expr(ref m, ref mut g, n.children.get(j), use.clone(), loan, at)
@@ -127,14 +170,20 @@ declare expr(m:ref semantic.Module, g:ref mut List<Op>, i:int, action:string, ho
             var access = "Read"
             const param = child(ref m, m.targets.get(i), 1)
             if param >= 0 && m.modes.get(param) == "mut" { access = "Exclusive" }
-            at = expr(ref m, ref mut g, base, access, loan, at)
+            if heap {
+                if method == "borrow" { access = "Shared" }
+                if method == "borrow_mut" || method == "set" || method == "push" || method == "clear" || method == "pop" { access = "Exclusive" }
+                if method == "into_inner" { access = "Move" }
+            }
+            if kind(ref m, base) != "Apply" { at = expr(ref m, ref mut g, base, access, loan, at) }
         }
         return at
     }
     if k == "Try" {
         const failure = emit(ref mut g, "Return", i, -1, -1)
-        const branch = emit(ref mut g, "Branch", i, next, failure)
-        return expr(ref m, ref mut g, a, "Take", holder, branch)
+        g.push(Op { kind:"Unwrap"; site:i; root:-1; path:List<string>.new(); holder:holder; next:next; other:failure })
+        const branch = g.len() - 1
+        return expr(ref m, ref mut g, a, "Take", i, branch)
     }
     if k == "Binary.And" || k == "Binary.Or" {
         const right = expr(ref m, ref mut g, child(ref m, i, 1), "Read", -1, next)
@@ -250,9 +299,12 @@ declare stmt(m:ref semantic.Module, g:ref mut List<Op>, i:int, next:int, stop:in
             const arm = m.nodes.borrow(n.children.get(j))
             const body = arm.children.get(arm.children.len() - 1)
             const entry = stmt(ref m, ref mut g, body, next, stop, again, fn_id, contract_id, failure)
-            at = emit(ref mut g, "Branch", i, entry, at)
+            var binding = -1
+            if arm.children.len() == 3 { binding = arm.children.get(1) }
+            g.push(Op { kind:"Case"; site:arm.children.get(0); root:-1; path:List<string>.new(); holder:binding; next:entry; other:at })
+            at = g.len() - 1
         }
-        return expr(ref m, ref mut g, a, "Take", -1, at)
+        return expr(ref m, ref mut g, a, "Take", i, at)
     }
     if k == "Proof" { return conditions(ref m, ref mut g, i, false, next, failure) }
     var base = a

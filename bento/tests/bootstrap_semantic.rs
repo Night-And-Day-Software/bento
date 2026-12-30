@@ -272,6 +272,7 @@ fn ownership_cases(exe: &Path, file: &Path) {
         "ownership_flow",
         "ownership_rebind",
         "ownership_records",
+        "heap",
         "contracts",
         "counter",
         "aggregates",
@@ -283,6 +284,39 @@ fn ownership_cases(exe: &Path, file: &Path) {
     }
     let moved = Some("moved");
     let conflict = Some("conflicting");
+    for (body, error) in [
+        (
+            "var a:List<int> = [1]; const r = a.borrow(0); a.push(2); show(ref r)",
+            conflict,
+        ),
+        (
+            "var a:List<int> = [1]; const r = a.borrow(0); show(ref r); a.push(2)",
+            None,
+        ),
+        (
+            "var a:List<int> = [1]; const r = ref a[0]; a.clear(); show(ref r)",
+            conflict,
+        ),
+        (
+            "var a = Box.new(1); const r = a.borrow(); a.set(2); show(ref r)",
+            conflict,
+        ),
+        (
+            "var a = Box.new(1); const r = a.borrow(); show(ref r); a.set(2)",
+            None,
+        ),
+        (
+            "var x = 1; const v:View<int> = view(ref x); x = 2; show(ref v.item)",
+            conflict,
+        ),
+        (
+            "var x = 1; const v = view(ref x); show(ref v.item); x = 2",
+            None,
+        ),
+    ] {
+        fs::write(file, format!("declare type View<@a,T> {{ item:ref @a T }}\ndeclare view<@a,T>(item:ref @a T):View<@a,T> {{ return View {{ item:ref item }} }}\ndeclare show(x:ref int) {{}}\ndeclare main() {{ {body} }}")).unwrap();
+        compare_mir(exe, file, error);
+    }
     for (body, error) in [
         ("const y = x; sink(x)", moved),
         ("sink(x); sink(x)", moved),

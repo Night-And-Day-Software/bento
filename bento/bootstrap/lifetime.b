@@ -1,3 +1,4 @@
+@bake(container)
 @bake(semantic)
 @bake(parser)
 @bake(std.bytes)
@@ -48,11 +49,13 @@ declare error_at(m:ref semantic.Module, i:int, msg:string):parser.Diagnostic {
 }
 
 -- Substitute record lifetime arguments positionally at every nesting level.
-declare expand(m:ref semantic.Module, out:ref mut List<Leaf>, owner:int, slot:int, spec:int, path:string, scope:int, args:ref List<string>, depth:int):Option<parser.Diagnostic> {
+declare expand(m:ref semantic.Module, out:ref mut List<Leaf>, owner:int, slot:int, spec:int, path:string, scope:int, args:ref List<string>, types:ref List<string>, depth:int):Option<parser.Diagnostic> {
     if depth > 64 { return Some(error_at(ref m, spec, "recursive borrowed record")) }
     const n = m.nodes.borrow(spec)
     const params = names(ref m, scope)
     const record = m.targets.get(spec)
+    const parameters = semantic.parameters(ref m, scope)
+    const concrete = container.substitute(m.types.get(spec), ref parameters, ref types)
     var actual = List<string>.new()
     for j in 0..n.children.len() {
         const id = m.nodes.borrow(n.children.get(j))
@@ -65,13 +68,31 @@ declare expand(m:ref semantic.Module, out:ref mut List<Leaf>, owner:int, slot:in
         var life = ""
         if actual.len() > 0 { life = actual.get(0) }
         if life == "" && slot >= 0 { life = "#{slot}{path}" }
-        out.push(Leaf { owner:owner; slot:slot; path:path; life:life; mode:n.mode.clone(); ty:n.text.clone() })
+        out.push(Leaf { owner:owner; slot:slot; path:path; life:life; mode:n.mode.clone(); ty:concrete })
+        return None
+    }
+    const family = container.family(m.types.get(spec))
+    if family == "List" || family == "Box" || family == "Option" || family == "Result" {
+        for j in 1..n.children.len() {
+            var tag = "item"
+            if family == "Option" { tag = "Some" }
+            if family == "Result" {
+                tag = "Ok"
+                if j == 2 { tag = "Err" }
+            }
+            match expand(ref m, ref mut out, owner, slot, n.children.get(j), "{path}.{tag}", scope, ref args, ref types, depth + 1) {
+                case Some(e) { return Some(e) }
+                case None {}
+            }
+        }
         return None
     }
     if record < 0 { return None }
     const decl = m.nodes.borrow(record)
     if decl.kind != "RecordDecl" { return None }
     const formal = names(ref m, record)
+    const vars = semantic.parameters(ref m, record)
+    const fields = container.arguments(concrete, vars.len())
     if formal.len() != actual.len() { return Some(error_at(ref m, spec, "record lifetime argument count mismatch")) }
     for j in 2..decl.children.len() {
         const bound = m.nodes.borrow(decl.children.get(j))
@@ -85,7 +106,7 @@ declare expand(m:ref semantic.Module, out:ref mut List<Leaf>, owner:int, slot:in
     for j in 1..decl.children.len() {
         const field = m.nodes.borrow(decl.children.get(j))
         if field.kind != "Member" { continue }
-        match expand(ref m, ref mut out, owner, slot, field.children.get(1), "{path}.{field.text}", record, ref actual, depth + 1) {
+        match expand(ref m, ref mut out, owner, slot, field.children.get(1), "{path}.{field.text}", record, ref actual, ref fields, depth + 1) {
             case Some(e) { return Some(e) }
             case None {}
         }
@@ -112,6 +133,7 @@ pub declare signatures(m:ref semantic.Module):Result<List<Leaf>,parser.Diagnosti
         const decl = m.nodes.borrow(i)
         if decl.kind != "Function" && decl.kind != "Method" && decl.kind != "RecordDecl" { continue }
         const params = names(ref m, i)
+        const types = semantic.parameters(ref m, i)
         for j in 0..params.len() {
             if index(ref params, params.get(j)) != j { return Err(error_at(ref m, i, "duplicate lifetime")) }
         }
@@ -127,7 +149,7 @@ pub declare signatures(m:ref semantic.Module):Result<List<Leaf>,parser.Diagnosti
                 spec = n.children.get(1)
                 slot = id
             } else { if n.kind != "Type" { continue } }
-            match expand(ref m, ref mut out, i, slot, spec, "", i, ref params, 0) {
+            match expand(ref m, ref mut out, i, slot, spec, "", i, ref params, ref types, 0) {
                 case Some(e) { return Err(e) }
                 case None {}
             }
@@ -186,6 +208,11 @@ pub declare destination(m:ref semantic.Module, site:int, holder:int, leaf:string
                 var lhs = n.children.get(0)
                 loop {
                     const part = m.nodes.borrow(lhs)
+                    if part.kind == "Index" && container.heap(m.types.get(part.children.get(0))) {
+                        path = ".item{path}"
+                        lhs = part.children.get(0)
+                        continue
+                    }
                     if part.kind != "Field" { break }
                     const field = m.nodes.borrow(part.children.get(1))
                     path = ".{field.text}{path}"
@@ -194,6 +221,7 @@ pub declare destination(m:ref semantic.Module, site:int, holder:int, leaf:string
                 break
             }
             if n.kind == "Call" || n.kind == "Block" { break }
+            if n.kind == "Array" && container.family(m.types.get(i)) == "List" { path = ".item{path}" }
             if n.kind == "Record" {
                 var j = 2
                 while j < n.children.len() {
@@ -216,9 +244,39 @@ pub declare outputs(m:ref semantic.Module, leaves:ref List<Leaf>, call:int, site
     const n = m.nodes.borrow(call)
     if target < 0 {
         const callee = m.nodes.borrow(n.children.get(0))
+        if callee.text == "Some" || callee.text == "Ok" || callee.text == "Err" {
+            paths.push(".{callee.text}{path}")
+        }
         if callee.kind == "Field" {
             const method = m.nodes.borrow(callee.children.get(1))
-            if method.text == "clone" { paths.push(path) }
+            const base = callee.children.get(0)
+            if method.text == "clone" { paths.push(path.clone()) }
+            if method.text == "new" && container.heap(m.types.get(call)) { paths.push(".item{path}") }
+            if container.heap(m.types.get(base)) {
+                if inside(ref m, base, site) {
+                    if method.text == "borrow" || method.text == "borrow_mut" {
+                        paths.push(strip(path.clone(), ".item"))
+                    }
+                    if prefix(path.clone(), ".item") {
+                        const inner = strip(path.clone(), ".item")
+                        if method.text == "get" || method.text == "into_inner" { paths.push(inner.clone()) }
+                        if method.text == "pop" { paths.push(".Some{inner}") }
+                    }
+                } else {
+                    if method.text == "push" || method.text == "set" {
+                        var dest = ".item{path}"
+                        var root = base
+                        loop {
+                            const part = m.nodes.borrow(root)
+                            if part.kind != "Field" { break }
+                            const field = m.nodes.borrow(part.children.get(1))
+                            dest = ".{field.text}{dest}"
+                            root = part.children.get(0)
+                        }
+                        paths.push(dest)
+                    }
+                }
+            }
         }
         return paths
     }
@@ -231,6 +289,11 @@ pub declare outputs(m:ref semantic.Module, leaves:ref List<Leaf>, call:int, site
         var pos = arg
         if param.children.len() == 1 { pos = 0 } else { arg += 1 }
         if pos >= n.children.len() || !inside(ref m, n.children.get(pos), site) { continue }
+        -- A type variable can stand for an entire borrowed container.
+        const vars = semantic.parameters(ref m, target)
+        if vars.len() > 0 && m.types.get(slot) == m.types.get(target) && param.kind == "Parameter" {
+            paths.push(path.clone())
+        }
         for k in 0..leaves.len() {
             const input = leaves.borrow(k)
             if input.slot != slot || input.path != path { continue }

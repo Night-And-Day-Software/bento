@@ -79,3 +79,40 @@ declare test "an unrelated input cannot supply a returned borrow" {
 declare test "borrowed sibling expires independently after a record copy" {
     checked("declare type Pair<@a,@b> {{ a:ref @a int; b:ref @b int }}\ndeclare main() {{ var x = 1; var y = 2; const p = Pair {{ a:ref x; b:ref y }}; const q = p; x = 3; const n = q.b }}")
 }
+
+declare rejects(source:string, reason:string) {
+    match ownership.check(ref source) {
+        case Ok(_) { panic("unexpectedly accepted {source}") }
+        case Err(e) { if e.message != reason { panic("expected {reason}, got {e.message}") } }
+    }
+}
+
+declare test "nested option and result payloads retain their loans" {
+    rejects("declare main() {{ var x = 1; const a:Option<Result<ref int,string>> = Some(Ok(ref x)); match a {{ case Some(b) {{ match b {{ case Ok(y) {{ x = 3; const z = y }} case Err(e) {{}} }} }} case None {{}} }} }}", "conflicting borrow")
+    checked("declare main() {{ var x = 1; const a:Option<ref int> = Some(ref x); match a {{ case Some(y) {{ const z = y; x = 2 }} case None {{}} }} }}")
+}
+
+declare test "named payload lifetimes survive propagation and calls" {
+    const wrap = "declare wrap<@a>(x:ref @a int):Option<ref @a int> {{ return Some(ref x) }}\n"
+    const pass = "declare pass<@a>(x:ref @a int):Option<ref @a int> {{ const y = wrap(ref x)?; return Some(ref y) }}\n"
+    rejects("{wrap}{pass}declare main() {{ var x = 1; const p = pass(ref x); x = 2; match p {{ case Some(y) {{ const n = y }} case None {{}} }} }}", "conflicting borrow")
+    rejects("declare bad(x:ref int):Option<ref int> {{ const y = 2; return Some(ref y) }}", "escaping local reference")
+    rejects("declare bad<@a,@b>(x:ref @a int,y:ref @b int):Result<int,ref @b int> {{ return Err(ref x) }}", "result violates input lifetime")
+}
+
+declare test "box and list replacement release stored loans but not extracted copies" {
+    checked("declare main() {{ var x = 1; var a:List<ref int> = [ref x]; a.clear(); x = 2; const n = a.len() }}")
+    checked("declare main() {{ var x = 1; const y = 2; var b = Box.new(ref x); b.set(ref y); x = 3; const n = b.get() }}")
+    rejects("declare main() {{ var x = 1; var a = List<ref int>.new(); a.push(ref x); const y = a.get(0); a.clear(); x = 2; const n = y }}", "conflicting borrow")
+    rejects("declare main() {{ var x = 1; const a = Box.new(ref x); const y = a.into_inner(); x = 3; const n = y }}", "conflicting borrow")
+}
+
+declare test "payload modes are part of container types" {
+    rejects("declare main() {{ const x = 1; const p:Option<ref int> = Some(x) }}", "container payload reference mode mismatch")
+    rejects("declare main() {{ var x = 1; const p:Option<ref mut int> = Some(ref mut x); const q = p.clone() }}", "cannot clone exclusive payload")
+}
+
+declare test "an existing reference survives packaging and generic forwarding" {
+    const pass = "declare pass<T>(x:T):T {{ return x }}\n"
+    rejects("{pass}declare main() {{ var x = 1; const r = ref x; const p:Option<ref int> = Some(r); const q = pass(p); x = 2; match q {{ case Some(y) {{ const z = y }} case None {{}} }} }}", "conflicting borrow")
+}

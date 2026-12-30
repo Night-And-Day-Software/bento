@@ -123,10 +123,17 @@ impl Parser {
         self.need("Id")
         self.finish("Lifetime", start, first)
     }
-    declare angles(ref mut self) {
+    declare angles(ref mut self, parameters:boolean) {
         if !self.take("Less") { return }
         loop {
-            if self.take("At") { self.lifetime_name() } else { self.annotation() }
+            if self.take("At") { self.lifetime_name() } else {
+                if parameters && self.at("Id") {
+                    const start = self.pos
+                    const first = self.nodes.len()
+                    self.name()
+                    self.finish("TypeParam", start, first)
+                } else { self.annotation() }
+            }
             if self.take("Colon") {
                 if self.take("At") {
                     const start = self.pos
@@ -191,7 +198,7 @@ impl Parser {
             return
         }
         if !self.take("Int") && !self.take("Str") { self.path() }
-        self.angles()
+        self.angles(false)
     }
     declare parameters(ref mut self) {
         self.need("Open")
@@ -332,7 +339,7 @@ impl Parser {
                 continue
             }
             if self.at("Less") && self.applied() {
-                self.angles()
+                self.angles(false)
                 self.finish("Apply", start, first)
                 continue
             }
@@ -547,7 +554,7 @@ impl Parser {
     }
     declare function(ref mut self, body:boolean) {
         self.name()
-        self.angles()
+        self.angles(true)
         self.signature()
         if body { self.block(); return }
         if self.word("variadic") && self.error == "" {
@@ -626,10 +633,10 @@ impl Parser {
         if self.word("impl") && self.look(1) != "Open" {
             kind = "Impl"
             self.pos += 1
-            self.angles()
+            self.angles(false)
             self.path()
             if self.take("For") { self.name() }
-            self.angles()
+            self.angles(false)
             self.members("Impl")
             self.finish(kind, start, first)
             return
@@ -640,7 +647,7 @@ impl Parser {
             if self.word("class") { kind = "Class" }
             self.pos += 1
             self.name()
-            self.angles()
+            self.angles(true)
             if self.take("Colon") {
                 self.path()
                 while self.take("Comma") { self.path() }

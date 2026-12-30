@@ -1,3 +1,4 @@
+@bake(container)
 @bake(lifetime)
 @bake(mir)
 @bake(semantic)
@@ -93,6 +94,33 @@ declare borrowed(m:ref semantic.Module, g:ref List<mir.Op>, origin:ref mir.Op, l
         var bad = state.conflict
         if op.kind == "Reset" && op.site == h { continue }
         if op.kind == "Dead" && op.root == h { continue }
+        -- A payload follows only the arm selected by its variant tag.
+        if op.kind == "Case" && lifetime.inside(ref m, h, op.site) {
+            const label = m.nodes.borrow(op.site)
+            const tag = ".{label.text}"
+            if lifetime.prefix(state.path.clone(), tag.clone()) {
+                if bad >= 0 { return Some(problem(ref m, bad, "conflicting borrow")) }
+                if op.holder >= 0 {
+                    const rest = lifetime.strip(state.path.clone(), tag)
+                    queue.push(State { pc:op.next; holder:op.holder; conflict:-1; path:rest; site:op.holder })
+                }
+            } else {
+                if op.other >= 0 { queue.push(State { pc:op.other; holder:h; conflict:bad; path:state.path.clone(); site:state.site }) }
+            }
+            continue
+        }
+        if op.kind == "Unwrap" && op.site == h {
+            if bad >= 0 { return Some(problem(ref m, bad, "conflicting borrow")) }
+            if lifetime.prefix(state.path.clone(), ".Err") {
+                queue.push(State { pc:op.other; holder:h; conflict:-1; path:state.path.clone(); site:state.site })
+            } else {
+                var tag = ".Ok"
+                if lifetime.prefix(state.path.clone(), ".Some") { tag = ".Some" }
+                const rest = lifetime.strip(state.path.clone(), tag)
+                transfer(ref m, ref mut queue, ref op, rest)
+            }
+            continue
+        }
         if op.kind == "Call" && op.site == h {
             if bad >= 0 { return Some(problem(ref m, bad, "conflicting borrow")) }
             if op.holder >= 0 {
@@ -116,6 +144,19 @@ declare borrowed(m:ref semantic.Module, g:ref List<mir.Op>, origin:ref mir.Op, l
             continue
         }
         if op.root == h && op.kind != "Init" {
+            -- A destructive replacement does not read the old payload.
+            -- A loan previously extracted from it has its own holder.
+            if op.kind == "Exclusive" && op.holder >= 0 {
+                const call = m.nodes.borrow(op.holder)
+                if call.kind == "Call" {
+                    const callee = m.nodes.borrow(call.children.get(0))
+                    if callee.kind == "Field" && callee.children.get(0) == op.site {
+                        const method = m.nodes.borrow(callee.children.get(1))
+                        const family = container.family(m.types.get(op.site))
+                        if (family == "List" && method.text == "clear") || (family == "Box" && method.text == "set") { continue }
+                    }
+                }
+            }
             var access = ""
             for j in 0..op.path.len() {
                 const field = op.path.get(j)
@@ -123,12 +164,23 @@ declare borrowed(m:ref semantic.Module, g:ref List<mir.Op>, origin:ref mir.Op, l
             }
             const covers = lifetime.prefix(state.path.clone(), access.clone())
             if (op.kind == "Write" || op.kind == "Rebind") && covers && m.modes.get(h) == "" {
-                if !lifetime.inside(ref m, op.holder, state.site) { continue }
+                const lhs = m.nodes.borrow(op.site)
+                const indexed = lhs.kind == "Index" && container.heap(m.types.get(lhs.children.get(0)))
+                if !indexed && !lifetime.inside(ref m, op.holder, state.site) { continue }
             }
             if covers || lifetime.prefix(access.clone(), state.path.clone()) {
                 if bad >= 0 { return Some(problem(ref m, bad, "conflicting borrow")) }
-                if loan(ref op) || op.kind == "Escape" || op.kind == "Move" || (op.kind == "Read" && (state.path != "" || m.modes.get(h) == "")) {
-                    const rest = lifetime.strip(state.path.clone(), access)
+                var carries = state.path != "" || m.modes.get(h) == ""
+                if op.holder >= 0 {
+                    const dest = m.nodes.borrow(op.holder)
+                    if dest.kind == "Call" || container.heap(m.types.get(op.holder)) || m.modes.get(op.holder) != "" { carries = true }
+                }
+                if loan(ref op) || op.kind == "Escape" || op.kind == "Move" || (op.kind == "Read" && carries) {
+                    var rest = lifetime.strip(state.path.clone(), access)
+                    const site = m.nodes.borrow(op.site)
+                    if site.kind == "Index" && container.heap(m.types.get(site.children.get(0))) {
+                        rest = lifetime.strip(rest.clone(), ".item")
+                    }
                     transfer(ref m, ref mut queue, ref op, rest)
                 }
                 if op.kind == "Move" && covers { continue }

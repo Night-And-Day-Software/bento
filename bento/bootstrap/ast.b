@@ -33,7 +33,7 @@ declare annotation(raw:ref string):(string,string) {
             while i < tokens.len() {
                 const t = tokens.borrow(i)
                 i += 1
-                if t.kind == "Ref" { mode = "ref"; continue }
+                if t.kind == "Ref" && name == "" { mode = "ref"; continue }
                 if t.kind == "Mut" && mode == "ref" { mode = "mut"; continue }
                 if t.kind == "Less" && i < tokens.len() {
                     const next = tokens.borrow(i)
@@ -86,7 +86,7 @@ declare build(source:ref string, syntax:ref List<parser.Node>):List<Node> {
         var mode = ""
         if kind == "Bound" { kind = "Id"; mode = "bound" }
         if kind == "Lifetime" { kind = "Id"; mode = "lifetime" }
-        if kind == "Type" {
+        if kind == "TypeParam" || kind == "Type" {
             const raw = slice(ref data, s.start, s.end)
             const spec = annotation(ref raw)
             text = spec.0

@@ -1199,7 +1199,7 @@ cargo test --test bootstrap_semantic
 
 [Semantic analysis](../bootstrap/semantic.b) exposes `semantic.check(ref source)`. It registers names and signatures before checking bodies. The returned module indexes `nodes`, `types`, `modes` and `targets` by AST node number. Checked rows contain the node index, kind, start, end, declaration index and type. A target of -1 means no linked source declaration. Statements can have an empty type. Both modes report the first diagnostic as `Error start end message` on standard output.
 
-This stage covers single-module programs including §27, local inference, forward calls, records, methods, enums, arrays, tuples, contextual Option and Result constructors, propagation, contracts and definite initialization. It recognizes std.io and selected built-ins. Expression checking has a depth limit of 128. User generics, traits, closures, FFI, general imports and full standard library resolution remain open. Reference modes are checked here. The standalone MIR pass below handles move and loan analysis.
+This stage covers single-module programs including §27, local inference, forward calls, records, methods, enums, arrays, tuples, contextual Option and Result constructors, propagation, contracts and definite initialization. It recognizes std.io and selected built-ins. Expression checking has a depth limit of 128. General monomorphization, trait bounds, closures, FFI, general imports and full standard library resolution remain open. Reference modes are checked here. The standalone MIR pass below handles move and loan analysis.
 
 ### Standalone MIR and ownership
 
@@ -1219,7 +1219,32 @@ python3 tests/ownership_sequences.py target/debug/bento --mir-driver target/boot
 
 [Lifetime analysis](../bootstrap/lifetime.b) resolves named parameters and follows directional bounds transitively. For example, `@a:@b,@b:@c,@c` lets an input at `@a` supply a result at `@c`. An omitted result lifetime requires one input borrow. Record lifetime arguments substitute positionally through nested fields. Each borrowed result field keeps compatible inputs live through its last use. In [the nested example](../examples/ownership_records.b), updating `other` after reading `pair.right` is valid even though `pair.left.key` remains live. Moving that update before the read causes a conflict.
 
-The standalone pass implements the single-module subset of [§9](#9-ownership-and-borrowing). It tracks record fields through construction, assignment, copies, moves, clones and calls. References to whole records are conservative. Borrowed elements inside generic containers, full receiver lifetime inference, executable destruction, cleanup on early exits and native code generation remain outside this pass.
+The standalone pass implements the single-module subset of [§9](#9-ownership-and-borrowing). It tracks record fields through construction, assignment, copies, moves, clones and calls. References to whole records are conservative. Full receiver lifetime inference, executable destruction, cleanup on early exits and native code generation remain outside this pass.
+
+### Borrowed containers in the standalone checker
+
+The [Bento checker](../bootstrap/semantic.b) infers type arguments for simple generic functions and records, including a mix of type and lifetime parameters. The [container type helpers](../bootstrap/container.b) distinguish owned, shared and exclusive payloads at each nesting level. The standalone checker also supports the element access operations in [§19](#bootstrap-boxes-and-lists). A reference obtained with `borrow`, `borrow_mut` or a list subscript protects the whole container until its last use.
+
+As a standalone extension, `BENTO_MIR=1` accepts stored references inside `Option`, `Result`, `List` and `Box`. The Rust compiler still rejects these payloads for native execution. To try the extension, save the following as a source file and use the [MIR driver](#standalone-mir-and-ownership).
+
+```bento
+declare wrap<@a,T>(x:ref @a T):Option<ref @a T> {
+    return Some(ref x)
+}
+declare main() {
+    var x = 1
+    const wrapped = wrap(ref x)
+    match wrapped {
+        case Some(value) {
+            const copy = value
+            x = 2
+        }
+        case None {}
+    }
+}
+```
+
+Moving `x = 2` before the read of `value` causes a borrow conflict. A match transfers the borrow into the corresponding arm. Propagation with `?` forwards the success payload or returns the error payload. Clearing a list or replacing a box releases stored loans, while previously extracted references retain their own loans. List elements share a conservative origin set, so replacing or popping one element can keep earlier loans live. Reborrow an existing exclusive binding with `ref mut` when storing it. See the [accepted and rejected cases](../bootstrap/mir_tests.b).
 
 ## 27. MVP
 
