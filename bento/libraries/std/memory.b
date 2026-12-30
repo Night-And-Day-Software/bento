@@ -97,3 +97,16 @@ declare join(parts: ptr<const usize>, count: usize) -> ptr<mut u8> {
         return finish(dst)
     }
 }
+
+declare hash_text(text:cstr):u64 {
+    var hash:u64 = 5381
+    var i:usize = 0
+    unsafe {
+        while *ptr_offset(text, i) != 0 {
+            hash = hash.wrapping_mul(33)
+            hash = hash.wrapping_add(*ptr_offset(text, i) as u64)
+            i += 1
+        }
+    }
+    return hash
+}

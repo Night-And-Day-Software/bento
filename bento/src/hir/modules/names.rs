@@ -112,6 +112,9 @@ impl Namespace {
             self.symbols.insert(name.into(), format!("#{name}"));
         }
     }
+    pub fn collection_intrinsics(&mut self) {
+        self.symbols.insert("key_hash".into(), "#key_hash".into());
+    }
     pub fn string_intrinsics(&mut self) {
         self.symbols
             .insert("byte_count".into(), "#byte_count".into());

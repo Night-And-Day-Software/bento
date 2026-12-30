@@ -19,6 +19,7 @@ pub enum Inst {
     StringEqual([(Reg, bool); 2]),
     StringData(Reg),
     TakeUtf8(Reg),
+    KeyHash(Ty, Reg),
     StringBytes(Reg),
     StringConcat(Reg, Reg),
     Unary(Op, Ty, Reg),
@@ -168,6 +169,10 @@ impl Builder<'_> {
             Value::TakeUtf8(a) => {
                 let r = self.expr(a);
                 self.emit(Inst::TakeUtf8(r))
+            }
+            Value::KeyHash(t, a) => {
+                let r = self.expr(a);
+                self.emit(Inst::KeyHash(*t, r))
             }
             Value::StringBytes(a) => {
                 let r = self.expr(a);

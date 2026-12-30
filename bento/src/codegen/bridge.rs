@@ -89,7 +89,11 @@ fn shim(src: &mut String, c: &CImport, id: usize) {
         src,
         "extern {result} target_{id}({}) __asm__(\"{}\");",
         prototype.join(","),
-        c.symbol
+        if cfg!(target_vendor = "apple") {
+            format!("_{}", c.symbol)
+        } else {
+            c.symbol.clone()
+        }
     )
     .unwrap();
     let ret = match &c.result {
@@ -132,6 +136,13 @@ pub(super) fn combine(object: Vec<u8>, functions: &[Body]) -> Result<Vec<u8>> {
             }
             shim(&mut src, c, i);
         }
+    }
+    if functions.iter().any(|f| {
+        f.foreign
+            .as_ref()
+            .is_some_and(|c| c.symbol.starts_with("bt_host_"))
+    }) {
+        src.push_str(include_str!("../../libraries/host.c"));
     }
     if src.is_empty() {
         return Ok(object);

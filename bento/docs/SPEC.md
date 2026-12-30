@@ -725,16 +725,32 @@ declare main() {
 
 Both types support `len()`, `is_empty()`, `clear()` and `remove(ref key)`. Removal returns whether an entry existed. Insertion takes ownership and returns true for a new key. A repeated `map.insert(key, value)` replaces the value. A repeated `set.insert(key)` leaves membership unchanged. Query membership with `map.contains_key(ref key)` or `set.contains(ref key)`. Map lookup returns an owned `Option<V>` with a deep copy on success.
 
-The bootstrap stores entries in lists. Keys must support equality and all elements follow the [list restrictions](#bootstrap-boxes-and-lists). Search, insertion and removal take linear time in the number of entries. Removal may change entry order.
+Keys are equality-comparable scalars. All elements follow the [list restrictions](#bootstrap-boxes-and-lists). The bootstrap uses separate chaining and doubles the bucket count when the next insertion would exceed one entry per bucket on average. Lookup and removal take expected constant time and insertion takes amortized expected constant time, excluding key hashing, equality and copying costs. String keys hash by UTF-8 content. Hashing is deterministic and a collision chain can require a linear scan. Removal may change iteration order.
+
+Use `map.keys()`, `map.values()`, `map.entries()` or `set.iter()` in a loop. These iterators borrow the collection and yield owned copies. Each entry has public `key` and `value` fields. `map.entry_at(i)` copies the entry at a zero-based position and panics outside the current range. `map.values_mut()` borrows exclusively and updates values in place. Structural changes must wait until the iterator’s last use. Keys stay immutable to preserve the index.
+
+```bento
+@bake(std.collections.{Map})
+@bake(std.io)
+
+declare main() {
+    var scores = Map<string,int>.new()
+    scores.insert("Ada", 21)
+    for score in scores.values_mut() { score *= 2 }
+    for entry in scores.entries() { io.println(entry.value) }
+}
+```
+
+Run the [lookup benchmark](../examples/collections_bench.b) with `bento run --release examples/collections_bench.b` from the workspace root.
 
 ### System APIs
 
-The [system tests](../examples/system_tests.b) target 64-bit Linux with glibc.
+The [system tests](../examples/system_tests.b) exercise the [native adapter](../libraries/host.c) on 64-bit hosts. Build with `cargo build --locked` in `bento/`. The CLI compiles for its current host. Set `CC` to a GCC-compatible compiler driver, such as GCC on Linux, Apple Clang on macOS or MinGW-w64 GCC on Windows. The driver must support relocatable linking with `-r`. On Windows set `CC=gcc` when only `gcc.exe` is on PATH. MSVC’s `cl.exe` is unsupported.
 
 - `env.get(ref name)` copies a variable into `Option<string>`. Missing or invalid UTF-8 values give `None`. `env.current_dir()` returns `Result<string,string>`.
 - `process.id()` and `process.parent_id()` return integer process IDs. `process.exit_with(status)` calls C exit immediately and skips Bento cleanup.
-- `process.run(ref path, ref args)` waits for an executable at the given path and returns `Result<int,string>`. Supply a `List<string>` without the executable name. Arguments pass literally with inherited environment and standard streams. There is no shell expansion or PATH search. Execution failure yields status 127, indistinguishable from a program returning 127. Creation or wait failures and signal termination yield `Err`.
-- `time.unix_ms()` returns milliseconds since the Unix epoch. Use differences between `time.monotonic_ms()` readings for elapsed time. Clock failures panic. `time.sleep_ms(ms)` returns false for negative durations, interruption or failure.
+- `process.run(ref path, ref args)` waits for an executable at the given path and returns `Result<int,string>`. Supply a `List<string>` without the executable name. Arguments pass literally with inherited environment and standard streams. There is no shell expansion or PATH search. On POSIX, execution failure yields status 127, indistinguishable from a program returning 127. On Windows, creation failure yields `Err` and argument quoting follows Microsoft C runtime rules. Creation or wait failures and signal termination yield `Err`.
+- `time.unix_ms()` returns milliseconds since the Unix epoch. Use differences between `time.monotonic_ms()` readings for elapsed time. Clock failures panic. `time.sleep_ms(ms)` returns false for negative durations, interruption or failure. Windows rejects sleep durations of 4294967295 ms or more.
 
 ### Files and paths
 
@@ -750,14 +766,14 @@ declare load(dir:ref string, name:ref string):Result<string,string> {
 }
 ```
 
-Both modules borrow each argument as `ref string`. Their string results are independent owners. Paths use POSIX separators. Relative file operations start at the process working directory.
+Both modules borrow each argument as `ref string`. Their string results are independent owners. All hosts recognize forward slashes. Windows also recognizes backslashes and drive roots such as `C:/`, and converts UTF-8 paths to UTF-16 for OS calls. UNC share roots and device paths have no special lexical handling. Relative file operations start at the process working directory.
 
 - `path.join(base, child)` inserts a slash when needed. An absolute child replaces the base. An empty argument leaves the other path unchanged.
-- `path.is_absolute(text)` checks for a leading slash. `path.parent(text)` and `path.file_name(text)` ignore trailing slashes. The parent of `/` is `/`. Missing components return `""`.
+- `path.is_absolute(text)` checks for a leading separator or a Windows drive root on Windows. `path.parent(text)` and `path.file_name(text)` ignore trailing slashes. The parent of `/` is `/`. Missing components return `""`.
 - `path.extension(text)` returns the suffix after the final dot in the file name. A leading dot alone does not introduce an extension. Path functions preserve literal `.` and `..` components and never access the filesystem.
 - `fs.read_to_string(name)` returns `Result<string,string>`. The whole file must be valid UTF-8 without NUL bytes. Empty files produce an empty string.
 - `fs.write(name, text)` creates or truncates a file. `fs.append(name, text)` creates or appends. Both return `Result<int,string>` with the byte count on success. A failed write can leave partial contents.
-- `fs.create_dir(name)`, `fs.remove_dir(name)`, `fs.remove_file(name)` and `fs.move_file(src, dst)` return `Result<boolean,string>` with `Ok(true)` on success. Directory operations affect one level and removal requires an empty directory. Moves use POSIX rename semantics and can replace an existing destination.
+- `fs.create_dir(name)`, `fs.remove_dir(name)`, `fs.remove_file(name)` and `fs.move_file(src, dst)` return `Result<boolean,string>` with `Ok(true)` on success. Directory operations affect one level and removal requires an empty directory. Moves use native rename operations and can replace an existing file.
 - `fs.exists(name)` returns a boolean. Missing and inaccessible paths can both produce false. Handle the operation's own error even after checking existence.
 
 ### String interpolation and formatting

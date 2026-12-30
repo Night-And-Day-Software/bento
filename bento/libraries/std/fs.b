@@ -1,6 +1,6 @@
 -- FILE handles stay private and close on both success and failure.
 extern "C" {
-    declare fopen(name:cstr, mode:cstr):ptr<mut u8>
+    declare bt_host_open(name:cstr, mode:cstr):ptr<mut u8>
     declare fclose(stream:ptr<mut u8>):i32
     declare fread(dst:ptr<mut u8>, size:usize, count:usize, stream:ptr<mut u8>):usize
     declare fwrite(src:cstr, size:usize, count:usize, stream:ptr<mut u8>):usize
@@ -8,41 +8,41 @@ extern "C" {
     declare malloc(size:usize):ptr<mut u8>
     declare realloc(p:ptr<mut u8>, size:usize):ptr<mut u8>
     declare free(p:ptr<mut u8>)
-    declare access(name:cstr, mode:i32):i32
-    declare unlink(name:cstr):i32
-    declare mkdir(name:cstr, mode:u32):i32
-    declare rmdir(name:cstr):i32
-    declare rename(src:cstr, dst:cstr):i32
+    declare bt_host_access(name:cstr):i32
+    declare bt_host_unlink(name:cstr):i32
+    declare bt_host_mkdir(name:cstr):i32
+    declare bt_host_rmdir(name:cstr):i32
+    declare bt_host_move(src:cstr, dst:cstr):i32
 }
 
 declare pub exists(name:ref string):boolean {
-    unsafe { return access(string_data(ref name), 0) == 0 }
+    unsafe { return bt_host_access(string_data(ref name)) == 0 }
 }
 
 declare pub remove_file(name:ref string):Result<boolean,string> {
     unsafe {
-        if unlink(string_data(ref name)) != 0 { return Err("cannot remove file: {name}") }
+        if bt_host_unlink(string_data(ref name)) != 0 { return Err("cannot remove file: {name}") }
     }
     return Ok(true)
 }
 
 declare pub create_dir(name:ref string):Result<boolean,string> {
     unsafe {
-        if mkdir(string_data(ref name), 511) != 0 { return Err("cannot create directory: {name}") }
+        if bt_host_mkdir(string_data(ref name)) != 0 { return Err("cannot create directory: {name}") }
     }
     return Ok(true)
 }
 
 declare pub remove_dir(name:ref string):Result<boolean,string> {
     unsafe {
-        if rmdir(string_data(ref name)) != 0 { return Err("cannot remove directory: {name}") }
+        if bt_host_rmdir(string_data(ref name)) != 0 { return Err("cannot remove directory: {name}") }
     }
     return Ok(true)
 }
 
 declare pub move_file(src:ref string, dst:ref string):Result<boolean,string> {
     unsafe {
-        if rename(string_data(ref src), string_data(ref dst)) != 0 {
+        if bt_host_move(string_data(ref src), string_data(ref dst)) != 0 {
             return Err("cannot rename {src} to {dst}")
         }
     }
@@ -51,7 +51,7 @@ declare pub move_file(src:ref string, dst:ref string):Result<boolean,string> {
 
 declare save(name:ref string, text:ref string, mode:cstr):Result<int,string> {
     unsafe {
-        const stream = fopen(string_data(ref name), mode)
+        const stream = bt_host_open(string_data(ref name), mode)
         if stream as usize == 0 { return Err("cannot open for writing: {name}") }
         const size = byte_count(ref text) as usize
         const count = fwrite(string_data(ref text), 1, size, stream)
@@ -71,7 +71,7 @@ declare pub append(name:ref string, text:ref string):Result<int,string> {
 
 declare pub read_to_string(name:ref string):Result<string,string> {
     unsafe {
-        const stream = fopen(string_data(ref name), c"rb")
+        const stream = bt_host_open(string_data(ref name), c"rb")
         if stream as usize == 0 { return Err("cannot open for reading: {name}") }
         var capacity:usize = 4096
         var data = malloc(capacity + 1)

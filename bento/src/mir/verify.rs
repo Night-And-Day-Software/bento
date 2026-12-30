@@ -299,6 +299,14 @@ fn body(f: &Body, functions: &[Body], at: &mut usize) -> Result<()> {
                     consume(&mut regs, a, Ty::parse("*mut u8").unwrap())?;
                     out = Some(Value(Ty::String));
                 }
+                Inst::KeyHash(t, a) => {
+                    let loan = address(&mut regs, a)?;
+                    ensure!(
+                        loan.mode == Mode::Shared && loan.ty == t && t != Ty::Heap,
+                        "invalid key loan"
+                    );
+                    out = Some(Value(Ty::Int));
+                }
                 Inst::StringData(a) | Inst::StringBytes(a) | Inst::StringConcat(a, _) => {
                     let check = |loan: Loan| -> Result<()> {
                         ensure!(

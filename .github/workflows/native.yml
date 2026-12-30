@@ -1,0 +1,30 @@
+name: Native smoke tests
+on:
+  pull_request:
+  push:
+    branches: [main]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  native:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    defaults:
+      run:
+        working-directory: bento
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+      - name: Select MinGW on Windows
+        if: runner.os == 'Windows'
+        run: echo "CC=gcc" >> "$GITHUB_ENV"
+      - run: cargo build --locked
+      - name: Check the native MVP
+        run: test "$(target/debug/bento run examples/mvp.b | tr -d '\r')" = 35
+      - run: cargo test --locked --test collections_system
+      - run: target/debug/bento test examples/files_tests.b
+      - run: cargo test --locked --test files native_filesystem_operations

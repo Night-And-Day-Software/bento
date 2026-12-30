@@ -93,7 +93,8 @@ declare main() {
         "{}",
         String::from_utf8_lossy(&out.stderr)
     );
-    assert_eq!(out.stdout, format!("{large}\n").as_bytes());
+    let newline = if cfg!(windows) { "\r\n" } else { "\n" };
+    assert_eq!(out.stdout, format!("{large}{newline}").as_bytes());
     assert!(!root.join("data").exists());
     assert!(!root.join("renamed").exists());
 }

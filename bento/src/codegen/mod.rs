@@ -42,6 +42,13 @@ pub fn object_with_options(program: &mir::Program, optimize: bool) -> Result<Vec
     let isa = cranelift_native::builder()
         .map_err(|e| anyhow!(e))?
         .finish(settings::Flags::new(flags))?;
+    bridge::combine(emit_object(program, isa)?, program.bodies())
+}
+
+fn emit_object(
+    program: &mir::Program,
+    isa: cranelift_codegen::isa::OwnedTargetIsa,
+) -> Result<Vec<u8>> {
     let mut module = ObjectModule::new(ObjectBuilder::new(isa, "bento", default_libcall_names())?);
     emit(&mut module, program, false)?;
     // The runtime has its own function indices and cannot see user declarations.
@@ -58,7 +65,7 @@ pub fn object_with_options(program: &mir::Program, optimize: bool) -> Result<Vec
     .and_then(mir::check)
     .map_err(|(span, msg)| anyhow!("embedded runtime at {span:?}: {msg}"))?;
     emit(&mut module, &runtime, true)?;
-    bridge::combine(module.finish().emit()?, program.bodies())
+    Ok(module.finish().emit()?)
 }
 
 fn emit(module: &mut ObjectModule, program: &mir::Program, runtime: bool) -> Result<()> {
@@ -428,6 +435,43 @@ fn emit(module: &mut ObjectModule, program: &mir::Program, runtime: bool) -> Res
                 Inst::TakeUtf8(a) => {
                     helper(module, &mut b, "bento_finish", &[get(a)], Some(types::I64))?
                 }
+                Inst::KeyHash(t, a) => {
+                    let word = types::I64;
+                    let addr = get(a);
+                    let raw = b.ins().load(
+                        if t == Ty::F32 { types::I32 } else { word },
+                        MemFlags::new(),
+                        addr,
+                        0,
+                    );
+                    let bits = match t {
+                        Ty::String => {
+                            helper(module, &mut b, "bento_hash_text", &[raw], Some(word))?.unwrap()
+                        }
+                        Ty::I128 | Ty::U128 => {
+                            let hi = b.ins().load(word, MemFlags::new(), addr, 8);
+                            let rotated = b.ins().rotl_imm(hi, 29);
+                            b.ins().bxor(raw, rotated)
+                        }
+                        // Drop the sign bit so both representations of zero agree.
+                        Ty::F32 => {
+                            let magnitude = b.ins().band_imm(raw, 0x7fffffff);
+                            b.ins().uextend(word, magnitude)
+                        }
+                        Ty::F64 => b.ins().band_imm(raw, i64::MAX),
+                        _ => raw,
+                    };
+                    // SplitMix64 finalizer. The resulting index is nonnegative.
+                    let mut h = bits;
+                    for (shift, factor) in [(30, 0xbf58476d1ce4e5b9u64), (27, 0x94d049bb133111eb)] {
+                        let high = b.ins().ushr_imm(h, shift);
+                        let folded = b.ins().bxor(h, high);
+                        h = b.ins().imul_imm(folded, factor as i64);
+                    }
+                    let high = b.ins().ushr_imm(h, 31);
+                    let mixed = b.ins().bxor(h, high);
+                    Some(b.ins().band_imm(mixed, i64::MAX))
+                }
                 Inst::StringBytes(a) => {
                     let a = b.ins().load(types::I64, MemFlags::new(), get(a), 0);
                     helper(module, &mut b, "strlen", &[a], Some(types::I64))?
@@ -694,6 +738,36 @@ fn callback(
 mod tests {
     use std::{fs, process::Command};
     use {crate::hir, crate::mir, crate::parser as syntax};
+
+    #[cfg(target_arch = "x86_64")]
+    #[test]
+    fn native_object_formats() {
+        use crate::driver::{Mode, Sources, check_file};
+        use cranelift_codegen::settings::{self, Configurable};
+        let path = std::path::Path::new("examples/collections_tests.b");
+        let program = check_file(
+            path,
+            fs::read_to_string(path).unwrap(),
+            &mut Sources::default(),
+            Mode::Test,
+        )
+        .unwrap();
+        for (target, magic) in [
+            ("x86_64-pc-windows-gnu", &[0x64, 0x86][..]),
+            ("x86_64-apple-darwin", &[0xcf, 0xfa, 0xed, 0xfe][..]),
+            ("x86_64-unknown-linux-gnu", b"\x7fELF"),
+        ] {
+            let mut flags = settings::builder();
+            flags.set("is_pic", "true").unwrap();
+            flags.set("enable_llvm_abi_extensions", "true").unwrap();
+            let isa = cranelift_codegen::isa::lookup(target.parse().unwrap())
+                .unwrap()
+                .finish(settings::Flags::new(flags))
+                .unwrap();
+            let bytes = super::emit_object(&program, isa).unwrap();
+            assert!(bytes.starts_with(magic), "{target}");
+        }
+    }
 
     fn trace(source: &str) -> std::process::Output {
         trace_program(source, false)

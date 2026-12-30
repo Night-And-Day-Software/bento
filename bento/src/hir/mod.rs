@@ -107,6 +107,7 @@ pub enum Value {
     StringEqual(Box<Value>, Box<Value>),
     StringData(Box<Value>),
     TakeUtf8(Box<Value>),
+    KeyHash(Ty, Box<Value>),
     StringBytes(Box<Value>),
     StringConcat(Box<Value>, Box<Value>),
     Unary(Op, Ty, Box<Value>),
@@ -664,6 +665,21 @@ impl<'a> Scope<'a> {
                     _ => return Err((n.1, "ptr_offset expects a pointer and a usize".into())),
                 };
                 Ok((out.name().into(), Mode::Owned, vec![result]))
+            }
+            Expr::Call(n, args) if n.0 == "#key_hash" => {
+                let [a] = args.as_slice() else {
+                    return Err((n.1, "expected one key".into()));
+                };
+                let (name, mode, mut values) = self.pack(a, n.1)?;
+                let Some(ty) = Ty::parse(&name).filter(|t| *t != Ty::Heap && mode == Mode::Shared)
+                else {
+                    return Err((n.1, "expected a shared scalar collection key".into()));
+                };
+                Ok((
+                    "int".into(),
+                    Mode::Owned,
+                    vec![Value::KeyHash(ty, Box::new(values.pop().unwrap()))],
+                ))
             }
             Expr::Call(n, args) if matches!(n.0.as_str(), "#render" | "#interpolate") => {
                 Ok(("string".into(), Mode::Owned, vec![self.render(n, args)?]))

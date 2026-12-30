@@ -186,7 +186,9 @@ impl Loader<'_> {
         }
         self.active.push(path.clone());
         let mut scope = Namespace::new(id, &program, &exports, path == Path::new("<std.slice>"))?;
-        if path == Path::new("<std.string>") {
+        if id != 0 && path == Path::new("<std.collections>") {
+            scope.collection_intrinsics();
+        } else if path == Path::new("<std.string>") {
             scope.string_intrinsics();
         } else if id != 0
             && matches!(
