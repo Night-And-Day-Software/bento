@@ -63,3 +63,19 @@ declare test "diagnostic selects the moved use after a multibyte literal" {
         }
     }
 }
+
+declare test "transitive bounds permit shortening through an intermediate lifetime" {
+    checked("declare f<@a:@b,@b:@c,@c>(a:ref @a int,c:ref @c int):ref @c int {{ return a }}")
+}
+
+declare test "an unrelated input cannot supply a returned borrow" {
+    const source = "declare f<@a,@b>(x:ref @a int,y:ref @b int):ref @b int {{ return x }}"
+    match ownership.check(ref source) {
+        case Ok(_) { panic("accepted unrelated lifetime") }
+        case Err(e) { assert_eq(e.message, "result violates input lifetime") }
+    }
+}
+
+declare test "borrowed sibling expires independently after a record copy" {
+    checked("declare type Pair<@a,@b> {{ a:ref @a int; b:ref @b int }}\ndeclare main() {{ var x = 1; var y = 2; const p = Pair {{ a:ref x; b:ref y }}; const q = p; x = 3; const n = q.b }}")
+}

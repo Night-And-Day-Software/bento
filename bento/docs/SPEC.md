@@ -1217,7 +1217,9 @@ python3 tests/ownership_sequences.py target/debug/bento --mir-driver target/boot
 
 [ownership.check(ref source)](../bootstrap/ownership.b) returns the graph or the first diagnostic. To inspect a graph before checking it, call `mir.lower` and then `ownership.verify(ref module, ref graph)`. Moves invalidate overlapping places along reachable paths until reinitialization. Loan checking follows uses through branches, loop back edges, reborrows and reference rebinding. A later use keeps the loan live across an intervening conflict. The driver reports errors as `Error start end message` using half-open UTF-8 byte offsets.
 
-This standalone pass implements a subset of [§9](#9-ownership-and-borrowing). It does not validate named lifetime bounds or track individual borrowed fields through aggregate transfers. Calls returning references conservatively retain all borrowed inputs. Scope markers describe storage lifetimes. Executable destruction, full cleanup on early exits and native code generation still use the Rust pipeline.
+[Lifetime analysis](../bootstrap/lifetime.b) resolves named parameters and follows directional bounds transitively. For example, `@a:@b,@b:@c,@c` lets an input at `@a` supply a result at `@c`. An omitted result lifetime requires one input borrow. Record lifetime arguments substitute positionally through nested fields. Each borrowed result field keeps compatible inputs live through its last use. In [the nested example](../examples/ownership_records.b), updating `other` after reading `pair.right` is valid even though `pair.left.key` remains live. Moving that update before the read causes a conflict.
+
+The standalone pass implements the single-module subset of [§9](#9-ownership-and-borrowing). It tracks record fields through construction, assignment, copies, moves, clones and calls. References to whole records are conservative. Borrowed elements inside generic containers, full receiver lifetime inference, executable destruction, cleanup on early exits and native code generation remain outside this pass.
 
 ## 27. MVP
 

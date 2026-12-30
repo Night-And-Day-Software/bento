@@ -84,6 +84,8 @@ declare build(source:ref string, syntax:ref List<parser.Node>):List<Node> {
         var kind = s.kind.clone()
         var text = ""
         var mode = ""
+        if kind == "Bound" { kind = "Id"; mode = "bound" }
+        if kind == "Lifetime" { kind = "Id"; mode = "lifetime" }
         if kind == "Type" {
             const raw = slice(ref data, s.start, s.end)
             const spec = annotation(ref raw)

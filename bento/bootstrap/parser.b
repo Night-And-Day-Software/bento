@@ -117,13 +117,23 @@ impl Parser {
         self.depth += 1
         return true
     }
+    declare lifetime_name(ref mut self) {
+        const start = self.pos
+        const first = self.nodes.len()
+        self.need("Id")
+        self.finish("Lifetime", start, first)
+    }
     declare angles(ref mut self) {
         if !self.take("Less") { return }
         loop {
-            if self.take("At") { self.name() } else { self.annotation() }
+            if self.take("At") { self.lifetime_name() } else { self.annotation() }
             if self.take("Colon") {
-                self.take("At")
-                self.path()
+                if self.take("At") {
+                    const start = self.pos
+                    self.need("Id")
+                    const first = self.nodes.len()
+                    self.finish("Bound", start, first)
+                } else { self.path() }
             }
             if !self.take("Comma") { break }
         }
@@ -135,7 +145,7 @@ impl Parser {
         const first = self.nodes.len()
         if self.take("Ref") {
             self.take("Mut")
-            if self.take("At") { self.name() }
+            if self.take("At") { self.lifetime_name() }
         }
         self.type_body()
         self.finish("Type", start, first)

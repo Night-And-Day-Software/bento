@@ -209,3 +209,10 @@
 - Added [native graph and diagnostic tests](../bootstrap/mir_tests.b) to CI, extended the [Rust comparison](../tests/bootstrap_semantic.rs) and added an optional standalone driver to the [independent sequence model](../tests/ownership_sequences.py).
 - Linux x86-64 checks passed for workspace formatting, 138 Rust tests, 84 Bento tests in 16 separate suites and the native MVP (35). The standalone checker agreed with the model on 522 accepted and 207 rejected sequences. The native output matched all 522 valid traces. Checked new documentation links and staged whitespace.
 - Named lifetime bounds, precise propagation of borrowed aggregate fields, full destruction on early exits and backend integration remain open. Reference-returning calls conservatively retain all borrowed arguments. macOS and Windows were not run locally.
+
+## §26 Named lifetime bounds and borrowed fields in Bento
+
+- Preserved lifetime names and bounds in the parser and AST. Added [signature analysis](../bootstrap/lifetime.b) for directed, transitive outlives checks and positional lifetime substitution. The [ownership checker](../bootstrap/ownership.b) follows nested field origins through calls, transfers, clones and overwrites. See [standalone MIR](SPEC.md#standalone-mir-and-ownership).
+- Added [native tests](../bootstrap/mir_tests.b) and [Rust comparisons](../tests/bootstrap_semantic.rs) for shortening, mismatched returns, undeclared bounds, independent nested loans and record replacement.
+- Linux x86-64 checks passed for formatting, 138 Rust workspace tests, 87 Bento tests across 16 suites, the native MVP (35), documentation links and whitespace. Both checkers agreed with the sequence model on 522 valid and 207 invalid cases. Native output matched all valid traces.
+- Whole-record references remain conservative. Generic containers with borrowed elements, full receiver lifetime inference, executable cleanup and native backend integration remain open. macOS and Windows were not run locally.

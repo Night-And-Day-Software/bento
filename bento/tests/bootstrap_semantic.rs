@@ -347,4 +347,50 @@ declare main() {{ f(true) }}"#
     )
     .unwrap();
     compare_mir(exe, file, Some("escaping"));
+    for (body, error) in [
+        ("const q = p; x = 3; show(ref q.b)", None),
+        ("const q = p; x = 3; show(ref q.a)", Some("conflicting")),
+        (
+            "const q = p.clone(); x = 3; show(ref q.a)",
+            Some("conflicting"),
+        ),
+        ("p = Pair { a:ref y; b:ref y }; x = 3; show(ref p.a)", None),
+        (
+            "p = Pair { a:ref y; b:ref y }; y = 3; show(ref p.a)",
+            Some("conflicting"),
+        ),
+    ] {
+        fs::write(file, format!("declare type Pair<@a,@b> {{ a:ref @a int; b:ref @b int }}\ndeclare show(x:ref int) {{}}\ndeclare main() {{ var x = 1; var y = 2; var p = Pair {{ a:ref x; b:ref y }}; {body} }}")).unwrap();
+        compare_mir(exe, file, error);
+    }
+    for (bounds, error) in [
+        ("@a:@b,@b:@c,@c", None),
+        ("@a:@c,@c", None),
+        ("@c:@a,@a", Some("violates input lifetime")),
+        ("@a,@c", Some("violates input lifetime")),
+        ("@a:@missing,@c", Some("undeclared lifetime")),
+    ] {
+        fs::write(file, format!("declare shorten<{bounds}>(x:ref @a int,y:ref @c int):ref @c int {{ return x }}\ndeclare main() {{}}")).unwrap();
+        compare_mir(exe, file, error);
+    }
+    let nested = fs::read_to_string("examples/ownership_records.b").unwrap();
+    for (before, after, error) in [
+        (
+            "io.println(pair.right)",
+            "other = \"early\"; io.println(pair.right)",
+            "conflicting",
+        ),
+        ("const key =", "var key =", "conflicting"),
+        ("key:ref key", "key:ref other", "violates input lifetime"),
+    ] {
+        let mut program = nested.replace(before, after);
+        if before == "const key =" {
+            program = program.replace(
+                "io.println(pair.left.key)",
+                "key = \"early\"; io.println(pair.left.key)",
+            );
+        }
+        fs::write(file, program).unwrap();
+        compare_mir(exe, file, Some(error));
+    }
 }

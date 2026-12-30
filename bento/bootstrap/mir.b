@@ -75,7 +75,7 @@ declare place(m:ref semantic.Module, g:ref mut List<Op>, i:int, action:string, h
     var k = action
     if k == "Take" {
         k = "Read"
-        if owned(ref m, m.types.get(i)) { k = "Move" }
+        if owned(ref m, m.types.get(i)) && !(kind(ref m, i) == "Field" && m.modes.get(i) == "ref") { k = "Move" }
     }
     const writing = k == "Write" || k == "Rebind"
     g.push(Op { kind:k; site:i; root:root; path:path; holder:holder; next:next; other:-1 })
@@ -109,7 +109,7 @@ declare expr(m:ref semantic.Module, g:ref mut List<Op>, i:int, action:string, ho
         if m.types.get(i) == "never" { at = -1 }
         at = emit(ref mut g, "Call", i, at, -1)
         const loan = i
-        if m.modes.get(i) != "" && holder >= 0 {
+        if holder >= 0 {
             -- The call uses every argument even when its result is dead.
             g.set(at, Op { kind:"Call"; site:i; root:-1; path:List<string>.new(); holder:holder; next:next; other:-1 })
         }
@@ -232,7 +232,7 @@ declare stmt(m:ref semantic.Module, g:ref mut List<Op>, i:int, next:int, stop:in
         at = emit(ref mut g, "Return", i, -1, -1)
         at = conditions(ref m, ref mut g, contract_id, true, at, failure)
         if m.modes.get(fn_id) != "" { return expr(ref m, ref mut g, a, "Escape", i, at) }
-        return expr(ref m, ref mut g, a, "Take", -1, at)
+        return expr(ref m, ref mut g, a, "Take", i, at)
     }
     if k == "Const" || k == "Var" {
         g.push(Op { kind:"Init"; site:i; root:i; path:List<string>.new(); holder:-1; next:next; other:-1 })
@@ -255,15 +255,16 @@ declare stmt(m:ref semantic.Module, g:ref mut List<Op>, i:int, next:int, stop:in
         return expr(ref m, ref mut g, a, "Take", -1, at)
     }
     if k == "Proof" { return conditions(ref m, ref mut g, i, false, next, failure) }
-    var holder = -1
+    var base = a
+    while kind(ref m, base) == "Field" || kind(ref m, base) == "Index" { base = child(ref m, base, 0) }
+    const holder = m.targets.get(base)
     var write = "Write"
     if k == "Assign" && m.modes.get(b) != "" && m.modes.get(a) != "" {
-        holder = m.targets.get(a)
         write = "Rebind"
     }
-    at = place(ref m, ref mut g, a, write, holder, next)
+    at = place(ref m, ref mut g, a, write, i, next)
     at = expr(ref m, ref mut g, b, "Take", holder, at)
-    if holder >= 0 { at = emit(ref mut g, "Reset", holder, at, -1) }
+    if holder >= 0 && m.modes.get(b) != "" && base == a { at = emit(ref mut g, "Reset", holder, at, -1) }
     if k != "Assign" { return place(ref m, ref mut g, a, "Read", -1, at) }
     return indices(ref m, ref mut g, a, at)
 }

@@ -1,3 +1,4 @@
+@bake(lifetime)
 @bake(mir)
 @bake(semantic)
 @bake(parser)
@@ -63,18 +64,27 @@ struct State {
     pub pc:int
     pub holder:int
     pub conflict:int
+    pub path:string
+    pub site:int
 }
-declare borrowed(m:ref semantic.Module, g:ref List<mir.Op>, origin:ref mir.Op):Option<parser.Diagnostic> {
-    const local = m.modes.get(origin.root) == ""
+declare transfer(m:ref semantic.Module, q:ref mut List<State>, op:ref mir.Op, leaf:string) {
+    if op.holder < 0 { return }
+    const path = lifetime.destination(ref m, op.site, op.holder, leaf)
+    q.push(State { pc:op.next; holder:op.holder; conflict:-1; path:path; site:op.site })
+}
+declare borrowed(m:ref semantic.Module, g:ref List<mir.Op>, origin:ref mir.Op, leaves:ref List<lifetime.Leaf>, seed:int):Option<parser.Diagnostic> {
     var queue = List<State>.new()
-    queue.push(State { pc:origin.next; holder:origin.holder; conflict:-1 })
+    if seed >= 0 {
+        const input = leaves.borrow(seed)
+        queue.push(State { pc:origin.next; holder:input.slot; conflict:-1; path:input.path.clone(); site:input.slot })
+    } else { transfer(ref m, ref mut queue, ref origin, "") }
     var pos = 0
     while pos < queue.len() {
         const state = queue.get(pos)
         var known = false
         for j in 0..pos {
             const prior = queue.borrow(j)
-            if prior.pc == state.pc && prior.holder == state.holder && (prior.conflict < 0) == (state.conflict < 0) { known = true; break }
+            if prior.pc == state.pc && prior.holder == state.holder && prior.path == state.path && prior.site == state.site && (prior.conflict < 0) == (state.conflict < 0) { known = true; break }
         }
         pos += 1
         if known || state.pc < 0 { continue }
@@ -85,32 +95,76 @@ declare borrowed(m:ref semantic.Module, g:ref List<mir.Op>, origin:ref mir.Op):O
         if op.kind == "Dead" && op.root == h { continue }
         if op.kind == "Call" && op.site == h {
             if bad >= 0 { return Some(problem(ref m, bad, "conflicting borrow")) }
-            if op.holder >= 0 { queue.push(State { pc:op.next; holder:op.holder; conflict:-1 }) }
+            if op.holder >= 0 {
+                const paths = lifetime.outputs(ref m, ref leaves, h, state.site, state.path.clone())
+                for j in 0..paths.len() { transfer(ref m, ref mut queue, ref op, paths.get(j)) }
+            }
             continue
         }
-        if op.kind == "Return" && op.site == h && local { return Some(problem(ref m, origin.site, "escaping local reference")) }
-        if op.root == h && h >= 0 && op.kind != "Init" && op.kind != "Rebind" {
-            if bad >= 0 { return Some(problem(ref m, bad, "conflicting borrow")) }
-            if op.kind == "Escape" && local { return Some(problem(ref m, op.site, "escaping local reference")) }
-            if loan(ref op) && op.holder >= 0 {
-                queue.push(State { pc:op.next; holder:op.holder; conflict:-1 })
+        if op.kind == "Return" && op.site == h {
+            if seed < 0 {
+                if m.modes.get(origin.root) == "" && m.modes.get(origin.site) == "" { return Some(problem(ref m, origin.site, "escaping local reference")) }
+            } else {
+                const input = leaves.borrow(seed)
+                for j in 0..leaves.len() {
+                    const output = leaves.borrow(j)
+                    if output.slot < 0 && output.owner == input.owner && output.path == state.path && !lifetime.compatible(ref m, ref input, ref output) {
+                        return Some(problem(ref m, state.site, "result violates input lifetime"))
+                    }
+                }
+            }
+            continue
+        }
+        if op.root == h && op.kind != "Init" {
+            var access = ""
+            for j in 0..op.path.len() {
+                const field = op.path.get(j)
+                access = ".{field}{access}"
+            }
+            const covers = lifetime.prefix(state.path.clone(), access.clone())
+            if (op.kind == "Write" || op.kind == "Rebind") && covers && m.modes.get(h) == "" {
+                if !lifetime.inside(ref m, op.holder, state.site) { continue }
+            }
+            if covers || lifetime.prefix(access.clone(), state.path.clone()) {
+                if bad >= 0 { return Some(problem(ref m, bad, "conflicting borrow")) }
+                if loan(ref op) || op.kind == "Escape" || op.kind == "Move" || (op.kind == "Read" && (state.path != "" || m.modes.get(h) == "")) {
+                    const rest = lifetime.strip(state.path.clone(), access)
+                    transfer(ref m, ref mut queue, ref op, rest)
+                }
+                if op.kind == "Move" && covers { continue }
             }
         }
-        if overlaps(ref origin, ref op) && bad < 0 {
+        if seed < 0 && overlaps(ref origin, ref op) && bad < 0 {
             if origin.kind == "Exclusive" || (op.kind != "Read" && op.kind != "Shared") { bad = op.site }
         }
-        if op.next >= 0 { queue.push(State { pc:op.next; holder:h; conflict:bad }) }
-        if op.other >= 0 { queue.push(State { pc:op.other; holder:h; conflict:bad }) }
+        if op.next >= 0 { queue.push(State { pc:op.next; holder:h; conflict:bad; path:state.path.clone(); site:state.site }) }
+        if op.other >= 0 { queue.push(State { pc:op.other; holder:h; conflict:bad; path:state.path.clone(); site:state.site }) }
     }
     return None
 }
 
 pub declare verify(m:ref semantic.Module, g:ref List<mir.Op>):Option<parser.Diagnostic> {
+    match lifetime.signatures(ref m) {
+        case Err(e) { return Some(e) }
+        case Ok(leaves) { return analyze(ref m, ref g, ref leaves) }
+    }
+}
+declare analyze(m:ref semantic.Module, g:ref List<mir.Op>, leaves:ref List<lifetime.Leaf>):Option<parser.Diagnostic> {
     var seen = flags(g.len())
     var queue = List<int>.new()
     for i in 0..g.len() {
         const entry = g.borrow(i)
-        if entry.kind == "Entry" { queue.push(i) }
+        if entry.kind == "Entry" {
+            queue.push(i)
+            for j in 0..leaves.len() {
+                const input = leaves.borrow(j)
+                if input.owner != entry.site || input.slot < 0 { continue }
+                match borrowed(ref m, ref g, ref entry, ref leaves, j) {
+                    case Some(e) { return Some(e) }
+                    case None {}
+                }
+            }
+        }
     }
     var pos = 0
     while pos < queue.len() {
@@ -128,7 +182,7 @@ pub declare verify(m:ref semantic.Module, g:ref List<mir.Op>):Option<parser.Diag
             if bad >= 0 { return Some(problem(ref m, bad, "use of moved value")) }
         }
         if loan(ref op) {
-            match borrowed(ref m, ref g, ref op) {
+            match borrowed(ref m, ref g, ref op, ref leaves, -1) {
                 case Some(e) { return Some(e) }
                 case None {}
             }
