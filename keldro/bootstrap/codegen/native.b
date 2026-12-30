@@ -1,7 +1,7 @@
 @bake(layout)
 @bake("../semantic/ffi.b")
 @bake(std.bytes)
-@bake("../syntax/ast.b")
+@bake(text)
 @bake("../backend/clif.b")
 @bake("../semantic/semantic.b")
 @bake("../mir/mir.b")
@@ -310,6 +310,8 @@ declare runtime_import(name:string, sig:string):int {
     if name == "strtof" && sig == "(i64, i64) -> f32" { return 8 }
     if name == "write" && sig == "(i32, i64, i64) -> i64" { return 10 }
     if name == "abort" && sig == "()" { return 11 }
+    if name == "malloc" && sig == "(i64) -> i64" { return 13 }
+    if name == "memcpy" && sig == "(i64, i64, i64) -> i64" { return 14 }
     if name == "strlen" && sig == "(i64) -> i64" { return 12 }
     return -1
 }
@@ -859,6 +861,74 @@ declare lower(m:ref semantic.Module, graph:ref List<mir.Op>, entry:int, imports:
             } else { body.save(op.root, v) } } }
             handled = true
         }
+        if k == "Eval" && n.kind == "Interpolation" {
+            if n.children.len() != 1 { return Err("unsupported positional format at {n.start}") }
+            const arg = n.children.get(0)
+            const input = m.types.get(arg)
+            const value = body.load(operand(ref m, arg))
+            var formatted = -1
+            if input == "string" {
+                const source = m.nodes.borrow(arg)
+                if source.kind == "Text" || source.kind == "Call" || source.kind == "Unary.Move" { formatted = value }
+                else {
+                    formatted = body.value("call fn3(v{value})")
+                    body.line(" trapz v{formatted}, user1")
+                }
+            }
+            if input == "boolean" {
+                const yes = body.value("global_value.i64 gv0")
+                const no = body.value("global_value.i64 gv1")
+                formatted = body.value("select v{value}, v{yes}, v{no}")
+            }
+            if integral(ref input) && input != "char" {
+                const buffer = body.storage(4)
+                var signed = 1
+                if unsigned(ref input) { signed = 0 }
+                const flag = body.value("iconst.i64 {signed}")
+                formatted = body.value("call fn15(v{value}, v{flag}, v{buffer})")
+            }
+            if formatted < 0 { return Err("unsupported interpolation of {input}") }
+            body.save(i, formatted)
+            body.line(" jump block{op.next}")
+            continue
+        }
+        if k == "Eval" && n.kind == "Text" && n.children.len() > 0 {
+            var chunks = List<int>.new()
+            var lengths = List<int>.new()
+            for j in 0..n.children.len() {
+                const part = n.children.get(j)
+                const id = part + 4
+                chunks.push(body.value("global_value.i64 gv{id}"))
+                chunks.push(body.load(part))
+            }
+            const suffix = i + 4
+            chunks.push(body.value("global_value.i64 gv{suffix}"))
+            var total = body.value("iconst.i64 1")
+            for j in 0..chunks.len() {
+                const chunk = chunks.get(j)
+                const len = body.value("call fn12(v{chunk})")
+                total = body.binary("uadd_overflow", total, len)
+                lengths.push(len)
+            }
+            const allocation = body.value("call fn13(v{total})")
+            body.line(" trapz v{allocation}, user1")
+            var out = allocation
+            for j in 0..chunks.len() {
+                const chunk = chunks.get(j)
+                const len = lengths.get(j)
+                body.value("call fn14(v{out}, v{chunk}, v{len})")
+                out = body.value("iadd v{out}, v{len}")
+                if j % 2 == 1 {
+                    const field = m.nodes.borrow(n.children.get(j / 2))
+                    if m.types.get(field.children.get(0)) == "string" { body.line(" call fn4(v{chunk})") }
+                }
+            }
+            const zero = body.value("iconst.i8 0")
+            body.line(" store v{zero}, v{out}")
+            body.save(i, allocation)
+            body.line(" jump block{op.next}")
+            continue
+        }
         if k == "Eval" {
             var v = -1
             if n.kind == "ResultValue" { v = body.load(start.site) }
@@ -1083,6 +1153,11 @@ declare populate(m:ref semantic.Module, graph:ref List<mir.Op>, h:int):Result<bo
     if clif.symbol(h, "strlen", "(i64) -> i64", 1) != 12 { return Err(clif.error()) }
     if clif.data(h, "kd_newline", "\n") != 3 { return Err(clif.error()) }
     imports = "{imports} fn12 = u0:12 sig3\n gv3 = symbol u1:3\n"
+    if clif.symbol(h, "malloc", "(i64) -> i64", 1) != 13 { return Err(clif.error()) }
+    if clif.symbol(h, "memcpy", "(i64, i64, i64) -> i64", 1) != 14 { return Err(clif.error()) }
+    if clif.symbol(h, "kd_decimal", "(i64, i64, i64) -> i64", 0) != 15 { return Err(clif.error()) }
+    if clif.define(h, 15, text.decimal()) < 0 { return Err(clif.error()) }
+    imports = "{imports} fn13 = u0:13 sig3\n sig14 = (i64, i64, i64) -> i64\n fn14 = u0:14 sig14\n fn15 = u0:15 sig14\n"
     for j in 0..m.nodes.len() {
         const literal = m.nodes.borrow(j)
         const global_id = j + 4
@@ -1095,9 +1170,26 @@ declare populate(m:ref semantic.Module, graph:ref List<mir.Op>, h:int):Result<bo
         }
         if literal.kind != "Text" { continue }
         const raw = bytes.from_utf8(ref literal.text)
-        if literal.children.len() != 0 || raw.len() < 2 { return Err("unsupported interpolation at {literal.start}") }
-        for pos in 0..raw.len() { if raw.get(pos) == 92 { return Err("unsupported string escape at {literal.start}") } }
-        const data = clif.data(h, "str_{j}", ast.slice(ref raw, 1, raw.len() - 1))
+        if raw.len() < 2 { return Err("invalid string at {literal.start}") }
+        var begin = 1
+        for pos in 0..literal.children.len() {
+            const part = literal.children.get(pos)
+            const field = m.nodes.borrow(part)
+            if field.children.len() != 1 { return Err("unsupported positional format at {field.start}") }
+            const inner = m.nodes.borrow(field.children.get(0))
+            if field.end > inner.end + 1 {
+                for k in (inner.end - literal.start)..(field.end - literal.start - 1) {
+                    if raw.get(k) == 58 { return Err("unsupported format specifier at {field.start}") }
+                }
+            }
+            const prefix = text.decode(ref raw, begin, field.start - literal.start)?
+            const addr = clif.data(h, "prefix_{part}", prefix)
+            if addr < 0 { return Err(clif.error()) }
+            const id = part + 4
+            imports = "{imports} gv{id} = symbol u1:{addr}\n"
+            begin = field.end - literal.start
+        }
+        const data = clif.data(h, "str_{j}", text.decode(ref raw, begin, raw.len() - 1)?)
         if data < 0 { return Err(clif.error()) }
         imports = "{imports} gv{global_id} = symbol u1:{data}\n"
     }

@@ -338,3 +338,8 @@
 
 - Added explicit Candidate and Contract MIR, fallback cleanup, panic output, scalar C calls, C strings, pointer casts, scaled offsets, loads, stores and callback wrappers. The driver now reuses compatible host imports. Variadic declarations remain unsupported.
 - In the Nix shell, bash bootstrap/tools/native.sh matched 22 successful programs under Valgrind and seven failure cases including panic. The focused MIR suite passed 31 tests, including discard before fallback. The full verification run is in progress. Next implement escaped strings and interpolation, then collections and tagged layouts. Step 7 remains partial and unmerged.
+
+### Step 7 text after f171631
+
+- Implemented string escape decoding, doubled braces, string snapshots and default boolean and decimal integer interpolation with checked output sizing. Both 64-bit integer limits and UTF-8 matched the reference. Native harness passed 23 successful programs with Valgrind and seven failure cases. Independent frontend accepted text.b, native.b and object.b. The contracts and C changes passed 140 workspace and 119 Keldro tests, 522 matching and 207 rejected ownership sequences, cleanup comparisons and exact MVP.
+- Next implement List and Box descriptors. Character and floating interpolation, explicit format specifiers, and positional formatting remain unsupported.
