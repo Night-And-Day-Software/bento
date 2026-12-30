@@ -243,7 +243,11 @@ impl Parser {
         const k = self.look(0)
         if k == "Minus" || k == "Bang" || k == "Tilde" || k == "Star" || k == "Ref" || k == "Move" {
             self.pos += 1
-            if k == "Ref" { self.take("Mut") }
+            if k == "Ref" && self.take("Mut") {
+                self.expression(11)
+                self.finish("Unary.Mut", start, first)
+                return
+            }
             self.expression(11)
             self.finish("Unary.{k}", start, first)
             return
@@ -622,6 +626,7 @@ impl Parser {
         }
         if self.look(1) == "Id" && (self.word("struct") || (declared && (self.word("class") || kind == "Type" || kind == "Trait" || kind == "Enum"))) {
             if self.word("struct") { kind = "Struct" }
+            if kind == "Type" { kind = "RecordDecl" }
             if self.word("class") { kind = "Class" }
             self.pos += 1
             self.name()

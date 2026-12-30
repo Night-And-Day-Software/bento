@@ -28,6 +28,8 @@ jobs:
       - run: cargo test --locked --test collections_system
       - run: cargo test --locked --test bootstrap_lexer
       - run: cargo test --locked --test bootstrap_parser
+      - run: cargo test --locked --test bootstrap_semantic
+      - run: target/debug/bento test bootstrap/semantic_tests.b
       - run: target/debug/bento test bootstrap/parser_tests.b
       - run: target/debug/bento test bootstrap/lexer_tests.b
       - run: target/debug/bento test examples/files_tests.b

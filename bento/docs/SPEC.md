@@ -1184,6 +1184,23 @@ Nodes appear in postorder with the module last. A subtree rooted at index `i` oc
 
 The parser limits nested blocks, expressions and types to 128 active levels combined and interpolation to 32 levels. The tree preserves source syntax before closure expansion and semantic checks. The Rust compiler continues to parse with Chumsky. The comparison checks acceptance and tree structure invariants, without requiring identical lowered representations.
 
+### Standalone semantic analysis
+
+From `bento/`, use the [frontend driver](../bootstrap/check.b) to inspect the AST or resolve and check a module. The [native tests](../bootstrap/semantic_tests.b) inspect declaration links and inferred types. The [comparison test](../tests/bootstrap_semantic.rs) checks lowering across the source corpus and compares selected programs with the Rust compiler.
+
+```sh
+BENTO_AST_ONLY=1 BENTO_SOURCE=examples/mvp.b bento run bootstrap/check.b
+BENTO_SOURCE=examples/mvp.b bento run bootstrap/check.b
+bento test bootstrap/semantic_tests.b
+cargo test --test bootstrap_semantic
+```
+
+[AST lowering](../bootstrap/ast.b) exposes `ast.lower(ref source)`. It removes grouping nodes, preserves child order and byte spans, and records names, literal spellings and normalized annotations. AST-only rows contain the node index, kind, start, end and child count.
+
+[Semantic analysis](../bootstrap/semantic.b) exposes `semantic.check(ref source)`. It registers names and signatures before checking bodies. The returned module indexes `nodes`, `types`, `modes` and `targets` by AST node number. Checked rows contain the node index, kind, start, end, declaration index and type. A target of -1 means no linked source declaration. Statements can have an empty type. Both modes report the first diagnostic as `Error start end message` on standard output.
+
+This stage covers single-module programs including §27, local inference, forward calls, records, methods, enums, arrays, tuples, contextual Option and Result constructors, propagation, contracts and definite initialization. It recognizes std.io and selected built-ins. Expression checking has a depth limit of 128. User generics, traits, closures, FFI, general imports and full standard library resolution remain open. Reference modes are checked here. Lifetime validation, move analysis, loan conflicts and code generation remain in the Rust compiler.
+
 ## 27. MVP
 
 ```bento

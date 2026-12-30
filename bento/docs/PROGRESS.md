@@ -195,3 +195,10 @@
 - On Linux x86-64 both parsers accepted all 69 files under examples, libraries and bootstrap and rejected 17 malformed inputs. Checked subtree boundaries, precedence, interpolation diagnostics and EOF spans. The standalone parser also handled 633 truncated inputs without crashing.
 - Passed workspace formatting, Clippy with warnings denied, 137 Rust tests and 77 Bento tests across 14 separate suites. The MVP printed 35. The independent ownership model matched 522 traces and rejected 207 invalid sequences. Checked the documented dumper command, links and staged whitespace.
 - The Rust compiler still uses Chumsky. The standalone parser keeps source spans for literal spellings and modifiers. Lowering to the compiler AST, complete grammar equivalence and native macOS and Windows verification remain open.
+
+## §26 AST lowering, name resolution and type checking in Bento
+
+- Added [AST lowering](../bootstrap/ast.b), [semantic analysis](../bootstrap/semantic.b), a [driver](../bootstrap/check.b) and [usage notes](SPEC.md#standalone-semantic-analysis). Distinguished record declarations and mutable borrows in the parser. Added native and Rust comparison tests to CI.
+- On Linux x86-64, verified AST structure across 73 files. The standalone checker and Rust agreed on 11 shipped examples, seven additional valid programs and 29 invalid inputs. Native tests inspected operand order, declaration links, inferred types and UTF-8 diagnostics.
+- Passed formatting, Clippy with warnings denied, 138 workspace tests and 81 Bento tests across 15 separate suites. Both documented driver modes ran. The MVP printed 35. The ownership model matched 522 traces and rejected 207 invalid sequences. Checked documentation links and staged whitespace.
+- The checker is standalone and single-module. General imports, user generics, traits, closures, FFI, wider library support, ownership analysis and backend integration remain open. macOS and Windows were not run locally.

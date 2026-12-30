@@ -1,0 +1,115 @@
+@bake(parser)
+@bake(std.bytes)
+@bake(lexer)
+
+-- Node indices are stable within one module. Children are in source order.
+pub struct Node {
+    pub kind:string
+    pub text:string
+    pub mode:string
+    pub start:int
+    pub end:int
+    pub children:List<int>
+}
+
+declare slice(data:ref List<u8>, start:int, end:int):string {
+    var out = List<u8>.new()
+    for i in start..end { out.push(data.get(i)) }
+    match bytes.to_utf8(ref out) {
+        case Ok(value) { return value }
+        case Err(message) { panic(message) }
+    }
+}
+
+-- Retain reference mode separately. Lifetime arguments belong to ownership.
+declare annotation(raw:ref string):(string,string) {
+    const data = bytes.from_utf8(ref raw)
+    var mode = ""
+    var name = ""
+    match lexer.lex(ref raw) {
+        case Err(_) { panic("invalid annotation span") }
+        case Ok(tokens) {
+            var i = 0
+            while i < tokens.len() {
+                const t = tokens.borrow(i)
+                i += 1
+                if t.kind == "Ref" { mode = "ref"; continue }
+                if t.kind == "Mut" && mode == "ref" { mode = "mut"; continue }
+                if t.kind == "Less" && i < tokens.len() {
+                    const next = tokens.borrow(i)
+                    if next.kind == "At" {
+                        while i < tokens.len() {
+                            const item = tokens.borrow(i)
+                            if item.kind == "Greater" { i += 1; break }
+                            i += 1
+                        }
+                        continue
+                    }
+                }
+                if t.kind == "At" { i += 1; continue }
+                const piece = slice(ref data, t.start, t.end)
+                if piece == "i64" { name = "{name}int"; continue }
+                if piece == "f64" { name = "{name}number"; continue }
+                name = "{name}{piece}"
+            }
+        }
+    }
+    return (name, mode)
+}
+
+declare build(source:ref string, syntax:ref List<parser.Node>):List<Node> {
+    const data = bytes.from_utf8(ref source)
+    var nodes = List<Node>.new()
+    var roots = List<int>.new()
+    var origins = List<int>.new()
+    for i in 0..syntax.len() {
+        const s = syntax.borrow(i)
+        var reverse = List<int>.new()
+        while roots.len() > 0 && origins.get(origins.len() - 1) >= s.first {
+            reverse.push(roots.get(roots.len() - 1))
+            roots.pop()
+            origins.pop()
+        }
+        var children = List<int>.new()
+        var j = reverse.len()
+        while j > 0 {
+            j -= 1
+            children.push(reverse.get(j))
+        }
+        origins.push(s.first)
+        if s.kind == "Group" {
+            roots.push(children.get(0))
+            continue
+        }
+        var kind = s.kind.clone()
+        var text = ""
+        var mode = ""
+        if kind == "Type" {
+            const raw = slice(ref data, s.start, s.end)
+            const spec = annotation(ref raw)
+            text = spec.0
+            mode = spec.1
+        }
+        if kind == "Parameter" && children.len() == 1 {
+            const raw = slice(ref data, s.start, s.end)
+            const spec = annotation(ref raw)
+            mode = spec.1
+        }
+        if kind == "Id" || kind == "Number" || kind == "Char" || kind == "Text" || kind == "Decimal" || kind == "Import" {
+            text = slice(ref data, s.start, s.end)
+        }
+        if kind == "Struct" || kind == "Class" { kind = "RecordDecl" }
+        if kind == "Function" || kind == "Method" || kind == "Parameter" || kind == "Const" || kind == "Var" || kind == "Member" || kind == "RecordDecl" || kind == "Enum" || kind == "Variant" || kind == "Impl" {
+            const id = nodes.borrow(children.get(0))
+            text = id.text.clone()
+        }
+        roots.push(nodes.len())
+        nodes.push(Node { kind:kind; text:text; mode:mode; start:s.start; end:s.end; children:children })
+    }
+    return nodes
+}
+
+declare pub lower(source:ref string):Result<List<Node>,parser.Diagnostic> {
+    const syntax = parser.parse(ref source)?
+    return Ok(build(ref source, ref syntax))
+}
