@@ -430,3 +430,18 @@
   It passed cli_check.sh and built the MVP inside Bubblewrap. Local links and
   git diff --check passed. Next build fresh isolated generations on
   feature/bootstrap-self-compilation and compare their artifacts.
+
+## Step 10 — isolated self-compilation
+
+- Branch feature/bootstrap-self-compilation from remote main f13ee5c.
+  Added Linux Bubblewrap to the Nix shell, a source snapshot, one output
+  directory per generation, toolchain and input manifests and a separate
+  behavioral comparison. No compiler source changes since step 9.
+- Running bash bootstrap/tools/bootstrap.sh target/abc-01 under nix develop
+  ./nix from keldro/. Seed built A, SHA-256
+  eebdf15ad0120c36d259cddde927b5901df102287e4a7af9f44b8af399a3548d.
+  A is building B. A dry run of the comparison matched 522 ownership traces,
+  207 move rejections and 33 ordinary programs. The resolver test exposed
+  missing localhost resolution in the namespace. Added a deterministic
+  hosts file to comparisons. Next check B, C and D hashes and both full
+  comparisons. No isolated fixed point claimed yet.

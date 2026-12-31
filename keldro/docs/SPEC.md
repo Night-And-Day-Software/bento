@@ -1267,7 +1267,7 @@ KELDRO_SOURCE=bootstrap/drivers/check.b KELDRO_MIR=1 target/bootstrap-check
 cargo test --test bootstrap_semantic
 ```
 
-Package dependencies, `std.collections`, `std.fmt`, `std.json` and `std.slice` still require the Rust compiler. The standalone checker recognizes `std.compile.prevent` without evaluating compile-time proofs. The checker emits guarded cleanup operations after loan verification. It does not yet expand all aggregate destruction or generate native code.
+Package dependencies still require the Rust compiler. The standalone checker recognizes `std.compile.prevent` without evaluating compile-time proofs. The Keldro CLI supports the collection, JSON, slice and formatting suites. It checks loans before expanding guarded cleanup and emitting native code.
 
 ### Standalone specialization and trait bounds
 
@@ -1476,3 +1476,12 @@ Use `-o path` to choose another destination. Test selection is restricted to
 the root file. Each test runs in a fresh process so that a failed assertion
 does not prevent later tests from running. Any failed test makes the command
 exit unsuccessfully.
+
+### Native bootstrap verification
+
+The Linux verification target uses the [standalone CLI](../bootstrap/cli/main.b)
+as its entry point. A is compiled from that source by the Rust seed. Each
+successor is a new native executable built from the same source tree by its
+immediate predecessor. B, C and the additional rebuild D must compare byte
+for byte on this target. The seed and A use different code generators, so
+the comparison starts with B. See the [bootstrap procedure](SELF_HOSTING.md#isolated-bootstrap).

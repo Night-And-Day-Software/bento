@@ -2,7 +2,7 @@
 
 Step 4.5 adopts [Keldro](NAME.md). Run `bash bootstrap/tools/verify.sh` from the workspace after `cargo build --locked` to exercise the native suites, MVP, ownership model and checker.
 
-**Current status** — The Keldro-written frontend parses [its own source tree](../bootstrap/), resolves imports, checks types and verifies ownership through MIR. The Keldro object driver emits native code for the lexer and parser, including guarded cleanup. The harness still links the objects with the host compiler. Independent self-compilation remains unverified.
+**Current status** — The Keldro CLI checks, builds, runs and tests source files. It can rebuild itself with the external Cranelift bridge and host linker. Isolated verification is in progress.
 
 The [bootstrap stages](SPEC.md#26-self-hosting) define the overall goal. The tables give a proposed implementation order. The [progress log](PROGRESS.md) records completed work and verification results.
 
@@ -166,3 +166,50 @@ position. Source-order AST dumps retain the original loop. Generic fields
 holding loans occupy one pointer and never own the referent. The Linux
 backend uses libc strfromd for float formatting. Other C libraries and
 non-Linux argument acquisition remain unverified.
+
+### Isolated bootstrap
+
+Run from the repository root on x86-64 Linux with unprivileged user
+namespaces available. Choose a new output directory for every build.
+
+```sh
+nix develop ./nix
+cd keldro
+bash bootstrap/tools/bootstrap.sh target/abc-01
+```
+
+The [build script](../bootstrap/tools/bootstrap.sh) snapshots the compiler
+sources, bundled library, host runtime and fixtures. It builds the Rust seed
+and bridge from the locked Cargo workspace. The seed builds A. Generation
+A builds B, B builds C and C builds a fourth executable D to check that C
+can rebuild the compiler. Each generation lives in its own directory under
+the requested output root. The script records the seed hash, Git revision,
+source and library hashes, Nix closure paths and compiler hashes.
+
+[Isolation](../bootstrap/tools/isolated.sh) uses Bubblewrap with a private
+PID namespace, a fresh temporary directory and a cleared environment.
+The only compiler mounted is the current executable at `/compiler`.
+Read-only mounts supply the source snapshot, one bridge shared library
+and the Nix store closure for the C toolchain and shell utilities. The
+workspace, Rust seed and prior output directories are outside the namespace.
+The compiler always sees the same source paths and builds with
+`build bootstrap/cli/main.b -L /lib -l keldro_clif -o /out/keldro`.
+Only the new output directory persists. Tests also receive a localhost
+hosts file and generated ownership cases. Local socket tests use host
+networking.
+
+The [comparison script](../bootstrap/tools/compare.sh) verifies the input
+manifest and compiler hashes, compares B, C and D byte for byte, and
+independently exercises B and C. Both must match the [ownership model](../tests/bootstrap_cases.py),
+reject invalid programs with matching locations, preserve a nonzero exit
+status, run a second test after an assertion failure, produce identical
+ordinary binaries and output, and pass every suite. A fresh comparison
+directory preserves each run. Repeat comparisons without rebuilding with
+
+```sh
+bash bootstrap/tools/compare.sh target/abc-01
+```
+
+A new compiler build must use a different output root. The fixed point
+is scoped to the pinned host toolchain, flags, source snapshot and bridge.
+Cross-platform binary identity is outside this check.
