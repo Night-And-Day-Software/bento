@@ -13,3 +13,6 @@ cranelift-module = "0.121"
 cranelift-native = "0.121"
 cranelift-object = "0.121"
 cranelift-reader = "=0.121.2"
+
+[features]
+portable = []

@@ -489,3 +489,11 @@
 - Packaged B and C passed the complete comparison again (comparison.sEzWBV).
   All 140 workspace tests, formatting, CLI isolation, raw hash checks, local
   documentation links and whitespace passed. No bootstrap failures remain.
+
+## Linux distribution
+
+- feature/compiler-distribution from 18ea067 adds a portable Cranelift
+  build option for generating the distributed compiler, a self-hosted
+  Linux archive, per-user installation, upgrade and removal, and a GitHub
+  Actions build and tag release. The repository remains private. Local
+  formatting passed. Package and workspace checks are in progress.

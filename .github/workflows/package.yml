@@ -1,0 +1,38 @@
+name: Package Keldro
+on:
+  push:
+    branches: [main, feature/compiler-distribution]
+    tags: ['v*']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  linux:
+    runs-on: ubuntu-22.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+      - run: sudo apt-get update && sudo apt-get install -y patchelf
+      - name: Build the self-hosted compiler
+        run: bash keldro/distribution/build.sh
+      - name: Test installation and upgrade outside the checkout
+        run: bash keldro/distribution/test.sh
+      - uses: actions/upload-artifact@v4
+        with:
+          name: keldro-linux-x86_64
+          path: keldro/target/dist/keldro-linux-x86_64.tar.gz*
+          if-no-files-found: error
+  release:
+    needs: linux
+    if: startsWith(github.ref, 'refs/tags/v')
+    permissions:
+      contents: write
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: keldro-linux-x86_64
+      - name: Publish versioned archive
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --verify-tag --generate-notes keldro-linux-x86_64.tar.gz*

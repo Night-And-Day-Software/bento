@@ -52,7 +52,7 @@ pub extern "C" fn kc_new(optimize: i32) -> i64 {
         if optimize != 0 {
             flags.set("opt_level", "speed")?;
         }
-        let isa = cranelift_native::builder()
+        let isa = cranelift_native::builder_with_options(!cfg!(feature = "portable"))
             .map_err(|e| anyhow!(e))?
             .finish(settings::Flags::new(flags))?;
         let module = ObjectModule::new(ObjectBuilder::new(isa, "keldro", default_libcall_names())?);
