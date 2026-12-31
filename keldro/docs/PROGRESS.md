@@ -505,3 +505,14 @@
   Workspace tests passed (140), as did the 17 separate Keldro suites (120).
   Main pushes and manual dispatches publish Actions artifacts. Version tags
   additionally publish GitHub releases. Access follows repository visibility.
+
+## Self-hosted Nix package
+
+- feature/nix-self-hosted from 0b88d72. Exposed keldro-bootstrap, retained
+  keldro-lsp and made keldro and default select the self-hosted compiler B
+  on x86_64-linux. Other declared systems retain the seed. Added wrapper
+  defaults for the native C compiler, bridge, library and runtime sources,
+  an empty-environment install check and dotfiles instructions in README.
+- Nix evaluation passed for all declared systems. The seed and LSP built,
+  including ten LSP tests. Workspace formatting and 140 tests passed.
+  Next verify the self-hosted derivation and a separate consumer flake.

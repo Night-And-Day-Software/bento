@@ -17,7 +17,9 @@
         };
       });
 
-      packages = eachSystem (pkgs: {
+      packages = eachSystem (pkgs: let
+        supportsSelfHosting = pkgs.stdenv.hostPlatform.system == "x86_64-linux";
+      in rec {
         keldro-lsp = pkgs.rustPlatform.buildRustPackage {
           pname = "keldro-lsp";
           version = "0.1.0";
@@ -34,7 +36,10 @@
           buildType = "debug";
         };
 
-        default = pkgs.rustPlatform.buildRustPackage {
+        default = keldro;
+        keldro = if supportsSelfHosting then pkgs.callPackage ./self-hosted.nix { seed = keldro-bootstrap; } else keldro-bootstrap;
+
+        keldro-bootstrap = pkgs.rustPlatform.buildRustPackage {
           pname = "keldro";
           version = "0.1.0";
           src = pkgs.lib.fileset.toSource {
@@ -46,8 +51,13 @@
           cargoLock.lockFile = ../keldro/Cargo.lock;
           buildType = "debug";
           nativeBuildInputs = [ pkgs.makeWrapper ];
+          cargoBuildFlags = pkgs.lib.optionals supportsSelfHosting [ "--workspace" "--features" "keldro-clif/portable" ];
+          meta.mainProgram = "keldro";
           postInstall = ''
             wrapProgram "$out/bin/keldro" --set-default CC "${pkgs.stdenv.cc}/bin/cc"
+            ${pkgs.lib.optionalString supportsSelfHosting ''
+              install -Dm755 target/*/debug/libkeldro_clif.so "$out/lib/libkeldro_clif.so"
+            ''}
           '';
         };
       });

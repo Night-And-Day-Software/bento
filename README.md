@@ -3,6 +3,40 @@
 Keldro is an experimental systems programming language with ownership,
 borrowing and a self-hosted native compiler.
 
+## NixOS and Home Manager
+
+On x86-64 Linux, the default package is compiler B, built by the
+Keldro-written compiler A. The package includes the Cranelift bridge,
+standard library, runtime and a reference to the Nix C toolchain. You
+do not need shell exports or the separate installer.
+
+Add this input to your dotfiles flake. The private repository requires
+GitHub SSH access when updating the lock file.
+
+```nix
+inputs.keldro.url = "git+ssh://git@github.com/Night-And-Day-Software/bento.git?ref=main&dir=nix";
+```
+
+Inside a Home Manager module with `inputs` in scope, use
+
+```nix
+{ inputs, pkgs, ... }:
+let
+  packages = inputs.keldro.packages.${pkgs.stdenv.hostPlatform.system};
+in {
+  home.packages = [ packages.keldro packages.keldro-lsp ];
+}
+```
+
+Pass `extraSpecialArgs = { inherit inputs; };` to standalone Home Manager
+if needed. For a NixOS module, use `specialArgs = { inherit inputs; };`
+on `nixosSystem` and put the packages in `environment.systemPackages`.
+Update with `nix flake update keldro` and rebuild your configuration.
+
+The Rust compiler is available as `keldro-bootstrap`. Both compilers
+provide the command `keldro`, so install only one in a profile. On
+aarch64 Linux and Darwin the default remains the Rust compiler.
+
 ## Install on Linux x86-64
 
 The GitHub package targets Ubuntu 22.04 and newer compatible glibc
