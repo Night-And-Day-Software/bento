@@ -2,6 +2,7 @@
 set -euo pipefail
 ulimit -c 0
 compiler=${1:-target/bootstrap/keldro}
+compiler=$(realpath "$compiler")
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
 export LD_LIBRARY_PATH="$PWD/target/debug${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
@@ -9,6 +10,14 @@ export KELDRO_CC="$(command -v cc)"
 "$compiler" --help | grep -q 'check|build|run|test'
 "$compiler" --version | grep -qx 'keldro 0.1.0'
 "$compiler" check examples/mvp.b
+root=$PWD
+(
+    export KELDRO_RUNTIME="$root/libraries/host.c" KELDRO_STDLIB="$root/libraries/std"
+    cd "$work"
+    "$compiler" build "$root/examples/mvp.b"
+    ./mvp >default.out
+    printf '35\n' | cmp - default.out
+)
 "$compiler" build examples/mvp.b -o "$work/program with spaces"
 env -i "$work/program with spaces" >"$work/out"
 printf '35\n' | cmp - "$work/out"

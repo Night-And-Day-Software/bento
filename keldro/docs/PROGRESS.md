@@ -413,3 +413,20 @@
   Native comparison passed with Valgrind and ten matching traps. Full repeated
   suite, workspace and source checks in progress. Next verify those results
   and merge only when passing, then isolate CLI generations with Bubblewrap.
+
+- 403b5a8 pushed. From the Nix shell, cargo fmt --all -- --check and
+  cargo test --workspace passed (140 tests). Both compilers passed 120
+  Keldro tests in 17 separately invoked suites. The CLI also passed the
+  full compiler source check, default output in another directory, isolated
+  test failure, diagnostic and invalid format tests. Added suites.sh and
+  expanded cli_check.sh. frontend.sh matched ten comparisons, native.sh
+  matched 37 programs with Valgrind and ten traps, linker.sh passed.
+  A Bubblewrap run produced an MVP printing 35 without mounting Cargo target
+  or Rust compiler sources. Separate source sweep and self-build still running.
+
+- Step 9 passed all 33 individual bootstrap checks, the independent 522/207
+  ownership model and cleanup paths. The current Rust-built CLI compiled
+  target/cli9-independent (SHA-256 605f97b01eee17b0f37a75b8bb0f21d1aabcf1c68ceef07358a15dec60fc92ba).
+  It passed cli_check.sh and built the MVP inside Bubblewrap. Local links and
+  git diff --check passed. Next build fresh isolated generations on
+  feature/bootstrap-self-compilation and compare their artifacts.

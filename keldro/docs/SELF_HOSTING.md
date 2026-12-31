@@ -27,7 +27,7 @@ For step 5, the [cleanup comparison](../tests/cleanup_paths.py) replays branches
 | 6 | [Cranelift C ABI bridge](SPEC.md#native-cranelift-bridge) — verified on Linux x86-64 | Call Cranelift from Keldro through a small C interface and emit an object file for a simple function. |
 | 7 | Native code generation — compiler dependencies verified on Linux x86-64 | Lower checked MIR to Cranelift IR, including calls, branches and cleanup. Exercise generated code with the existing native tests. |
 | 8 | Linker integration — verified on Linux x86-64 | Link and run the [MVP](../examples/mvp.b) through the Keldro-written pipeline and verify that it prints `35`. |
-| 9 | Compiler CLI | Support `check`, `build`, `run` and `test` from the Keldro-written driver. Automate building that driver with the Rust bootstrap compiler. |
+| 9 | Compiler CLI — verified on Linux x86-64 | Support `check`, `build`, `run` and `test` from the Keldro-written driver. Automate building that driver with the Rust bootstrap compiler. |
 | 10 | Self-compilation and bootstrap verification | Use the resulting compiler to build itself, then repeat the build and compare the results. |
 
 ### How to verify self-compilation
@@ -157,9 +157,7 @@ The CLI test matrix uses one command per file. Run this after building the
 CLI and exporting the variables above.
 
 ```sh
-for suite in examples/{*_tests,tests}.b bootstrap/tests/*.b; do
-    target/bootstrap/keldro test "$suite" || exit 1
-done
+bash bootstrap/tools/suites.sh target/bootstrap/keldro
 ```
 
 The executable AST expands ordinary cursor loops through `next`. Mutable
