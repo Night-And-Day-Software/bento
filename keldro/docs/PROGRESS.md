@@ -367,3 +367,8 @@
 
 - Corrected wide unsigned right shift (sign extension had trapped on narrowing 2^127 >> 64). The wide fixture and overflow case pass. Added returned loan addresses, per-body constant imports and chunked instruction assembly. Native comparisons now pass 36 programs with Valgrind and ten failure cases. bash bootstrap/tools/frontend.sh matched all lexer, parser and checked-MIR comparisons and passed Valgrind. Formatting, 140 Rust tests, 119 Keldro tests across 16 suites, 522 matching sequences and 207 rejections, cleanup traces and all 29 bootstrap sources passed during this work. Repeating on the final emitter.
 - Object driver compilation is running. Use bash bootstrap/tools/object.sh from keldro/ to repeat the independent object test. Only merge after the object emitter is exercised and the final checks pass. The host linker is still external to the driver.
+
+### Step 7 compiler dependency gate passed
+
+- On feature/bootstrap-native-codegen at bee86db, the Rust-built object driver compiled the Keldro object emitter. Linked with cc, libraries/host.c and keldro_clif, the second emitter produced objects byte-identical to the first for mvp.b, generics.b and destructors.b. Outputs matched Rust including exactly 35 and LF. Ran the build and comparison portions of bootstrap/tools/object.sh separately with the retained drivers.
+- Final workspace run passed 140 Rust tests, 119 Keldro tests in 16 suites, ownership and cleanup comparisons and 29 source checks. The supported subset covers the object compiler itself. Limitations in wide arithmetic, formatting, ABI, recursive layouts and variadic calls remain as documented. Next implement the host linker on feature/bootstrap-linker. No CLI bootstrap claim.

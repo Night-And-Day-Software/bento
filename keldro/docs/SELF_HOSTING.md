@@ -25,7 +25,7 @@ For step 5, the [cleanup comparison](../tests/cleanup_paths.py) replays branches
 | Step | Work | Completion check |
 | --- | --- | --- |
 | 6 | [Cranelift C ABI bridge](SPEC.md#native-cranelift-bridge) — verified on Linux x86-64 | Call Cranelift from Keldro through a small C interface and emit an object file for a simple function. |
-| 7 | Native code generation | Lower checked MIR to Cranelift IR, including calls, branches and cleanup. Exercise generated code with the existing native tests. |
+| 7 | Native code generation — compiler dependencies verified on Linux x86-64 | Lower checked MIR to Cranelift IR, including calls, branches and cleanup. Exercise generated code with the existing native tests. |
 | 8 | Linker integration | Link and run the [MVP](../examples/mvp.b) through the Keldro-written pipeline and verify that it prints `35`. |
 | 9 | Compiler CLI | Support `check`, `build`, `run` and `test` from the Keldro-written driver. Automate building that driver with the Rust bootstrap compiler. |
 | 10 | Self-compilation and bootstrap verification | Use the resulting compiler to build itself, then repeat the build and compare the results. |
@@ -100,3 +100,8 @@ signature has a closed set of targets. Dispatch checks the identifier
 before passing the capture address to a closure. Mutable captures persist
 across calls, and borrowed captures hold the original address. Stack frames
 allocate slots only for nodes used in that body.
+
+Run [the emitter comparison](../bootstrap/tools/object.sh) with
+`bash bootstrap/tools/object.sh` to build a second object emitter and
+compare native outputs and object bytes for three programs. This comparison
+still uses an external linker harness.
