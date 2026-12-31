@@ -20,5 +20,15 @@ Keldro is a programming language, with the fundamentals of rust with the followi
         }
     ```
 
-the language is built on top of the cranelift framework + logos 
+## Building the compiler
+
+The Rust seed uses Logos and Chumsky. The Keldro compiler has its own frontend, ownership checker, MIR, native lowering and linker driver. Both use Cranelift. See the [language specification](keldro/docs/SPEC.md) and [isolated bootstrap procedure](keldro/docs/SELF_HOSTING.md#isolated-bootstrap).
+
+On x86-64 Linux, run the following from the repository root with a fresh output directory.
+
+```sh
+nix develop ./nix
+cd keldro
+bash bootstrap/tools/bootstrap.sh target/abc-01
+```
 

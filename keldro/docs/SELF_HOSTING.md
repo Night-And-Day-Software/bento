@@ -2,7 +2,7 @@
 
 Step 4.5 adopts [Keldro](NAME.md). Run `bash bootstrap/tools/verify.sh` from the workspace after `cargo build --locked` to exercise the native suites, MVP, ownership model and checker.
 
-**Current status** — The Keldro CLI checks, builds, runs and tests source files. It can rebuild itself with the external Cranelift bridge and host linker. Isolated verification is in progress.
+**Current status** — The Keldro CLI checks, builds, runs and tests source files. It can rebuild itself with the external Cranelift bridge and host linker. Isolated verification passed on x86-64 Linux. B, C and D matched byte for byte.
 
 The [bootstrap stages](SPEC.md#26-self-hosting) define the overall goal. The tables give a proposed implementation order. The [progress log](PROGRESS.md) records completed work and verification results.
 
@@ -28,7 +28,7 @@ For step 5, the [cleanup comparison](../tests/cleanup_paths.py) replays branches
 | 7 | Native code generation — compiler dependencies verified on Linux x86-64 | Lower checked MIR to Cranelift IR, including calls, branches and cleanup. Exercise generated code with the existing native tests. |
 | 8 | Linker integration — verified on Linux x86-64 | Link and run the [MVP](../examples/mvp.b) through the Keldro-written pipeline and verify that it prints `35`. |
 | 9 | Compiler CLI — verified on Linux x86-64 | Support `check`, `build`, `run` and `test` from the Keldro-written driver. Automate building that driver with the Rust bootstrap compiler. |
-| 10 | Self-compilation and bootstrap verification | Use the resulting compiler to build itself, then repeat the build and compare the results. |
+| 10 | Self-compilation and bootstrap verification — verified on Linux x86-64 | Use the resulting compiler to build itself, then repeat the build and compare the results. |
 
 ### How to verify self-compilation
 
@@ -213,3 +213,21 @@ bash bootstrap/tools/compare.sh target/abc-01
 A new compiler build must use a different output root. The fixed point
 is scoped to the pinned host toolchain, flags, source snapshot and bridge.
 Cross-platform binary identity is outside this check.
+
+To check every bootstrap file as an independent root with both native
+compilers, run the [tree checker](../bootstrap/tools/check_tree.sh).
+
+```sh
+bash bootstrap/tools/check_tree.sh target/abc-01 B
+bash bootstrap/tools/check_tree.sh target/abc-01 C
+```
+
+For direct CLI use from the workspace after verification, supply the bridge
+directory and the absolute path to the host compiler.
+
+```sh
+export LD_LIBRARY_PATH="$PWD/target/abc-01/lib"
+export KELDRO_CC="$(command -v cc)"
+target/abc-01/B/keldro run examples/mvp.b
+target/abc-01/C/keldro test examples/tests.b
+```

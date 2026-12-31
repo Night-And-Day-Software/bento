@@ -445,3 +445,29 @@
   missing localhost resolution in the namespace. Added a deterministic
   hosts file to comparisons. Next check B, C and D hashes and both full
   comparisons. No isolated fixed point claimed yet.
+
+- Checkpoint 5095c5b pushed. Isolated A passed the comparison after the
+  localhost fix, including 120 tests and exit status 23. A built B with
+  SHA-256 d45fc2b7ff3fee1bc8f9b1b9238727057b3b3046957126762f26aa04ae1ee58c.
+  B ran the MVP and all four bytes tests, then began the self-build of C.
+  Added check_tree.sh for separate B and C checks of all 33 roots. The
+  previous unisolated step 9 binary has a different ELF RUNPATH and host C
+  compilation environment. Only generations built with the same isolated
+  flags are used for the byte comparison. Repeat native.sh and frontend.sh
+  passed 37 Valgrind comparisons, ten traps and ten frontend comparisons.
+
+- B compiled C. Both have SHA-256
+  d45fc2b7ff3fee1bc8f9b1b9238727057b3b3046957126762f26aa04ae1ee58c
+  and cmp passed. B checked all 33 bootstrap roots. C is building D while
+  a separate invocation of C checks all roots. Await the D comparison and
+  both behavioral reports before marking step 10 complete.
+
+- Step 10 passed. C built D with the identical B/C hash. The isolated
+  comparison.LXYRNB report in target/abc-01 matched every file for B and C.
+  Each checked 33 roots, passed 120 tests across 17 suites, matched 522
+  valid traces, rejected 207 moves plus borrow and type errors and produced
+  33 identical ordinary executables including an MVP printing 35 and LF.
+  The repeated workspace run passed 140 Rust tests, fmt, linker checks,
+  cleanup, ownership, all source checks, documentation links and whitespace.
+  Direct launches outside the sandbox currently need LD_LIBRARY_PATH.
+  Next package bridge discovery for direct execution.

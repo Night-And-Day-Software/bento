@@ -1165,7 +1165,7 @@ See the [self-hosting roadmap](SELF_HOSTING.md) for the proposed implementation 
 
 Stage 0: Rust compiler. Stage 1: Rust-based Keldro compiler. Stage 2: Keldro-based compiler. Stage 3: compile Keldro with itself. Stage 4: verify bootstrap. Initially retain Cranelift through a custom C ABI bridge rather than rewriting the backend.
 
-The [bootstrap sources](../bootstrap/) are grouped by compiler stage in `syntax/`, `semantic/` and `mir/`. The command-line entry points live in `drivers/` and the native Keldro suites in `tests/`.
+The [bootstrap sources](../bootstrap/) contain the frontend in `syntax/` and `semantic/`, ownership checks and destruction in `mir/`, native lowering in `codegen/`, the Cranelift interface in `backend/` and host linking in `linker/`. The [compiler CLI](../bootstrap/cli/main.b) drives these stages. Component drivers live in `drivers/` and language suites in `tests/`.
 
 The [Keldro lexer](../bootstrap/syntax/lexer.b) is the first standalone Stage 2 component. The Rust compiler still uses Logos. From `keldro/`, run the [token dumper](../bootstrap/drivers/main.b) and [lexer tests](../bootstrap/tests/lexer_tests.b) with a built compiler on PATH.
 
