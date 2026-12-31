@@ -139,7 +139,6 @@ From the workspace under Linux x86-64 in the Nix shell, run
 
 ```sh
 bash bootstrap/tools/cli.sh
-export LD_LIBRARY_PATH="$PWD/target/debug${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
 export KELDRO_CC="$(command -v cc)"
 target/bootstrap/keldro check examples/mvp.b
 target/bootstrap/keldro build examples/mvp.b -o target/mvp-cli
@@ -222,12 +221,32 @@ bash bootstrap/tools/check_tree.sh target/abc-01 B
 bash bootstrap/tools/check_tree.sh target/abc-01 C
 ```
 
-For direct CLI use from the workspace after verification, supply the bridge
-directory and the absolute path to the host compiler.
+For direct CLI use from the workspace after verification, supply the
+absolute path to the host compiler.
 
 ```sh
-export LD_LIBRARY_PATH="$PWD/target/abc-01/lib"
 export KELDRO_CC="$(command -v cc)"
 target/abc-01/B/keldro run examples/mvp.b
 target/abc-01/C/keldro test examples/tests.b
+```
+
+### Running the packaged compilers
+
+On Linux the [packaging script](../bootstrap/tools/package.sh) adds an ELF
+search path relative to the executable with patchelf. The CLI built by
+cli.sh finds the bridge in `../debug`. Each bootstrap generation finds it
+in `../lib`. Keep these directories together when copying artifacts.
+Direct startup and checking need no LD_LIBRARY_PATH. Native linking still
+needs a C compiler and runtime sources. On NixOS, use the workspace commands
+above with KELDRO_CC set.
+
+The build compares the original compiler outputs before packaging. Under
+the chosen artifact root, `raw/compilers.sha256` records these original
+files relative to `raw/`. The top-level `compilers.sha256` records the
+launchable copies after packaging. Both sets require byte-identical B, C
+and D. To audit the originals, run from the artifact root
+
+```sh
+(cd raw && sha256sum -c compilers.sha256)
+sha256sum -c compilers.sha256
 ```

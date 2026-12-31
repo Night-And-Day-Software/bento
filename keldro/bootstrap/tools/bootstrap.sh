@@ -36,3 +36,4 @@ done
 cmp "$root/B/keldro" "$root/C/keldro"
 cmp "$root/C/keldro" "$root/D/keldro"
 bash bootstrap/tools/compare.sh "$root"
+bash bootstrap/tools/package.sh generations "$root"

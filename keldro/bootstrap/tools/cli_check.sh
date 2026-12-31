@@ -5,7 +5,8 @@ compiler=${1:-target/bootstrap/keldro}
 compiler=$(realpath "$compiler")
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
-export LD_LIBRARY_PATH="$PWD/target/debug${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
+env -i "$compiler" --version | grep -qx "keldro 0.1.0"
+unset LD_LIBRARY_PATH
 export KELDRO_CC="$(command -v cc)"
 "$compiler" --help | grep -q 'check|build|run|test'
 "$compiler" --version | grep -qx 'keldro 0.1.0'

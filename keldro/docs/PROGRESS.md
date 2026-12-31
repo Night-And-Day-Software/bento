@@ -471,3 +471,21 @@
   cleanup, ownership, all source checks, documentation links and whitespace.
   Direct launches outside the sandbox currently need LD_LIBRARY_PATH.
   Next package bridge discovery for direct execution.
+
+## Direct compiler startup
+
+- Step 10 merged at 157d124. On feature/compiler-bridge-discovery, fixed
+  startup outside the verification shell by adding relative ELF search
+  paths for the bridge during Linux packaging. Preserved original A through D
+  and their manifest in target/abc-01/raw. The packaged A hash is
+  00d6271345e5b75f7ae134f3717a1866488d822ce822618f44f9972749b72777.
+  Packaged B, C and D compare equal and hash to
+  d5d9e4e9c55943a1f5ea8a2c7913789077866f0f00eb06b318db842e54392f14.
+- Rebuilt target/bootstrap/keldro and checked it and all four packaged
+  generations with env -i from the repository root. Version and check
+  passed and the no-argument command printed usage. The rebuilt compiler
+  ran the MVP with KELDRO_CC and no LD_LIBRARY_PATH. The CLI test now
+  clears LD_LIBRARY_PATH to catch regressions.
+- Packaged B and C passed the complete comparison again (comparison.sEzWBV).
+  All 140 workspace tests, formatting, CLI isolation, raw hash checks, local
+  documentation links and whitespace passed. No bootstrap failures remain.
