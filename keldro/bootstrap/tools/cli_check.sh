@@ -25,4 +25,9 @@ if "$compiler" test "$work/suite.b" >"$work/report"; then exit 1; fi
 grep -q 'second.* ok' "$work/report"
 grep -qx '1 passed, 1 failed' "$work/report"
 "$compiler" test examples/tests.b | grep -qx '2 passed, 0 failed'
+for invalid in 'fmt.format("{}")' 'fmt.format("no fields", 1)' '"{1:04Q}"'; do
+    printf '@bake(std.fmt)\ndeclare main() { const result_text = %s }\n' "$invalid" >"$work/format.b"
+    if "$compiler" check "$work/format.b" >"$work/error"; then exit 1; fi
+    grep -q "format.b:2:" "$work/error"
+done
 echo "CLI command and isolation checks passed"

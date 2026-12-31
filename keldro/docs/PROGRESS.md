@@ -400,3 +400,16 @@
   cleanup comparisons passed. Three CLI suites remain open (mutable iterators,
   array slices and formatting). Next resolve mutable iteration and rerun all
   checks before merging. Step 10 has not been verified.
+
+- Checkpoint 6ce5f57 pushed on feature/bootstrap-cli. The AST order regression
+  passed the Rust bootstrap_semantic comparison after separating source and
+  executable lowering. Added mutable cursor reborrows, fixed readiness storage
+  after branch restoration, selected array slice helpers, supported nested
+  list references and matched scalar collection hashing. Collections passed
+  7 tests and view passed 10. Added positional format expansion, validation,
+  UTF-8 padding, two-word radix conversion, signed minimum negation and
+  Linux strfromd formatting. All four format tests passed. Converted the old
+  unsupported 04X probe into a native comparison and reject invalid 04Q.
+  Native comparison passed with Valgrind and ten matching traps. Full repeated
+  suite, workspace and source checks in progress. Next verify those results
+  and merge only when passing, then isolate CLI generations with Bubblewrap.

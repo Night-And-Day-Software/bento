@@ -152,3 +152,19 @@ The driver reads NUL-delimited arguments from Linux procfs. The standalone
 test runner builds one suite, then starts one child per test. Native library
 arguments use separate `-L directory` and `-l name` pairs. Set KELDRO_STDLIB
 and KELDRO_RUNTIME to absolute paths when running outside the workspace.
+
+The CLI test matrix uses one command per file. Run this after building the
+CLI and exporting the variables above.
+
+```sh
+for suite in examples/{*_tests,tests}.b bootstrap/tests/*.b; do
+    target/bootstrap/keldro test "$suite" || exit 1
+done
+```
+
+The executable AST expands ordinary cursor loops through `next`. Mutable
+cursors use `advance` and `current` so break and continue preserve cursor
+position. Source-order AST dumps retain the original loop. Generic fields
+holding loans occupy one pointer and never own the referent. The Linux
+backend uses libc strfromd for float formatting. Other C libraries and
+non-Linux argument acquisition remain unverified.

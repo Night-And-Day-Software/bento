@@ -534,6 +534,7 @@ impl Checker {
         self.targets.set(i, i)
         self.types.set(i, ty)
         self.modes.set(i, mode)
+        while self.ready.len() <= i { self.ready.push(false) }
         self.ready.set(i, initialized)
         if self.kind(i) != "Id" {
             const id = self.child(i, 0)
@@ -1505,6 +1506,64 @@ impl Checker {
                 if family != "" { concrete = ty; name = "{family}.{method}" }
             }
         }
+        if name == "$format" || name == "$to_string" {
+            const first = self.child(i, 1)
+            if first < 0 { self.fail(i, "expected format argument"); return "" }
+            var literal = self.nodes.get(first)
+            if name == "$format" {
+                if literal.kind != "Text" { self.fail(i, "expected format literal"); return "" }
+                var pos = 2
+                for j in 0..literal.children.len() {
+                    const id = literal.children.get(j)
+                    var part = self.nodes.get(id)
+                    if part.children.len() == 0 {
+                        const value = self.child(i, pos)
+                        if value < 0 { self.fail(id, "missing format argument"); return "" }
+                        part.children.push(value)
+                        self.nodes.set(id, part)
+                        pos += 1
+                    }
+                }
+                if pos != self.count(i) { self.fail(i, "unused format argument"); return "" }
+                var old = self.nodes.get(first)
+                old.kind = "TemplateText"
+                self.nodes.set(first, old)
+            } else {
+                if self.count(i) != 2 { self.fail(i, "expected one value"); return "" }
+                const field = self.generated(i, "Interpolation", "", [first])
+                literal = self.nodes.get(i)
+                literal.kind = "Text"
+                literal.text = "\"{{}}\""
+                literal.end = literal.start + 4
+                var part = self.nodes.get(field)
+                part.start = literal.start + 1
+                part.end = literal.start + 3
+                self.nodes.set(field, part)
+                literal.children = [field]
+            }
+            self.nodes.set(i, literal)
+            return self.infer(i, hint)
+        }
+        if name == "$array_len" {
+            const arg = self.child(i, 1)
+            if self.count(i) != 2 { self.fail(i, "expected one array"); return "" }
+            const array = self.expr(arg, "")
+            if container.family(array.clone()) != "[" { self.fail(arg, "expected fixed array"); return "" }
+            const length = container.slot(array, 2)
+            var literal = self.nodes.get(i)
+            literal.kind = "Number"
+            literal.text = length.0
+            literal.children = List<int>.new()
+            self.nodes.set(i, literal)
+            return "int"
+        }
+        if name == "$key_hash" {
+            const arg = self.child(i, 1)
+            if self.count(i) != 2 || self.kind(arg) != "Unary.Ref" { self.fail(i, "expected shared scalar key"); return "" }
+            const key = self.expr(arg, "")
+            if !numeric(ref key) && key != "string" && key != "boolean" && key != "char" { self.fail(i, "expected scalar key") }
+            return "int"
+        }
         if name == "$byte_count" || name == "$join_strings" || name == "$string_data" || name == "$take_utf8" {
             var size = 2
             if name == "$join_strings" { size = 3 }
@@ -1534,6 +1593,19 @@ impl Checker {
             return ty
         }
         var target = self.global(name.clone())
+        if self.kind(target) == "Function" && self.count(i) > 1 {
+            const function = self.nodes.borrow(target)
+            const alternative = function.global_name.clone()
+            if alternative != "" {
+                const arg = self.child(i, 1)
+                const array = self.expr(arg, "")
+                if container.family(array.clone()) == "[" {
+                    const element = container.slot(array.clone(), 1)
+                    target = self.global(alternative)
+                    concrete = "Array<{array},{element.0}>"
+                }
+            }
+        }
         if self.kind(target) == "Member" { target = self.global("$method.{name}") }
         if target < 0 { target = self.variant(name.clone()) }
         if name == "$println" || name == "$prevent" { return self.builtin(i, name) }
@@ -1685,7 +1757,10 @@ impl Checker {
             for n in 0..self.count(i) {
                 const field = self.child(i, n)
                 const inner = self.child(field, 0)
-                if inner >= 0 { self.expr(inner, "") }
+                if inner < 0 { self.fail(field, "empty interpolation requires fmt.format"); return "" }
+                const input = self.expr(inner, "")
+                const spec = self.text(field)
+                if !valid_format(ref spec, ref input) { self.fail(field, "unsupported format specifier or type"); return "" }
             }
             return "string"
         }
@@ -1884,7 +1959,55 @@ impl Checker {
         }
         return yes_exits && no_exits
     }
+    declare generated(ref mut self, site:int, kind:string, text:string, children:List<int>):int {
+        var node = self.nodes.get(site)
+        node.kind = kind
+        node.text = text
+        node.children = children
+        node.global_name = ""
+        const id = self.nodes.len()
+        self.nodes.push(node)
+        self.types.push("")
+        self.targets.push(-1)
+        self.parents.push(-1)
+        self.modes.push("")
+        self.ready.push(false)
+        return id
+    }
+    -- Mutable cursors lend a fresh element on each successful advance.
+    -- Only rewrite compiler-generated loops, never an explicit next call.
+    declare iterator(ref mut self, i:int) {
+        const choose = self.child(self.child(i, 0), 0)
+        const call = self.child(choose, 0)
+        const field = self.child(call, 0)
+        const cursor = self.child(field, 0)
+        const name = self.text(cursor)
+        const local = self.local(name.clone())
+        if local < 0 { return }
+        const family = container.family(self.types.get(local))
+        if family == "" || self.global("{family}.next") >= 0 { return }
+        if self.global("{family}.advance") < 0 || self.global("{family}.current") < 0 { return }
+        const method = self.child(field, 1)
+        var advance = self.nodes.get(method)
+        advance.text = "advance"
+        self.nodes.set(method, advance)
+        const arm = self.child(choose, 1)
+        const id = self.child(arm, 1)
+        const body = self.child(arm, 2)
+        const item = self.text(id)
+        const receiver = self.generated(cursor, "Id", name, List<int>.new())
+        const current = self.generated(i, "Id", "current", List<int>.new())
+        const access = self.generated(i, "Field", "", [receiver, current])
+        const value = self.generated(i, "Call", "", [access])
+        const bind = self.generated(i, "Const", item, [id, value])
+        const block = self.generated(i, "Block", "", [bind, body])
+        var statement = self.nodes.get(i)
+        statement.kind = "While"
+        statement.children = [call, block]
+        self.nodes.set(i, statement)
+    }
     declare repeat(ref mut self, i:int) {
+        if self.text(i) == "$iterator" { self.iterator(i) }
         const saved = self.locals.len()
         const fields_before = self.initialized_fields.clone()
         const before = self.ready.clone()
@@ -2197,4 +2320,34 @@ declare common_fields(left:ref List<string>, right:ref List<string>):List<string
         }
     }
     return shared
+}
+
+declare valid_format(spec:ref string, ty:ref string):boolean {
+    const raw = bytes.from_utf8(ref spec)
+    const number = numeric(ref ty)
+    if !number && ty != "char" && ty != "string" && ty != "boolean" { return false }
+    if raw.len() == 0 { return true }
+    if raw.get(0) == 48 && !number { return false }
+    var digits = 0
+    var precision = false
+    var empty = false
+    for i in 0..raw.len() {
+        const c = raw.get(i)
+        if c >= 48 && c <= 57 {
+            digits = digits * 10 + (c as int) - 48
+            if digits > 4096 || (precision && digits > 64) { return false }
+            empty = false
+        } else {
+            if c == 46 && !precision && (ty == "number" || ty == "f32") {
+                precision = true
+                empty = true
+                digits = 0
+                continue
+            }
+            if i + 1 != raw.len() || empty { return false }
+            if c == 120 || c == 88 || c == 98 || c == 111 || c == 100 { return integer(ref ty) }
+            return (c == 102 || c == 101 || c == 69) && (ty == "number" || ty == "f32")
+        }
+    }
+    return !empty
 }

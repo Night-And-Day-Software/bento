@@ -102,6 +102,7 @@ declare append_helper(nodes:ref mut List<ast.Node>, file:string, site:ref ast.No
 impl Loader {
     declare bundled(ref mut self, name:string, site:ref ast.Node):Result<List<Binding>,parser.Diagnostic> {
         var items = List<Binding>.new()
+        if name == "fmt" { items.push(pair("format", "$format")); items.push(pair("to_string", "$to_string")); return Ok(items) }
         if name == "io" { items.push(pair("println", "$println")); return Ok(items) }
         if name == "compile" { items.push(pair("prevent", "$prevent")); return Ok(items) }
         if !supported(ref name) { return Err(problem(ref site, "unsupported standard module '{name}'")) }
@@ -256,6 +257,8 @@ impl Loader {
         }
         const data = bytes.from_utf8(ref source)
         var scope = List<Binding>.new()
+        if bundle == "slice" { scope.push(pair("array_len", "$array_len")) }
+        if bundle == "collections" { scope.push(pair("key_hash", "$key_hash")) }
         const native = native_strings(ref bundle)
         if native || bundle == "string" {
             scope.push(pair("byte_count", "$byte_count"))
@@ -298,6 +301,13 @@ impl Loader {
             for j in 0..node.children.len() {
                 const child = node.children.get(j)
                 node.children.set(j, child + offset)
+            }
+            if bundle == "slice" && node.kind == "Function" {
+                const id_node = nodes.borrow(node.children.get(0) - offset)
+                const method = id_node.text.clone()
+                if method == "view" || method == "iter" || method == "view_mut" || method == "iter_mut" {
+                    node.global_name = find(ref scope, "array_{method}")
+                }
             }
             if node.kind == "Module" {
                 if id == 0 { node.children = self.roots.clone() } else { node.kind = "Source" }

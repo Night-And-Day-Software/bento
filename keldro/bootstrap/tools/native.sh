@@ -21,7 +21,7 @@ for source in examples/mvp.b examples/ownership.b examples/ownership_flow.b exam
     echo "Matched $source"
 done
 printf '35\n' | cmp - "$work/examples_mvp.b.actual"
-printf 'declare main() { const s = 1; const t = "{s:04X}" }\n' > "$work/reject.b"
+printf 'declare main() { const s = 1; const t = "{s:04Q}" }\n' > "$work/reject.b"
 if KELDRO_SOURCE="$work/reject.b" KELDRO_OBJECT="$work/reject.o" "$work/driver" >"$work/log" 2>&1; then
     exit 1
 fi

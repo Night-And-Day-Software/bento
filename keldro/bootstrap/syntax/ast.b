@@ -110,6 +110,15 @@ declare build(source:ref string, syntax:ref List<parser.Node>, iterators:boolean
         if kind == "Id" || kind == "Number" || kind == "Char" || kind == "Text" || kind == "Decimal" || kind == "Import" {
             text = slice(ref data, s.start, s.end)
         }
+        if kind == "Interpolation" {
+            var pos = s.start + 1
+            if children.len() > 0 {
+                const inner = nodes.borrow(children.get(0))
+                pos = inner.end
+            }
+            while pos < s.end - 1 && data.get(pos) != 58 { pos += 1 }
+            if pos < s.end - 1 { text = slice(ref data, pos + 1, s.end - 1) }
+        }
         if kind == "Class" { mode = "class" }
         if kind == "Struct" || kind == "Class" { kind = "RecordDecl" }
         if kind == "Foreign" || kind == "Trait" || kind == "TraitBound" || kind == "Function" || kind == "Method" || kind == "Parameter" || kind == "Const" || kind == "Var" || kind == "Member" || kind == "RecordDecl" || kind == "Enum" || kind == "Variant" || kind == "Impl" {
@@ -146,7 +155,7 @@ declare build(source:ref string, syntax:ref List<parser.Node>, iterators:boolean
             const no = synthetic(ref mut nodes, "Case", "", s.start, s.end, [none_id, done])
             const choose = synthetic(ref mut nodes, "Match", "", s.start, s.end, [call, yes, no])
             const block = synthetic(ref mut nodes, "Block", "", s.start, s.end, [choose])
-            outer.push(synthetic(ref mut nodes, "Loop", "", s.start, s.end, [block]))
+            outer.push(synthetic(ref mut nodes, "Loop", "$iterator", s.start, s.end, [block]))
             children = outer
             kind = "Block"
         }

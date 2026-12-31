@@ -1199,6 +1199,7 @@ declare lower(m:ref semantic.Module, graph:ref List<mir.Op>, entry:int, imports:
             var depth = op.path.len()
             var chain = List<int>.new()
             var node = i
+            if n.kind == "Index" && container.family(m.types.get(n.children.get(0))) == "List" { node = n.children.get(0) }
             for j in 0..depth {
                 const projection = m.nodes.borrow(node)
                 if projection.kind != "Index" && projection.kind != "Field" { return Err("unsupported projection at {n.start}") }
@@ -1247,8 +1248,8 @@ declare lower(m:ref semantic.Module, graph:ref List<mir.Op>, entry:int, imports:
             }
         }
         if n.kind == "Index" && container.family(m.types.get(n.children.get(0))) == "List" {
-            if op.path.len() != 0 || !container.heap(m.types.get(op.root)) { return Err("unsupported nested list index at {n.start}") }
-            const descriptor = body.load(op.root)
+            var descriptor = address
+            if descriptor < 0 { descriptor = body.load(op.root) }
             const subscript = body.load(n.children.get(1))
             const parts = shape(ref m, ty.clone())?
             const width = parts.len() * 8
@@ -1501,14 +1502,71 @@ declare lower(m:ref semantic.Module, graph:ref List<mir.Op>, entry:int, imports:
                 const no = body.value("global_value.i64 gv1")
                 formatted = body.value("select v{value}, v{yes}, v{no}")
             }
-            if integral(ref input) && input != "char" {
-                const buffer = body.storage(4)
+            const spec = text.spec(ref n.text)
+            if input == "char" {
+                formatted = body.storage(1)
+                body.line(" call fn24(v{value}, v{formatted})")
+            }
+            if floating(ref input) {
+                var precision = spec.precision
+                var style = spec.style
+                if precision < 0 {
+                    precision = 6
+                    if style == 0 { precision = 15; if input == "f32" { precision = 7 } }
+                } else { if style == 0 { style = 102 } }
+                if style == 0 { style = 103 }
+                const pattern = "%.{precision}"
+                const raw = bytes.from_utf8(ref pattern)
+                const format = body.storage(1)
+                const zero = body.value("iconst.i64 0")
+                body.line(" store v{zero}, v{format}")
+                for j in 0..raw.len() + 1 {
+                    var c = style
+                    if j < raw.len() { c = raw.get(j) as int }
+                    const code = body.value("iconst.i64 {c}")
+                    body.line(" istore8 v{code}, v{format}+{j}")
+                }
+                var real = body.unpack(value, ref input)
+                if input == "f32" { real = body.value("fpromote.f64 v{real}") }
+                formatted = body.storage(50)
+                const cap = body.value("iconst.i64 400")
+                const count = body.value("call fn25(v{formatted}, v{cap}, v{format}, v{real})")
+                const bad = body.value("icmp_imm uge v{count}, 400")
+                body.line(" trapnz v{bad}, user1")
+            }
+            if (integral(ref input) && input != "char") || input == "u128" || input == "i128" {
                 var signed = 1
-                if unsigned(ref input) { signed = 0 }
+                if unsigned(ref input) || input == "u128" { signed = 0 }
                 const flag = body.value("iconst.i64 {signed}")
-                formatted = body.value("call fn15(v{value}, v{flag}, v{buffer})")
+                if input != "u128" && input != "i128" && spec.style == 0 {
+                    const buffer = body.storage(4)
+                    formatted = body.value("call fn15(v{value}, v{flag}, v{buffer})")
+                } else {
+                    var radix = 10
+                    if spec.style == 98 { radix = 2 }
+                    if spec.style == 111 { radix = 8 }
+                    if spec.style == 120 || spec.style == 88 { radix = 16 }
+                    var alpha = 87
+                    if spec.style == 88 { alpha = 55 }
+                    const base = body.value("iconst.i64 {radix}")
+                    const letters = body.value("iconst.i64 {alpha}")
+                    const buffer = body.storage(17)
+                    var lo = value
+                    var hi = body.value("iconst.i64 0")
+                    if input == "u128" || input == "i128" {
+                        lo = body.value("load.i64 v{value}")
+                        hi = body.value("load.i64 v{value}+8")
+                    } else { if signed == 1 { hi = body.value("sshr_imm v{value}, 63") } }
+                    formatted = body.value("call fn22(v{lo}, v{hi}, v{flag}, v{base}, v{letters}, v{buffer})")
+                }
             }
             if formatted < 0 { return Err("unsupported interpolation of {input}") }
+            if spec.width != 0 {
+                const width = body.value("iconst.i64 {spec.width}")
+                const padded = body.value("call fn23(v{formatted}, v{width})")
+                if input == "string" { body.line(" call fn4(v{formatted})") }
+                formatted = padded
+            }
             body.save(i, formatted)
             body.line(" jump block{op.next}")
             continue
@@ -1541,7 +1599,8 @@ declare lower(m:ref semantic.Module, graph:ref List<mir.Op>, entry:int, imports:
                 out = body.value("iadd v{out}, v{len}")
                 if j % 2 == 1 {
                     const field = m.nodes.borrow(n.children.get(j / 2))
-                    if m.types.get(field.children.get(0)) == "string" { body.line(" call fn4(v{chunk})") }
+                    const spec = text.spec(ref field.text)
+                    if spec.width != 0 || m.types.get(field.children.get(0)) == "string" { body.line(" call fn4(v{chunk})") }
                 }
             }
             const zero = body.value("iconst.i8 0")
@@ -1594,9 +1653,21 @@ declare lower(m:ref semantic.Module, graph:ref List<mir.Op>, entry:int, imports:
                         value = body.resize(value, ty.clone(), true)
                     }
                 } else {
+                    if n.kind == "Unary.Minus" && ty == "i128" {
+                        const source = m.nodes.borrow(n.children.get(0))
+                        const bits = body.value("load.i128 v{left}")
+                        const z = body.value("iconst.i64 0")
+                        const zero = body.value("uextend.i128 v{z}")
+                        var inst = "ssub_overflow"
+                        if source.kind == "Number" { inst = "isub" }
+                        const neg = body.binary(inst, zero, bits)
+                        value = body.storage(2)
+                        body.line(" store v{neg}, v{value}")
+                    } else {
                     if n.children.len() != 2 { return Err("unsupported wide expression {n.kind}") }
                     const right = body.load(n.children.get(1))
                     value = wide_math(ref mut body, instruction(n.kind.clone(), input), left, right, ty == "boolean")?
+                    }
                 }
             }
             body.save(i, value)
@@ -1716,6 +1787,32 @@ declare lower(m:ref semantic.Module, graph:ref List<mir.Op>, entry:int, imports:
                         }
                     }
                     body.line(" trapz v{valid}, user6")
+                    body.line(" jump block{op.next}")
+                    continue
+                }
+                if method == "$key_hash" {
+                    const arg = n.children.get(1)
+                    const key = m.types.get(arg)
+                    const address_key = body.load(operand(ref m, arg))
+                    var bits = body.value("load.i64 v{address_key}")
+                    if key == "string" { bits = body.value("call fn21(v{bits})") }
+                    if key == "u128" || key == "i128" {
+                        const top = body.value("load.i64 v{address_key}+8")
+                        const rotated = body.value("rotl_imm v{top}, 29")
+                        bits = body.value("bxor v{bits}, v{rotated}")
+                    }
+                    if key == "number" { bits = body.value("band_imm v{bits}, 9223372036854775807") }
+                    if key == "f32" { bits = body.value("band_imm v{bits}, 2147483647") }
+                    const a = body.value("ushr_imm v{bits}, 30")
+                    const b = body.value("bxor v{bits}, v{a}")
+                    const c = body.value("imul_imm v{b}, -4658895280553007687")
+                    const d = body.value("ushr_imm v{c}, 27")
+                    const e = body.value("bxor v{c}, v{d}")
+                    const folded = body.value("imul_imm v{e}, -7723592293110705685")
+                    const g = body.value("ushr_imm v{folded}, 31")
+                    const mixed = body.value("bxor v{folded}, v{g}")
+                    const hash_index = body.value("band_imm v{mixed}, 9223372036854775807")
+                    body.save(i, hash_index)
                     body.line(" jump block{op.next}")
                     continue
                 }
@@ -1899,8 +1996,12 @@ declare lower(m:ref semantic.Module, graph:ref List<mir.Op>, entry:int, imports:
 }
 
 -- Build the four UTF-8 output paths once per object.
-declare char_writer():string {
+declare char_writer(buffered:boolean):string {
     var writer = Body { varcode:"function %write_char(i64) {{\n sig0 = (i32) -> i32\n fn0 = u0:0 sig0\nblock0(v0: i64):\n"; serial:1; slots:""; next_slot:1; nodes:List<int>.new(); globals:List<int>.new(); chunks:List<string>.new(); lines:0; recursive:List<Recursive>.new() }
+    if buffered {
+        writer.varcode = "function %encode(i64,i64) {{\nblock0(v0:i64,v1:i64):\n v2 = iconst.i64 0\n store v2, v1\n brif v0, block10, block11\nblock11:\n v3 = iconst.i16 12380\n store v3, v1\n return\nblock10:\n"
+        writer.serial = 4
+    }
     var limit = 128
     for size in 1..5 {
         const block = size + 4
@@ -1924,15 +2025,22 @@ declare char_writer():string {
                 } else { byte = writer.value("band_imm v{byte}, 63") }
                 byte = writer.value("bor_imm v{byte}, {prefix}")
             }
-            const arg = writer.value("ireduce.i32 v{byte}")
-            writer.value("call fn0(v{arg})")
+            if buffered {
+                const offset = size - remaining - 1
+                writer.line(" istore8 v{byte}, v1+{offset}")
+            } else {
+                const arg = writer.value("ireduce.i32 v{byte}")
+                writer.value("call fn0(v{arg})")
+            }
         }
         writer.line(" jump block9")
         if size < 4 { writer.line("block{size}:") }
     }
     writer.line("block9:")
-    const lf = writer.value("iconst.i32 10")
-    writer.value("call fn0(v{lf})")
+    if !buffered {
+        const lf = writer.value("iconst.i32 10")
+        writer.value("call fn0(v{lf})")
+    }
     writer.line(" return\n}}")
     return writer.finish()
 }
@@ -1957,7 +2065,7 @@ declare populate(m:ref semantic.Module, graph:ref List<mir.Op>, h:int):Result<bo
     if clif.symbol(h, "strtof", "(i64, i64) -> f32", 1) != 8 { return Err(clif.error()) }
     imports = "{imports} sig7 = (i64, i64) -> f64\n fn7 = u0:7 sig7\n sig8 = (i64, i64) -> f32\n fn8 = u0:8 sig8\n"
     if clif.symbol(h, "kd_char", "(i64)", 0) != 9 { return Err(clif.error()) }
-    if clif.define(h, 9, char_writer()) < 0 { return Err(clif.error()) }
+    if clif.define(h, 9, char_writer(false)) < 0 { return Err(clif.error()) }
     if clif.data(h, "kd_true", "true") != 0 || clif.data(h, "kd_false", "false") != 1 { return Err(clif.error()) }
     imports = "{imports} fn9 = u0:9 sig1\n gv0 = symbol u1:0\n gv1 = symbol u1:1\n"
     if clif.symbol(h, "write", "(i32, i64, i64) -> i64", 1) != 10 { return Err(clif.error()) }
@@ -1981,6 +2089,18 @@ declare populate(m:ref semantic.Module, graph:ref List<mir.Op>, h:int):Result<bo
     if clif.symbol(h, "kd_multiply", "(i64, i64, i64)", 0) != 20 { return Err(clif.error()) }
     if clif.define(h, 20, wide.multiply()) < 0 { return Err(clif.error()) }
     imports = "{imports} sig20 = (i64, i64, i64)\n fn20 = u0:20 sig20\n"
+    if clif.symbol(h, "kd_hash_text", "(i64) -> i64", 0) != 21 { return Err(clif.error()) }
+    const hash_text = "function %hash_text(i64) -> i64 {{\nblock0(v0: i64):\n v1 = iconst.i64 5381\n jump block1(v0, v1)\nblock1(v2: i64, v3: i64):\n v4 = uload8.i64 v2\n brif v4, block2, block3\nblock2:\n v5 = imul_imm v3, 33\n v6 = iadd v5, v4\n v7 = iadd_imm v2, 1\n jump block1(v7, v6)\nblock3:\n return v3\n}}"
+    if clif.define(h, 21, hash_text) < 0 { return Err(clif.error()) }
+    imports = "{imports} fn21 = u0:21 sig3\n"
+    if clif.symbol(h, "kd_radix", "(i64,i64,i64,i64,i64,i64) -> i64", 0) != 22 { return Err(clif.error()) }
+    if clif.define(h, 22, text.radix()) < 0 { return Err(clif.error()) }
+    if clif.symbol(h, "kd_pad", "(i64,i64) -> i64", 0) != 23 { return Err(clif.error()) }
+    if clif.define(h, 23, text.padding()) < 0 { return Err(clif.error()) }
+    if clif.symbol(h, "kd_encode", "(i64,i64)", 0) != 24 { return Err(clif.error()) }
+    if clif.define(h, 24, char_writer(true)) < 0 { return Err(clif.error()) }
+    if clif.symbol(h, "strfromd", "(i64,i64,i64,f64) -> i32", 1) != 25 { return Err(clif.error()) }
+    imports = "{imports} sig22 = (i64,i64,i64,i64,i64,i64) -> i64\n fn22 = u0:22 sig22\n fn23 = u0:23 sig16\n fn24 = u0:24 sig19\n sig25 = (i64,i64,i64,f64) -> i32\n fn25 = u0:25 sig25\n"
     var data_ids = List<int>.new()
     for j in 0..m.nodes.len() { data_ids.push(-1) }
     for j in 0..m.nodes.len() {
@@ -2000,12 +2120,6 @@ declare populate(m:ref semantic.Module, graph:ref List<mir.Op>, h:int):Result<bo
             const part = literal.children.get(pos)
             const field = m.nodes.borrow(part)
             if field.children.len() != 1 { return Err("unsupported positional format at {field.start}") }
-            const inner = m.nodes.borrow(field.children.get(0))
-            if field.end > inner.end + 1 {
-                for k in (inner.end - literal.start)..(field.end - literal.start - 1) {
-                    if raw.get(k) == 58 { return Err("unsupported format specifier at {field.start}") }
-                }
-            }
             const prefix = text.decode(ref raw, begin, field.start - literal.start)?
             const addr = clif.data(h, "prefix_{part}", prefix)
             if addr < 0 { return Err(clif.error()) }
