@@ -67,7 +67,7 @@ declare native_strings(name:ref string):boolean {
 }
 
 declare supported(name:ref string):boolean {
-    return native_strings(ref name) || name == "string" || name == "time" || name == "math" || name == "test" || name == "option" || name == "result"
+    return native_strings(ref name) || name == "string" || name == "time" || name == "math" || name == "test" || name == "option" || name == "result" || name == "slice" || name == "collections" || name == "json"
 }
 
 -- Helpers share the importing library's private namespace. Parse each file
@@ -79,7 +79,7 @@ declare append_helper(nodes:ref mut List<ast.Node>, file:string, site:ref ast.No
         case Err(message) { return Err(problem(ref site, "{file}: {message}")) }
     }
     var parts = List<ast.Node>.new()
-    match ast.lower(ref source) {
+    match ast.executable(ref source) {
         case Ok(tree) { parts = tree }
         case Err(e) { return Err(parser.Diagnostic { start:e.start; end:e.end; message:"{file}: {e.message}" }) }
     }
@@ -228,7 +228,7 @@ impl Loader {
             case Err(message) { return Err(problem(ref site, message)) }
         }
         var nodes = List<ast.Node>.new()
-        match ast.lower(ref source) {
+        match ast.executable(ref source) {
             case Ok(tree) { nodes = tree }
             case Err(e) { return Err(parser.Diagnostic { start:e.start; end:e.end; message:"{file}: {e.message}" }) }
         }

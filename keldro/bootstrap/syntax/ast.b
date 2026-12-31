@@ -43,6 +43,10 @@ declare annotation(raw:ref string):(string,string) {
                         while i < tokens.len() {
                             const item = tokens.borrow(i)
                             if item.kind == "Greater" { i += 1; break }
+                            if item.kind == "Comma" && i + 1 < tokens.len() {
+                                const arg = tokens.borrow(i + 1)
+                                if arg.kind != "At" { name = "{name}<"; i += 1; break }
+                            }
                             i += 1
                         }
                         continue
@@ -59,7 +63,7 @@ declare annotation(raw:ref string):(string,string) {
     return (name, mode)
 }
 
-declare build(source:ref string, syntax:ref List<parser.Node>):List<Node> {
+declare build(source:ref string, syntax:ref List<parser.Node>, iterators:boolean):List<Node> {
     const data = bytes.from_utf8(ref source)
     var nodes = List<Node>.new()
     var roots = List<int>.new()
@@ -115,8 +119,36 @@ declare build(source:ref string, syntax:ref List<parser.Node>):List<Node> {
         if kind == "Impl" {
             for pos in 0..children.len() {
                 const part = nodes.borrow(children.get(pos))
-                if part.kind == "Id" { text = part.text.clone() }
+                if part.kind == "Id" && part.mode == "" { text = part.text.clone() }
             }
+        }
+        if iterators && kind == "For" && children.len() == 3 {
+            const binding = children.get(0)
+            const iterable = children.get(1)
+            const body = children.get(2)
+            var cursor = iterable
+            var outer = List<int>.new()
+            const expr = nodes.borrow(iterable)
+            if expr.kind != "Id" {
+                const name = "$cursor{i}"
+                const id = synthetic(ref mut nodes, "Id", name.clone(), s.start, s.end, List<int>.new())
+                outer.push(synthetic(ref mut nodes, "Var", name.clone(), s.start, s.end, [id, iterable]))
+                cursor = synthetic(ref mut nodes, "Id", name, s.start, s.end, List<int>.new())
+            }
+            const next = synthetic(ref mut nodes, "Id", "next", s.start, s.end, List<int>.new())
+            const field = synthetic(ref mut nodes, "Field", "", s.start, s.end, [cursor, next])
+            const call = synthetic(ref mut nodes, "Call", "", s.start, s.end, [field])
+            const some = synthetic(ref mut nodes, "Id", "Some", s.start, s.end, List<int>.new())
+            const yes = synthetic(ref mut nodes, "Case", "", s.start, s.end, [some, binding, body])
+            const none_id = synthetic(ref mut nodes, "Id", "None", s.start, s.end, List<int>.new())
+            const stop = synthetic(ref mut nodes, "Break", "", s.start, s.end, List<int>.new())
+            const done = synthetic(ref mut nodes, "Block", "", s.start, s.end, [stop])
+            const no = synthetic(ref mut nodes, "Case", "", s.start, s.end, [none_id, done])
+            const choose = synthetic(ref mut nodes, "Match", "", s.start, s.end, [call, yes, no])
+            const block = synthetic(ref mut nodes, "Block", "", s.start, s.end, [choose])
+            outer.push(synthetic(ref mut nodes, "Loop", "", s.start, s.end, [block]))
+            children = outer
+            kind = "Block"
         }
         roots.push(nodes.len())
         nodes.push(Node { global_name:""; file:""; kind:kind; text:text; mode:mode; start:s.start; end:s.end; children:children })
@@ -126,5 +158,18 @@ declare build(source:ref string, syntax:ref List<parser.Node>):List<Node> {
 
 declare pub lower(source:ref string):Result<List<Node>,parser.Diagnostic> {
     const syntax = parser.parse(ref source)?
-    return Ok(build(ref source, ref syntax))
+    return Ok(build(ref source, ref syntax, false))
+}
+
+declare synthetic(nodes:ref mut List<Node>, kind:string, text:string, start:int, end:int, children:List<int>):int {
+    const index = nodes.len()
+    nodes.push(Node { global_name:""; file:""; kind:kind; text:text; mode:""; start:start; end:end; children:children })
+    return index
+}
+
+-- Keep the syntax tree in source order for diagnostics and AST consumers.
+-- Only semantic analysis needs the generated iterator control flow.
+pub declare executable(source:ref string):Result<List<Node>,parser.Diagnostic> {
+    const syntax = parser.parse(ref source)?
+    return Ok(build(ref source, ref syntax, true))
 }

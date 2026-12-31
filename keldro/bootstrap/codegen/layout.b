@@ -34,13 +34,16 @@ pub declare fields(m:ref semantic.Module, ty:string):List<Field> {
     }
     for i in 0..m.nodes.len() {
         const record = m.nodes.borrow(i)
-        if record.kind != "RecordDecl" || record.text != ty { continue }
+        if record.kind != "RecordDecl" || (record.text != ty && record.text != family) { continue }
+        const params = semantic.parameters(ref m, i)
+        const args = container.arguments(ty.clone(), params.len())
         for j in 1..record.children.len() {
             const id = record.children.get(j)
             const member = m.nodes.borrow(id)
             if member.kind != "Member" { continue }
-            if m.modes.get(id) != "" { return List<Field>.new() }
-            out.push(Field { name:member.text.clone(); ty:m.types.get(id) })
+            var part = container.substitute(m.types.get(id), ref params, ref args)
+            if m.modes.get(id) != "" { part = "$borrow<{part}>" }
+            out.push(Field { name:member.text.clone(); ty:part })
         }
         break
     }

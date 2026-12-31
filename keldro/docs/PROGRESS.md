@@ -382,3 +382,21 @@
 
 - The Rust-built target/link-driver compiled target/second-link, which compiled target/third-link. The latter two matched byte for byte, SHA-256 2dac898ae4a373dda5d3527c2d0d9ffe642e208cec0b48db87ae51ec0af00215. Their MVP executables matched and printed exactly 35 and LF. Recorded the sequence in bootstrap/tools/linker_self.sh. This preliminary run used the normal Nix shell, with no isolation claim.
 - Step 8 passed formatting, 140 workspace tests, 119 Keldro tests in 16 suites, 522 matching and 207 rejected sequences, cleanup and exact MVP comparisons, all 31 source checks, local documentation links and whitespace. Next implement the CLI on feature/bootstrap-cli.
+
+## Step 9 — command-line compiler in progress
+
+- Branch feature/bootstrap-cli starts from verified remote main 5d7ec10. Added a Linux /proc/self/cmdline argument reader, command selection, native flags, diagnostic offsets and line/column, temporary run directories, test selection and native assertions. Split checked module creation from object generation in the linker.
+- Next verify the CLI on itself, run the MVP and individual suites and resolve backend failures. The test driver selects one test per executable. A/B/C verification is still open.
+
+- CLI smoke checks passed help, version, check, explicit output, run, diagnostics and independent pass/fail tests. Switched to one compiled suite and a fresh process per test. Fixed typed closure environment placement, linked net.c for network modules, added wide assertions and generated recursive clone and release functions. Heap and JSON suites now pass, as do the four bootstrap suites. The first CLI self-build produced target/cli-independent, which ran the MVP and examples/tests.b. This was an intermediate source revision.
+- Still investigating slice-dependent bytes, collections and view suites, and std.fmt. The first three encounter generic lifetime and iterator handling. Do not count them as passing. Repeat the CLI self-build after frontend changes.
+
+- Added ordinary iterator expansion, single-input lifetime elision and generic
+  record layouts with indirect borrowed fields. Both compilers passed the
+  cursor resume regression. All four bytes tests now pass through the CLI.
+  A workspace run exposed overlapping synthesized nodes in the AST dump.
+  Split executable lowering from raw source-tree construction and reran
+  bootstrap_semantic. Linker checks, 522 valid and 207 rejected sequences and
+  cleanup comparisons passed. Three CLI suites remain open (mutable iterators,
+  array slices and formatting). Next resolve mutable iteration and rerun all
+  checks before merging. Step 10 has not been verified.

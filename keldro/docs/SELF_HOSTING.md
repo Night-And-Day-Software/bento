@@ -132,3 +132,23 @@ the environment-driven build driver twice and compares both executables
 and their MVP outputs. Run `bash bootstrap/tools/linker_self.sh` in the
 workspace. This preliminary comparison does not test the command-line
 compiler or isolate the Rust toolchain.
+
+### Step 9 command-line driver
+
+From the workspace under Linux x86-64 in the Nix shell, run
+
+```sh
+bash bootstrap/tools/cli.sh
+export LD_LIBRARY_PATH="$PWD/target/debug${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
+export KELDRO_CC="$(command -v cc)"
+target/bootstrap/keldro check examples/mvp.b
+target/bootstrap/keldro build examples/mvp.b -o target/mvp-cli
+target/bootstrap/keldro run examples/mvp.b
+target/bootstrap/keldro test examples/tests.b
+bash bootstrap/tools/cli_check.sh
+```
+
+The driver reads NUL-delimited arguments from Linux procfs. The standalone
+test runner builds one suite, then starts one child per test. Native library
+arguments use separate `-L directory` and `-l name` pairs. Set KELDRO_STDLIB
+and KELDRO_RUNTIME to absolute paths when running outside the workspace.

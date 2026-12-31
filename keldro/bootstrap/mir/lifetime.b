@@ -48,9 +48,42 @@ declare error_at(m:ref semantic.Module, i:int, msg:string):parser.Diagnostic {
     return parser.Diagnostic { start:n.start; end:n.end; message:msg }
 }
 
+-- A cycle behind a heap container can be entirely owned. Check the
+-- reachable type graph before diagnosing unbounded lifetime expansion.
+declare contains_loan(m:ref semantic.Module, spec:int):boolean {
+    var work = List<int>.new()
+    work.push(spec)
+    var cursor = 0
+    while cursor < work.len() {
+        const id = work.get(cursor)
+        var seen = false
+        for j in 0..cursor { if work.get(j) == id { seen = true; break } }
+        cursor += 1
+        if seen { continue }
+        const node = m.nodes.borrow(id)
+        if node.mode != "" { return true }
+        for j in 0..node.children.len() {
+            const child = m.nodes.borrow(node.children.get(j))
+            if child.kind == "Type" { work.push(node.children.get(j)) }
+        }
+        const target = m.targets.get(id)
+        if target < 0 { continue }
+        const record = m.nodes.borrow(target)
+        if record.kind != "RecordDecl" { continue }
+        for j in 1..record.children.len() {
+            const member = m.nodes.borrow(record.children.get(j))
+            if member.kind == "Member" { work.push(member.children.get(1)) }
+        }
+    }
+    return false
+}
+
 -- Substitute record lifetime arguments positionally at every nesting level.
 declare expand(m:ref semantic.Module, out:ref mut List<Leaf>, owner:int, slot:int, spec:int, path:string, scope:int, args:ref List<string>, types:ref List<string>, depth:int):Option<parser.Diagnostic> {
-    if depth > 64 { return Some(error_at(ref m, spec, "recursive borrowed record")) }
+    if depth > 64 {
+        if !contains_loan(ref m, spec) { return None }
+        return Some(error_at(ref m, spec, "recursive borrowed record"))
+    }
     const n = m.nodes.borrow(spec)
     const params = names(ref m, scope)
     const record = m.targets.get(spec)
@@ -93,6 +126,7 @@ declare expand(m:ref semantic.Module, out:ref mut List<Leaf>, owner:int, slot:in
     const formal = names(ref m, record)
     const vars = semantic.parameters(ref m, record)
     const fields = container.arguments(concrete, vars.len())
+    if slot < 0 && actual.len() == 0 && formal.len() == 1 { actual.push("") }
     if formal.len() != actual.len() { return Some(error_at(ref m, spec, "record lifetime argument count mismatch")) }
     for j in 2..decl.children.len() {
         const bound = m.nodes.borrow(decl.children.get(j))

@@ -1467,3 +1467,12 @@ requested libraries. A successful link installs the executable by rename.
 Output directories, .b paths and aliases of the input are rejected. A failed
 link leaves the previous executable in place. The driver reports the host
 exit status and inherits linker diagnostics.
+
+### Standalone CLI on Linux
+
+The bootstrap CLI accepts `check`, `build`, `run` and `test` followed by
+a source path. Build defaults to the source stem in the current directory.
+Use `-o path` to choose another destination. Test selection is restricted to
+the root file. Each test runs in a fresh process so that a failed assertion
+does not prevent later tests from running. Any failed test makes the command
+exit unsuccessfully.

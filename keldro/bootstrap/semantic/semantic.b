@@ -747,10 +747,15 @@ impl Checker {
         if base == "Option" || base == "Result" || base == "List" || base == "Box" {
             var arity = 2
             if base == "Result" { arity = 3 }
-            if self.count(i) != arity { self.fail(i, "invalid type arguments"); return "" }
+            var arguments = List<int>.new()
+            for j in 0..self.count(i) {
+                const arg = self.child(i, j)
+                if self.kind(arg) == "Type" { arguments.push(arg) }
+            }
+            if arguments.len() + 1 != arity { self.fail(i, "invalid type arguments"); return "" }
             var key = "{base}<"
             for j in 1..arity {
-                const inner = self.child(i, j)
+                const inner = arguments.get(j - 1)
                 const ty = self.annotation(inner)
                 const arg = container.key(ty, self.modes.get(inner))
                 if j > 1 { key = "{key}," }
@@ -776,6 +781,8 @@ impl Checker {
         }
         const parameters = self.params(self.scope)
         if container.position(ref parameters, name.clone()) >= 0 { return self.mark(i, name) }
+        const qualified = container.family(name.clone())
+        if qualified != "" && self.global(qualified.clone()) >= 0 { base = qualified }
         const generic = self.global(base.clone())
         if self.kind(generic) == "RecordDecl" || self.kind(generic) == "Enum" {
             const formal = self.params(generic)
@@ -902,7 +909,9 @@ impl Checker {
                 if tag == "Id" { continue }
                 if tag == "TypeParam" || tag == "TraitBound" || tag == "Type" { continue }
                 if tag == "Method" || tag == "Variant" || tag == "Member" { self.parents.set(member, target) }
-                self.define("{owner}.{name}", member)
+                if tag == "Method" && self.kind(self.global("{owner}.{name}")) == "Member" {
+                    self.define("$method.{owner}.{name}", member)
+                } else { self.define("{owner}.{name}", member) }
                 if tag == "Method" {
                     self.signature(member)
                     if name == "drop" {
@@ -1219,6 +1228,11 @@ impl Checker {
     }
     declare receiver_name(ref self, i:int):string {
         const name = self.text(i)
+        if name == "Self" && self.owner != "" {
+            const family = container.family(self.owner.clone())
+            if family != "" { return family }
+            return self.owner.clone()
+        }
         if self.kind(i) == "Id" && self.local(name.clone()) < 0 {
             const node = self.nodes.borrow(i)
             if node.global_name != "" && node.global_name != "@" { return node.global_name.clone() }
@@ -1520,6 +1534,7 @@ impl Checker {
             return ty
         }
         var target = self.global(name.clone())
+        if self.kind(target) == "Member" { target = self.global("$method.{name}") }
         if target < 0 { target = self.variant(name.clone()) }
         if name == "$println" || name == "$prevent" { return self.builtin(i, name) }
         if target < 0 && (name == "panic" || name == "assert" || name == "assert_eq" || name == "assert_ne") {
@@ -2115,7 +2130,7 @@ pub declare check_file(file:ref string):Result<Module,parser.Diagnostic> {
 }
 
 declare pub check(source:ref string):Result<Module,parser.Diagnostic> {
-    const nodes = ast.lower(ref source)?
+    const nodes = ast.executable(ref source)?
     return check_nodes(nodes)
 }
 

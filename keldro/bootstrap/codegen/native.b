@@ -13,7 +13,13 @@
 
 -- Source node numbers index a frame of eight-byte scalar slots. A separate
 -- block for each reachable MIR vertex keeps joins independent of emission order.
+struct Recursive {
+    pub ty:string
+    pub release:int
+    pub copy:int
+}
 struct Body {
+    pub recursive:List<Recursive>
     pub varcode:string
     pub chunks:List<string>
     pub lines:int
@@ -226,7 +232,7 @@ declare codepoint(text:ref string):int {
 }
 
 declare scalar(ty:string):boolean {
-    return integral(ref ty) || floating(ref ty) || ty == "boolean" || ty == "string" || ffi.pointer(ty.clone())
+    return integral(ref ty) || floating(ref ty) || ty == "boolean" || ty == "string" || ffi.pointer(ty.clone()) || container.family(ty.clone()) == "$borrow"
 }
 declare shape(m:ref semantic.Module, ty:string):Result<List<layout.Field>,string> {
     var leaves = List<layout.Field>.new()
@@ -345,7 +351,7 @@ declare external(m:ref semantic.Module, site:int):Result<string,string> {
 declare wrapper(m:ref semantic.Module, site:int, callee:int, imports:ref string):Result<string,string> {
     const sig = external(ref m, site)?
     const decl = m.nodes.borrow(site)
-    var body = Body { varcode:""; serial:0; slots:""; next_slot:1; nodes:List<int>.new(); globals:List<int>.new(); chunks:List<string>.new(); lines:0 }
+    var body = Body { varcode:""; serial:0; slots:""; next_slot:1; nodes:List<int>.new(); globals:List<int>.new(); chunks:List<string>.new(); lines:0; recursive:List<Recursive>.new() }
     var params = ""
     for j in 1..decl.children.len() {
         const arg = decl.children.get(j)
@@ -562,6 +568,15 @@ declare clear_elements(m:ref semantic.Module, body:ref mut Body, ids:ref List<in
 }
 
 declare release_value(m:ref semantic.Module, body:ref mut Body, ids:ref List<int>, fresh:ref mut int, ptr:int, target:string, depth:int):Result<boolean,string> {
+    if depth > 0 {
+        for i in 0..body.recursive.len() {
+            const helper = body.recursive.get(i)
+            if helper.ty == target {
+                body.line(" call fn{helper.release}(v{ptr})")
+                return Ok(true)
+            }
+        }
+    }
     if depth > 32 { return Err("unsupported recursive heap cleanup {target}") }
     const fields = shape(ref m, target)?
     const zero = body.value("iconst.i64 0")
@@ -628,6 +643,15 @@ declare copy_value(m:ref semantic.Module, body:ref mut Body, src:int, ty:string,
     if scalar(ty.clone()) { return Ok(src) }
     const fields = shape(ref m, ty.clone())?
     const dst = body.storage(fields.len())
+    if depth > 0 {
+        for i in 0..body.recursive.len() {
+            const helper = body.recursive.get(i)
+            if helper.ty == ty {
+                body.line(" call fn{helper.copy}(v{src}, v{dst})")
+                return Ok(dst)
+            }
+        }
+    }
     body.transfer(dst, src, fields.len())
     for j in 0..fields.len() {
         const field = fields.borrow(j)
@@ -680,11 +704,12 @@ declare copy_value(m:ref semantic.Module, body:ref mut Body, src:int, ty:string,
     return Ok(dst)
 }
 
-declare lower(m:ref semantic.Module, graph:ref List<mir.Op>, entry:int, imports:ref string, ids:ref List<int>, data_ids:ref List<int>):Result<string,string> {
+declare lower(m:ref semantic.Module, graph:ref List<mir.Op>, entry:int, imports:ref string, ids:ref List<int>, data_ids:ref List<int>, recursive:ref List<Recursive>):Result<string,string> {
     const start = graph.borrow(entry)
     const f = m.nodes.borrow(start.site)
     const sig = signature(ref m, start.site)?
-    var body = Body { varcode:""; serial:0; slots:""; next_slot:1; nodes:List<int>.new(); globals:List<int>.new(); chunks:List<string>.new(); lines:0 }
+    var body = Body { varcode:""; serial:0; slots:""; next_slot:1; nodes:List<int>.new(); globals:List<int>.new(); chunks:List<string>.new(); lines:0; recursive:List<Recursive>.new() }
+    body.recursive = recursive.clone()
     const output = callable.output(ref m, start.site)
     const aggregate = output != "void" && !scalar(output.clone()) && m.modes.get(start.site) == "" && (f.kind != "Closure" || f.mode == "")
     var params = ""
@@ -1027,7 +1052,12 @@ declare lower(m:ref semantic.Module, graph:ref List<mir.Op>, entry:int, imports:
         if k == "FunctionValue" || k == "Closure" {
             var target = i
             if k == "FunctionValue" { target = m.targets.get(i) }
-            const fields = shape(ref m, ty.clone())?
+            var representation = ty.clone()
+            if k == "Closure" {
+                const next = graph.borrow(op.next)
+                if next.kind == "Init" { representation = m.types.get(next.root) }
+            }
+            const fields = shape(ref m, representation.clone())?
             const dst = body.storage(fields.len())
             const tag = body.value("iconst.i64 {target}")
             body.line(" store v{tag}, v{dst}")
@@ -1037,7 +1067,7 @@ declare lower(m:ref semantic.Module, graph:ref List<mir.Op>, entry:int, imports:
                 body.line(" store v{zero}, v{dst}+{delta}")
             }
             const slots = callable.captures(ref m, target)
-            var offset = environment_offset(ref m, ty.clone(), target)?
+            var offset = environment_offset(ref m, representation.clone(), target)?
             for j in 0..slots.len() {
                 const id = slots.get(j)
                 const slot = m.nodes.borrow(id)
@@ -1209,6 +1239,11 @@ declare lower(m:ref semantic.Module, graph:ref List<mir.Op>, entry:int, imports:
                 }
                 const selected = fields.borrow(pos)
                 parent = selected.ty.clone()
+                if container.family(parent.clone()) == "$borrow" {
+                    address = body.value("load.i64 v{address}")
+                    const inner = container.slot(parent.clone(), 1)
+                    parent = inner.0
+                }
             }
         }
         if n.kind == "Index" && container.family(m.types.get(n.children.get(0))) == "List" {
@@ -1649,6 +1684,41 @@ declare lower(m:ref semantic.Module, graph:ref List<mir.Op>, entry:int, imports:
                 const head = m.nodes.borrow(n.children.get(0))
                 var method = head.text.clone()
                 if head.kind == "Field" { const member = m.nodes.borrow(head.children.get(1)); method = member.text.clone() }
+                if method == "assert" || method == "assert_eq" || method == "assert_ne" {
+                    const first = n.children.get(1)
+                    var valid = body.load(first)
+                    if method != "assert" {
+                        const second = n.children.get(2)
+                        const right = body.load(second)
+                        const input = m.types.get(first)
+                        var comparison = "Binary.Equal"
+                        if method == "assert_ne" { comparison = "Binary.NotEqual" }
+                        const inst = instruction(comparison, input.clone())
+                        if input == "string" {
+                            const cmp = body.value("call fn6(v{valid}, v{right})")
+                            const zero = body.value("iconst.i32 0")
+                            valid = body.binary(inst, cmp, zero)
+                            for pos in 1..3 {
+                                const id = n.children.get(pos)
+                                const arg = m.nodes.borrow(id)
+                                if arg.kind == "Text" || arg.kind == "Call" {
+                                    const ptr = body.load(id)
+                                    body.line(" call fn4(v{ptr})")
+                                }
+                            }
+                        } else {
+                            if input == "i128" || input == "u128" {
+                                valid = wide_math(ref mut body, inst, valid, right, true)?
+                            } else {
+                                if !scalar(input.clone()) { return Err("unsupported assertion type {input}") }
+                                valid = body.math(inst, valid, right, ref input, true)
+                            }
+                        }
+                    }
+                    body.line(" trapz v{valid}, user6")
+                    body.line(" jump block{op.next}")
+                    continue
+                }
                 if method == "$take_utf8" || method == "$byte_count" || method == "$string_data" || method == "$join_strings" {
                     const arg = body.load(operand(ref m, n.children.get(1)))
                     var value = arg
@@ -1830,7 +1900,7 @@ declare lower(m:ref semantic.Module, graph:ref List<mir.Op>, entry:int, imports:
 
 -- Build the four UTF-8 output paths once per object.
 declare char_writer():string {
-    var writer = Body { varcode:"function %write_char(i64) {{\n sig0 = (i32) -> i32\n fn0 = u0:0 sig0\nblock0(v0: i64):\n"; serial:1; slots:""; next_slot:1; nodes:List<int>.new(); globals:List<int>.new(); chunks:List<string>.new(); lines:0 }
+    var writer = Body { varcode:"function %write_char(i64) {{\n sig0 = (i32) -> i32\n fn0 = u0:0 sig0\nblock0(v0: i64):\n"; serial:1; slots:""; next_slot:1; nodes:List<int>.new(); globals:List<int>.new(); chunks:List<string>.new(); lines:0; recursive:List<Recursive>.new() }
     var limit = 128
     for size in 1..5 {
         const block = size + 4
@@ -1992,12 +2062,74 @@ declare populate(m:ref semantic.Module, graph:ref List<mir.Op>, h:int):Result<bo
         }
         ids.set(op.site, id)
     }
-    if !found { return Err("missing main") }
+    if !found {
+        var tests = List<int>.new()
+        for i in 0..m.nodes.len() {
+            const node = m.nodes.borrow(i)
+            if node.kind == "Function" && node.text == "$test" { tests.push(i) }
+        }
+        if tests.len() == 0 { return Err("missing main") }
+        const atoi = clif.symbol(h, "atoi", "(i64) -> i32", 1)
+        const entry = clif.symbol(h, "main", "(i32, i64) -> i32", 0)
+        if atoi < 0 || entry < 0 { return Err(clif.error()) }
+        var code = "function %tests(i32, i64) -> i32 {{{imports} fn{atoi} = u0:{atoi} sig5\nblock0(v0: i32, v1: i64):\n v2 = icmp_imm eq v0, 2\n trapz v2, user7\n v3 = load.i64 v1+8\n v4 = call fn{atoi}(v3)\n v5 = iconst.i32 0\n"
+        for j in 0..tests.len() {
+            const id = tests.get(j)
+            const callee = ids.get(id)
+            const yes = 2 * j + 1
+            const no = yes + 1
+            const flag = 6 + j
+            code = "{code} v{flag} = icmp_imm eq v4, {id}\n brif v{flag}, block{yes}, block{no}\nblock{yes}:\n call fn{callee}()\n return v5\nblock{no}:\n"
+        }
+        if clif.define(h, entry, "{code} trap user7\n}}") < 0 { return Err(clif.error()) }
+    }
+    -- A recursive payload behind List or Box needs an actual recursive
+    -- call at runtime instead of unbounded expansion while emitting IR.
+    var recursive = List<Recursive>.new()
+    for i in 0..m.nodes.len() {
+        const decl = m.nodes.borrow(i)
+        if decl.kind != "RecordDecl" && decl.kind != "Enum" { continue }
+        const ty = decl.text.clone()
+        var needed = false
+        for j in 1..decl.children.len() {
+            const member = m.nodes.borrow(decl.children.get(j))
+            if member.kind != "Member" && member.kind != "Variant" { continue }
+            var pos = 0
+            while pos < member.children.len() {
+                var id = decl.children.get(j)
+                if member.kind == "Variant" { id = member.children.get(pos) }
+                const input = m.types.get(id)
+                if input == "List<{ty}>" || input == "Box<{ty}>" { needed = true }
+                if member.kind == "Member" { break }
+                pos += 1
+            }
+        }
+        if !needed { continue }
+        const release = clif.symbol(h, "kd_release_{i}", "(i64)", 0)
+        const copy = clif.symbol(h, "kd_copy_{i}", "(i64, i64)", 0)
+        if release < 0 || copy < 0 { return Err(clif.error()) }
+        imports = "{imports} fn{release} = u0:{release} sig1\n fn{copy} = u0:{copy} sig19\n"
+        recursive.push(Recursive { ty:ty; release:release; copy:copy })
+    }
+    for j in 0..recursive.len() {
+        const helper = recursive.get(j)
+        const fields = shape(ref m, helper.ty.clone())?
+        var body = Body { varcode:"block0(v0: i64):\n"; serial:1; slots:""; next_slot:1; nodes:List<int>.new(); globals:List<int>.new(); chunks:List<string>.new(); lines:0; recursive:recursive.clone() }
+        var fresh = 1
+        release_value(ref m, ref mut body, ref ids, ref mut fresh, 0, helper.ty.clone(), 0)?
+        const drop_ir = "function %release(i64) {{{body.slots}{imports}{body.finish()} return\n}}"
+        if clif.define(h, helper.release, drop_ir) < 0 { return Err(clif.error()) }
+        var writer = Body { varcode:"block0(v0: i64, v1: i64):\n"; serial:2; slots:""; next_slot:1; nodes:List<int>.new(); globals:List<int>.new(); chunks:List<string>.new(); lines:0; recursive:recursive.clone() }
+        const value = copy_value(ref m, ref mut writer, 0, helper.ty.clone(), ref mut fresh, 0)?
+        writer.transfer(1, value, fields.len())
+        const copy_ir = "function %copy(i64, i64) {{{writer.slots}{imports}{writer.finish()} return\n}}"
+        if clif.define(h, helper.copy, copy_ir) < 0 { return Err(clif.error()) }
+    }
     for pc in 0..graph.len() {
         const op = graph.borrow(pc)
         if op.kind != "Entry" { continue }
         const decl = m.nodes.borrow(op.site)
-        match lower(ref m, ref graph, pc, ref imports, ref ids, ref data_ids) {
+        match lower(ref m, ref graph, pc, ref imports, ref ids, ref data_ids, ref recursive) {
             case Err(e) { return Err("{decl.file}:{decl.start} {decl.text}: {e}") }
             case Ok(source) {
                 if clif.define(h, ids.get(op.site), source) < 0 {
