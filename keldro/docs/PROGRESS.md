@@ -379,3 +379,6 @@
 - Running full verification and compiling the build driver with itself, including bridge linkage. Next verify the second driver on the MVP and confirm all checks before merging. Linux x86-64 only. Driver configuration still uses environment variables pending step 9.
 
 - bash bootstrap/tools/linker.sh passed three successful program comparisons, source protection, failed spawn, missing symbol, existing output preservation and cleanup. Two MVP builds compared byte-for-byte with SHA-256 31dd36fefa793ae39f3631d17db2007f89ec65d127eb1195dd04723d43228cd8. Native comparison passed 36 programs with Valgrind and ten matching failures.
+
+- The Rust-built target/link-driver compiled target/second-link, which compiled target/third-link. The latter two matched byte for byte, SHA-256 2dac898ae4a373dda5d3527c2d0d9ffe642e208cec0b48db87ae51ec0af00215. Their MVP executables matched and printed exactly 35 and LF. Recorded the sequence in bootstrap/tools/linker_self.sh. This preliminary run used the normal Nix shell, with no isolation claim.
+- Step 8 passed formatting, 140 workspace tests, 119 Keldro tests in 16 suites, 522 matching and 207 rejected sequences, cleanup and exact MVP comparisons, all 31 source checks, local documentation links and whitespace. Next implement the CLI on feature/bootstrap-cli.

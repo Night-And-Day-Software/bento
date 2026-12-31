@@ -26,7 +26,7 @@ For step 5, the [cleanup comparison](../tests/cleanup_paths.py) replays branches
 | --- | --- | --- |
 | 6 | [Cranelift C ABI bridge](SPEC.md#native-cranelift-bridge) — verified on Linux x86-64 | Call Cranelift from Keldro through a small C interface and emit an object file for a simple function. |
 | 7 | Native code generation — compiler dependencies verified on Linux x86-64 | Lower checked MIR to Cranelift IR, including calls, branches and cleanup. Exercise generated code with the existing native tests. |
-| 8 | Linker integration | Link and run the [MVP](../examples/mvp.b) through the Keldro-written pipeline and verify that it prints `35`. |
+| 8 | Linker integration — verified on Linux x86-64 | Link and run the [MVP](../examples/mvp.b) through the Keldro-written pipeline and verify that it prints `35`. |
 | 9 | Compiler CLI | Support `check`, `build`, `run` and `test` from the Keldro-written driver. Automate building that driver with the Rust bootstrap compiler. |
 | 10 | Self-compilation and bootstrap verification | Use the resulting compiler to build itself, then repeat the build and compare the results. |
 
@@ -126,3 +126,9 @@ Set KELDRO_RUNTIME to a host runtime source or object instead of the default
 `libraries/host.c`. Set KELDRO_BRIDGE to the library directory for programs
 using the CLIF bridge. KELDRO_CC must name the executable by path because
 std.process.run uses execv. Other platforms remain unverified.
+
+The [link-driver comparison](../bootstrap/tools/linker_self.sh) rebuilds
+the environment-driven build driver twice and compares both executables
+and their MVP outputs. Run `bash bootstrap/tools/linker_self.sh` in the
+workspace. This preliminary comparison does not test the command-line
+compiler or isolate the Rust toolchain.
