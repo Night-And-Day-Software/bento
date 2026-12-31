@@ -497,3 +497,11 @@
   Linux archive, per-user installation, upgrade and removal, and a GitHub
   Actions build and tag release. The repository remains private. Local
   formatting passed. Package and workspace checks are in progress.
+- GitHub Actions run 52927171870 built the Ubuntu 22.04 artifact, exercised
+  installation and upgrade and uploaded the package. Downloaded the 4.2 MB
+  archive and verified its checksum. The Nix-built archive passed the same
+  distribution/test.sh including overwrite protection, paths with spaces,
+  check, run, build, exact MVP output, byte/network tests and removal.
+  Workspace tests passed (140), as did the 17 separate Keldro suites (120).
+  Main pushes and manual dispatches publish Actions artifacts. Version tags
+  additionally publish GitHub releases. Access follows repository visibility.
