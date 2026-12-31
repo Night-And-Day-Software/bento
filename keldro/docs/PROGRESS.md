@@ -372,3 +372,10 @@
 
 - On feature/bootstrap-native-codegen at bee86db, the Rust-built object driver compiled the Keldro object emitter. Linked with cc, libraries/host.c and keldro_clif, the second emitter produced objects byte-identical to the first for mvp.b, generics.b and destructors.b. Outputs matched Rust including exactly 35 and LF. Ran the build and comparison portions of bootstrap/tools/object.sh separately with the retained drivers.
 - Final workspace run passed 140 Rust tests, 119 Keldro tests in 16 suites, ownership and cleanup comparisons and 29 source checks. The supported subset covers the object compiler itself. Limitations in wide arithmetic, formatting, ABI, recursive layouts and variadic calls remain as documented. Next implement the host linker on feature/bootstrap-linker. No CLI bootstrap claim.
+
+## Step 8 — host linker
+
+- Started feature/bootstrap-linker from remote main c90b363. Keldro now owns checking, object emission, host invocation, temporary files and installation. Added bootstrap/drivers/build.b and bootstrap/tools/linker.sh. The MVP printed 35 with a newline and generics and destructor outputs matched the reference.
+- Running full verification and compiling the build driver with itself, including bridge linkage. Next verify the second driver on the MVP and confirm all checks before merging. Linux x86-64 only. Driver configuration still uses environment variables pending step 9.
+
+- bash bootstrap/tools/linker.sh passed three successful program comparisons, source protection, failed spawn, missing symbol, existing output preservation and cleanup. Two MVP builds compared byte-for-byte with SHA-256 31dd36fefa793ae39f3631d17db2007f89ec65d127eb1195dd04723d43228cd8. Native comparison passed 36 programs with Valgrind and ten matching failures.

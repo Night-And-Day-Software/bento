@@ -1458,3 +1458,12 @@ use caller-provided storage. A borrowed result returns an address directly.
 Tags select disjoint variant or closure environment ranges. See the
 [native comparisons](SELF_HOSTING.md#step-7-native-comparisons) for the
 tested subset and the independent frontend comparison commands.
+
+### Standalone host linker
+
+The build driver checks the source, emits a fresh object into an adjacent
+temporary directory and invokes the host C compiler with the runtime and
+requested libraries. A successful link installs the executable by rename.
+Output directories, .b paths and aliases of the input are rejected. A failed
+link leaves the previous executable in place. The driver reports the host
+exit status and inherits linker diagnostics.

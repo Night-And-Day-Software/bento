@@ -105,3 +105,24 @@ Run [the emitter comparison](../bootstrap/tools/object.sh) with
 `bash bootstrap/tools/object.sh` to build a second object emitter and
 compare native outputs and object bytes for three programs. This comparison
 still uses an external linker harness.
+
+### Step 8 host linking
+
+Run `bash bootstrap/tools/linker.sh` from the workspace in the Nix shell.
+The [build driver](../bootstrap/drivers/build.b) invokes the
+[Keldro linker](../bootstrap/linker/linker.b) with a list of arguments.
+On Linux x86-64, build and run it from the workspace as follows.
+
+```sh
+cargo build --locked -p keldro -p keldro-clif
+export LD_LIBRARY_PATH="$PWD/target/debug${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
+export KELDRO_CC="$(command -v cc)"
+target/debug/keldro build bootstrap/drivers/build.b -L target/debug -l keldro_clif -o target/link-driver
+KELDRO_SOURCE=examples/mvp.b KELDRO_OUTPUT=target/link-mvp target/link-driver
+target/link-mvp
+```
+
+Set KELDRO_RUNTIME to a host runtime source or object instead of the default
+`libraries/host.c`. Set KELDRO_BRIDGE to the library directory for programs
+using the CLIF bridge. KELDRO_CC must name the executable by path because
+std.process.run uses execv. Other platforms remain unverified.
