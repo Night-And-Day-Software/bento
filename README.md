@@ -106,7 +106,29 @@ version requirements and profiles.
 
 The Rust seed uses Logos and Chumsky. The Parcel compiler has its own frontend, ownership checker, MIR, native lowering, linker driver and package manager. Both use Cranelift. See the [language specification](docs/SPEC.md) and [isolated bootstrap procedure](docs/SELF_HOSTING.md#isolated-bootstrap).
 
-On x86-64 Linux, run the following from the repository root with a fresh output directory.
+### Build with a released compiler
+
+On x86-64 Linux with glibc 2.35 or newer, run this from the repository root
+with Bash, curl, GNU coreutils, tar, gzip, patchelf and a C toolchain.
+
+```sh
+bash tools/bootstrap/from-release.sh
+target/bootstrap/parcel check examples/mvp.parcel
+```
+
+The [bootstrap script](tools/bootstrap/from-release.sh) verifies the downloaded
+archive against a pinned SHA-256 digest before extraction. It compiles the
+checkout with the released Parcel compiler and its Cranelift bridge, then
+checks that the new compiler runs the MVP and prints `35`. Keep the resulting
+compiler and bridge together in `target/bootstrap/`. Run it from the checkout
+so it finds the standard library and C runtime. For offline builds set
+`PARCEL_BOOTSTRAP_ARCHIVE` to the local archive path.
+
+### Verify self-hosting from Rust
+
+Use the Rust seed when changing the bridge ABI or introducing syntax the
+pinned compiler cannot parse. On x86-64 Linux, run the following from the
+repository root with a fresh output directory.
 
 ```sh
 nix develop ./nix

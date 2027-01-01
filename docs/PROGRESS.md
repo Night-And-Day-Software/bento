@@ -567,3 +567,17 @@
   and the fresh bootstrap reached stage D with identical B and C binaries.
 - Confirm cache reuse on subsequent GitHub Actions runs. Packaging runs on
   main, version tags or manual dispatch.
+
+## Pinned Linux bootstrap compiler
+
+- Published [bootstrap-0.1.0](https://github.com/Night-And-Day-Software/bento/releases/tag/bootstrap-0.1.0)
+  from the tested Ubuntu package at 729f641. The [release bootstrap](../tools/bootstrap/from-release.sh)
+  verifies SHA-256 before extraction and builds the current compiler with
+  the bundled bridge. The README covers online and offline use.
+- Verified the public download digest, rejection of an invalid archive, an
+  offline compiler rebuild and the resulting compiler's MVP output (`35`).
+  ShellCheck, formatting, the locked Rust build, workspace tests and
+  `git diff --check` passed. Independent source verification and fresh
+  Rust bootstrap were started separately.
+- Only x86-64 Linux is covered. CI still uses the Rust seed. Rebuild from
+  Rust when changes require a new parser or incompatible bridge ABI.
