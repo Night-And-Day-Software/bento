@@ -791,3 +791,22 @@
 
 - Documented local and read-only cross-worktree compiler selection, isolated output and Rust fallback in `AGENTS.md`. Verified the example with a checksummed external Parcel seed at revision `4dfd9a43` and the current worktree bridge.
 - The rebuilt compiler passed the MVP smoke test, all 33 MIR tests, CLI checks and every Parcel suite. Both seed and output checksums passed. Checked the example with `bash -n` and ran `git diff --check`. No build issues remain open.
+
+## Index visited loan states by MIR instruction
+
+- Replaced the self-hosted checker's full queue scan with a sparse map from
+  PC to a chain of distinct FIFO queue entries. Holder, path, site and
+  conflict presence still determine equality at each PC. Graph resets and
+  the Rust seed are unchanged.
+- Added loop back-edge acceptance and rejection cases and checked the first
+  conflict and origin spans at a join. Bootstrap lint, whitespace checks
+  and 33 MIR tests passed using an existing self-hosted compiler.
+  Built the current CLI with a self-hosted seed. The rebuilt CLI passed
+  all 33 MIR tests, printed 35 for the MVP and matched the seed diagnostic
+  byte for byte on the two-conflict join.
+- A temporary benchmark checked one live loan across 1,500 assignments.
+  Three paired runs of ownership.check in one executable took 739/197,
+  650/180 and 735/236 ms before/after under shared machine load.
+- Stopped the workspace build during dependency compilation under memory
+  pressure. Full workspace, CLI and language suite coverage remains for
+  combined integration.

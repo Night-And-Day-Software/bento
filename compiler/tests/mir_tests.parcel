@@ -387,3 +387,22 @@ declare test "a second move checks the suffix already visited by the first" {
         case Err(e) { assert_eq(e.message, "use of moved value") }
     }
 }
+
+declare test "a loan revisiting a loop header retains a new conflict" {
+    checked("declare f(flag:boolean) {{ var x = 1; const r = ref x; while flag {{ const n = r }}; x = 2 }}")
+    rejects("declare f(flag:boolean) {{ var x = 1; const r = ref x; while flag {{ const n = r; x = 2 }} }}", "conflicting borrow")
+}
+
+declare test "equal loan states at a join retain the first queued conflict" {
+    const source = "declare f(flag:boolean) {{ var x = 1; const r = ref x; if flag {{ x = 2 }} else {{ x = 3 }}; const n = r }}"
+    match ownership.check(ref source) {
+        case Ok(_) { panic("accepted conflict at join") }
+        case Err(e) {
+            assert_eq(e.code, "E0502")
+            assert_eq(e.start, 64)
+            assert_eq(e.end, 65)
+            assert_eq(e.origin_start, 51)
+            assert_eq(e.origin_end, 52)
+        }
+    }
+}

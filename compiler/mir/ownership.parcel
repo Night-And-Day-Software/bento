@@ -1,3 +1,4 @@
+@bake(std.collections.{Map})
 @bake("../semantic/container.parcel")
 @bake(lifetime)
 @bake(mir)
@@ -91,16 +92,28 @@ declare borrowed(m:ref semantic.Module, g:ref List<mir.Op>, origin:ref mir.Op, l
         const input = leaves.borrow(seed)
         queue.push(State { pc:origin.next; holder:input.slot; conflict:-1; path:input.path.clone(); site:input.slot })
     } else { transfer(ref m, ref mut queue, ref origin, "") }
-    var pos = 0
-    while pos < queue.len() {
+    -- Keep the FIFO intact. Each PC links only distinct processed states,
+    -- using queue indices so the first conflict still supplies the diagnostic.
+    var heads = Map<int,int>.new()
+    var previous = List<int>.new()
+    while previous.len() < queue.len() {
+        const pos = previous.len()
         const state = queue.get(pos)
-        var known = false
-        for j in 0..pos {
-            const prior = queue.borrow(j)
-            if prior.pc == state.pc && prior.holder == state.holder && prior.path == state.path && prior.site == state.site && (prior.conflict < 0) == (state.conflict < 0) { known = true; break }
+        var head = -1
+        match heads.get(ref state.pc) {
+            case Some(index) { head = index }
+            case None {}
         }
-        pos += 1
-        if known || state.pc < 0 { continue }
+        previous.push(head)
+        if state.pc < 0 { continue }
+        var cursor = head
+        while cursor >= 0 {
+            const prior = queue.borrow(cursor)
+            if prior.holder == state.holder && prior.path == state.path && prior.site == state.site && (prior.conflict < 0) == (state.conflict < 0) { break }
+            cursor = previous.get(cursor)
+        }
+        if cursor >= 0 { continue }
+        heads.insert(state.pc, pos)
         const op = g.borrow(state.pc)
         const h = state.holder
         var bad = state.conflict
