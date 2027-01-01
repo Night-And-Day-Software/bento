@@ -15,28 +15,44 @@ jobs:
     runs-on: ${{ matrix.os }}
     defaults:
       run:
-        working-directory: keldro
         shell: bash
     steps:
       - uses: actions/checkout@v4
       - name: Select MinGW on Windows
         if: runner.os == 'Windows'
         run: echo "CC=gcc" >> "$GITHUB_ENV"
+      - name: Cache Rust dependencies
+        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
       - run: cargo build --locked
       - name: Check the native MVP
-        run: test "$(target/debug/keldro run examples/mvp.b | tr -d '\r')" = 35
+        run: test "$(target/debug/parcel run examples/mvp.parcel | tr -d '\r')" = 35
+      - name: Check the package workflow
+        run: |
+          parcel="$PWD/target/debug/parcel"
+          work=$(mktemp -d)
+          cd "$work"
+          "$parcel" new mathkit --lib
+          "$parcel" new hello --entry app/start.parcel
+          cd hello
+          "$parcel" add mathkit --path ../mathkit
+          cat > app/start.parcel <<'SOURCE'
+          @bake(pkg.mathkit)
+          @bake(std.io)
+          declare main() { io.println(mathkit.answer()) }
+          SOURCE
+          test "$("$parcel" run | tr -d '\r')" = 42
       - run: cargo test --locked --test collections_system
       - run: cargo test --locked --test bootstrap_lexer
       - run: cargo test --locked --test bootstrap_parser
       - run: cargo test --locked --test bootstrap_semantic
-      - run: target/debug/keldro test bootstrap/tests/mir_tests.b
-      - run: target/debug/keldro test bootstrap/tests/semantic_tests.b
-      - run: target/debug/keldro test bootstrap/tests/parser_tests.b
-      - run: target/debug/keldro test bootstrap/tests/lexer_tests.b
-      - run: target/debug/keldro test examples/files_tests.b
-      - run: target/debug/keldro test examples/json_tests.b
-      - run: target/debug/keldro test examples/net_tests.b
+      - run: target/debug/parcel test compiler/tests/mir_tests.parcel
+      - run: target/debug/parcel test compiler/tests/semantic_tests.parcel
+      - run: target/debug/parcel test compiler/tests/parser_tests.parcel
+      - run: target/debug/parcel test compiler/tests/lexer_tests.parcel
+      - run: target/debug/parcel test examples/files_tests.parcel
+      - run: target/debug/parcel test examples/json_tests.parcel
+      - run: target/debug/parcel test examples/net_tests.parcel
         timeout-minutes: 2
-      - run: target/debug/keldro test examples/bytes_tests.b
+      - run: target/debug/parcel test examples/bytes_tests.parcel
         timeout-minutes: 2
       - run: cargo test --locked --test files native_filesystem_operations

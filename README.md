@@ -1,77 +1,120 @@
-# Keldro
+# Parcel
 
-Keldro is an experimental systems programming language with ownership,
-borrowing and a self-hosted native compiler.
+Parcel is an experimental systems programming language with ownership and
+borrowing. Its compiler is self-hosting: the compiler written in Parcel
+rebuilds itself byte for byte on x86-64 Linux. Source files use `.parcel`.
 
 ## Install on Linux x86-64
 
 The GitHub package targets Ubuntu 22.04 and newer compatible glibc
 systems. You need Bash and a C compiler with development headers. On
 Ubuntu or Debian, install the toolchain with `sudo apt install build-essential`.
-You can use Keldro without Rust, Cargo or Nix.
+You can use Parcel without Rust, Cargo or Nix.
 
 This repository is private. Sign in with a GitHub account that has access.
 If you have the GitHub CLI, run `gh auth login` first, then run
 
 ```bash
 gh api -H 'Accept: application/vnd.github.raw+json' \
-  repos/Night-And-Day-Software/bento/contents/install.sh > install-keldro.sh &&
-  bash install-keldro.sh
+  repos/Night-And-Day-Software/bento/contents/install.sh > install-parcel.sh &&
+  bash install-parcel.sh
 ```
 
-Alternatively, open [Package Keldro](https://github.com/Night-And-Day-Software/bento/actions/workflows/package.yml),
-choose a successful main run and download the **keldro-linux-x86_64**
+Alternatively, open [Package Parcel](https://github.com/Night-And-Day-Software/bento/actions/workflows/package.yml),
+choose a successful main run and download the **parcel-linux-x86_64**
 artifact. Unzip it and run these commands in the extracted directory.
 Tagged [releases](https://github.com/Night-And-Day-Software/bento/releases)
 provide the same archive and checksum directly.
 
 ```bash
-sha256sum -c keldro-linux-x86_64.tar.gz.sha256 &&
-  tar -xzf keldro-linux-x86_64.tar.gz &&
-  bash keldro-linux-x86_64/install.sh
+sha256sum -c parcel-linux-x86_64.tar.gz.sha256 &&
+  tar -xzf parcel-linux-x86_64.tar.gz &&
+  bash parcel-linux-x86_64/install.sh
 ```
 
-The installer puts `keldro` in `~/.local/bin`. If needed, add
+The installer puts `parcel` in `~/.local/bin`. If needed, add
 `export PATH="$HOME/.local/bin:$PATH"` to your shell profile and reopen
 the terminal. Run the installer again to upgrade. Override the installation
-prefix with `KELDRO_PREFIX`. To remove the default installation, run
-`bash ~/.local/lib/keldro/current/install.sh --uninstall`.
+prefix with `PARCEL_PREFIX`. To remove the default installation, run
+`bash ~/.local/lib/parcel/current/install.sh --uninstall`.
+
+The [Parcel web bundler](https://parceljs.org) also installs a `parcel`
+command. If you have both, check which one your `PATH` finds first.
 
 ## Run your first program
 
 ```bash
-keldro --version
-cat > hello.b <<'KELDRO'
+parcel --version
+cat > hello.parcel <<'PARCEL'
 @bake(std.io)
 declare main() {
-    io.println("Hello, Keldro!")
+    io.println("Hello, Parcel!")
 }
-KELDRO
-keldro check hello.b
-keldro run hello.b
-keldro build hello.b -o hello
+PARCEL
+parcel check hello.parcel
+parcel run hello.parcel
+parcel build hello.parcel -o hello
 ./hello
 ```
 
 The package includes the Cranelift bridge, standard library and runtime
-sources. Set `KELDRO_CC` to select a different host C compiler. The
+sources. Set `PARCEL_CC` to select a different host C compiler. The
 Linux installer does not support macOS, Windows or ARM yet.
+
+## Packages
+
+```bash
+parcel new mathkit --lib
+parcel new hello --entry app/start.parcel
+cd hello
+parcel add mathkit --path ../mathkit
+parcel run
+```
+
+Each package has a `package.parcel` manifest. The entry point can be any
+`.parcel` file inside the package.
+
+```text
+package "hello" {
+    version = "0.1.0"
+    entry = "app/start.parcel"
+    dependencies {
+        mathkit = { path = "../mathkit" }
+    }
+}
+```
+
+Import a dependency with `@bake(pkg.mathkit)`. See
+[packages and CLI](docs/SPEC.md#24-packages-and-cli) for registries,
+version requirements and profiles.
+
+## Repository layout
+
+| Path | Contents |
+| --- | --- |
+| [compiler/](compiler/) | The self-hosted compiler, written in Parcel |
+| [bootstrap/](bootstrap/) | The Rust seed compiler that builds the first generation |
+| [std/](std/) | Standard library and C runtime |
+| [examples/](examples/) | Example programs and language test suites |
+| [tests/](tests/) | Rust test harness for both compilers |
+| [docs/](docs/) | Specification, self-hosting notes and progress log |
+| [editors/](editors/) | VS Code extension and language servers |
+| [tools/](tools/) | Bootstrap and distribution scripts |
+| [skills/](skills/) | Coding-agent skill for writing Parcel |
 
 ## Building the compiler
 
-The Rust seed uses Logos and Chumsky. The Keldro compiler has its own frontend, ownership checker, MIR, native lowering and linker driver. Both use Cranelift. See the [language specification](keldro/docs/SPEC.md) and [isolated bootstrap procedure](keldro/docs/SELF_HOSTING.md#isolated-bootstrap).
+The Rust seed uses Logos and Chumsky. The Parcel compiler has its own frontend, ownership checker, MIR, native lowering, linker driver and package manager. Both use Cranelift. See the [language specification](docs/SPEC.md) and [isolated bootstrap procedure](docs/SELF_HOSTING.md#isolated-bootstrap).
 
 On x86-64 Linux, run the following from the repository root with a fresh output directory.
 
 ```sh
 nix develop ./nix
-cd keldro
-bash bootstrap/tools/bootstrap.sh target/abc-01
+bash tools/bootstrap/bootstrap.sh target/abc-01
 ```
 
-
-To build an installer locally, run `bash distribution/build.sh` and
-`bash distribution/test.sh` from `keldro/` in the Nix shell. The archive
+To build an installer locally, run `bash tools/distribution/build.sh` and
+`bash tools/distribution/test.sh` in the Nix shell. The archive
 and checksum appear in `target/dist/`. Local Nix builds reference the
 Nix store. Use the Ubuntu-built GitHub artifact for distribution.
 

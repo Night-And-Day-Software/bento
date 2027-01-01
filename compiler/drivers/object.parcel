@@ -1,0 +1,33 @@
+@bake(std.process)
+@bake(std.io)
+@bake("../codegen/native.parcel")
+@bake("../semantic/semantic.parcel")
+@bake("../mir/mir.parcel")
+@bake("../mir/ownership.parcel")
+@bake(std.env)
+
+declare required(key:string):string {
+    match env.get(ref key) {
+        case Some(value) { return value }
+        case None { panic("set {key}") }
+    }
+}
+declare main() {
+    const source = required("PARCEL_SOURCE")
+    const path = required("PARCEL_OBJECT")
+    match semantic.check_file(ref source) {
+        case Err(e) { io.println("{e.start} {e.end} {e.message}"); process.exit_with(1) }
+        case Ok(m) {
+            var graph = mir.lower(ref m)
+            match ownership.verify(ref m, ref graph) {
+                case Some(e) { io.println("{e.start} {e.end} {e.message}"); process.exit_with(1); return }
+                case None {}
+            }
+            mir.cleanup(ref m, ref mut graph)
+            match native.emit(ref m, ref graph, path, false) {
+                case Err(e) { io.println(e); process.exit_with(1) }
+                case Ok(_) {}
+            }
+        }
+    }
+}

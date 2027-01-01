@@ -1,5 +1,5 @@
 {
-  description = "Keldro native compiler";
+  description = "Parcel native compiler";
   inputs.nixpkgs.url = "github:NixOS/nixpkgs/nixos-unstable";
 
   outputs = { self, nixpkgs, ... }:
@@ -8,7 +8,7 @@
       eachSystem = f: nixpkgs.lib.genAttrs systems (system: f nixpkgs.legacyPackages.${system});
     in {
       devShells = eachSystem (pkgs: {
-        keldro = pkgs.mkShellNoCC {
+        parcel = pkgs.mkShellNoCC {
           packages = [ self.packages.${pkgs.stdenv.hostPlatform.system}.default ];
         };
         default = pkgs.mkShell {
@@ -18,36 +18,36 @@
       });
 
       packages = eachSystem (pkgs: {
-        keldro-lsp = pkgs.rustPlatform.buildRustPackage {
-          pname = "keldro-lsp";
+        parcel-lsp = pkgs.rustPlatform.buildRustPackage {
+          pname = "parcel-lsp";
           version = "0.1.0";
           src = pkgs.lib.fileset.toSource {
             root = ../.;
             fileset = pkgs.lib.fileset.unions [
-              ../keldro/Cargo.toml ../keldro/bootstrap ../keldro/src ../keldro/examples/generics.b ../keldro/libraries
-              ../keldro/editor/lsp/Cargo.toml ../keldro/editor/lsp/Cargo.lock ../keldro/editor/lsp/src ../keldro/editor/lsp/tests
+              ../Cargo.toml ../Cargo.lock ../compiler ../bootstrap ../std ../examples/generics.parcel
+              ../editors/vscode/lsp/Cargo.toml ../editors/vscode/lsp/Cargo.lock ../editors/vscode/lsp/src ../editors/vscode/lsp/tests
             ];
           };
-          cargoRoot = "keldro/editor/lsp";
-          buildAndTestSubdir = "keldro/editor/lsp";
-          cargoLock.lockFile = ../keldro/editor/lsp/Cargo.lock;
+          cargoRoot = "editors/vscode/lsp";
+          buildAndTestSubdir = "editors/vscode/lsp";
+          cargoLock.lockFile = ../editors/vscode/lsp/Cargo.lock;
           buildType = "debug";
         };
 
         default = pkgs.rustPlatform.buildRustPackage {
-          pname = "keldro";
+          pname = "parcel";
           version = "0.1.0";
           src = pkgs.lib.fileset.toSource {
-            root = ../keldro;
+            root = ../.;
             fileset = pkgs.lib.fileset.unions [
-              ../keldro/Cargo.toml ../keldro/bootstrap ../keldro/Cargo.lock ../keldro/src ../keldro/libraries ../keldro/tests ../keldro/examples
+              ../Cargo.toml ../Cargo.lock ../compiler ../bootstrap ../std ../tests ../examples
             ];
           };
-          cargoLock.lockFile = ../keldro/Cargo.lock;
+          cargoLock.lockFile = ../Cargo.lock;
           buildType = "debug";
           nativeBuildInputs = [ pkgs.makeWrapper ];
           postInstall = ''
-            wrapProgram "$out/bin/keldro" --set-default CC "${pkgs.stdenv.cc}/bin/cc"
+            wrapProgram "$out/bin/parcel" --set-default CC "${pkgs.stdenv.cc}/bin/cc"
           '';
         };
       });

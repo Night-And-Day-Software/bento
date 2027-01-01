@@ -1,0 +1,323 @@
+-- Dependency resolution for package.parcel, matching bootstrap/package/mod.rs.
+@bake(std.fs)
+@bake(std.path)
+@bake(std.env)
+@bake(std.process)
+@bake(std.bytes)
+@bake("../semantic/modules.parcel")
+@bake("../syntax/ast.parcel")
+@bake("manifest.parcel")
+@bake("semver.parcel")
+
+pub struct Resolved {
+    pub name:string
+    pub entry:string
+    pub packages:List<modules.Package>
+    pub debug_dev:boolean
+    pub debug_release:boolean
+    pub optimize_dev:boolean
+    pub optimize_release:boolean
+}
+
+struct Pin { pub key:string; pub value:string }
+struct Found { pub name:string; pub version:semver.Version; pub entry:string }
+struct Resolver {
+    pub packages:List<modules.Package>
+    pub visited:List<string>
+    pub active:List<string>
+    pub previous:List<Pin>
+    pub lock:List<Pin>
+}
+
+pub declare valid(name:ref string):Result<boolean,string> {
+    const data = bytes.from_utf8(ref name)
+    var ok = data.len() > 0
+    for i in 0..data.len() {
+        const c = data.get(i)
+        if !(c == 95 || (c >= 65 && c <= 90) || (c >= 97 && c <= 122) || (i > 0 && c >= 48 && c <= 57)) { ok = false }
+    }
+    if !ok { return Err("invalid package name '{name}'") }
+    return Ok(true)
+}
+
+-- Manifests share the source extension but are not modules.
+pub declare is_source(file:ref string):boolean {
+    return path.extension(ref file) == "parcel" && path.file_name(ref file) != "package.parcel"
+}
+
+pub declare child(dir:ref string, leaf:string):string { return path.join(ref dir, ref leaf) }
+
+pub declare read(root:ref string):Result<manifest.Manifest,string> {
+    const file = child(ref root, "package.parcel")
+    match fs.read_to_string(ref file) {
+        case Ok(text) {
+            match manifest.parse(text) {
+                case Ok(parsed) { return Ok(parsed) }
+                case Err(e) { return Err("parsing {file}: {e}") }
+            }
+        }
+        case Err(e) { return Err("reading {file}: {e}") }
+    }
+}
+
+-- Write through a temporary file, leaving unchanged files alone.
+pub declare save(file:ref string, text:ref string):Result<boolean,string> {
+    if fs.kind(ref file) == 1 {
+        match fs.read_to_string(ref file) {
+            case Ok(old) { if old == text { return Ok(false) } }
+            case Err(_) {}
+        }
+    }
+    const pid = process.id()
+    const temporary = "{file}.tmp-{pid}"
+    fs.write(ref temporary, ref text)?
+    fs.move_file(ref temporary, ref file)?
+    return Ok(true)
+}
+
+declare find_pin(pins:ref List<Pin>, key:ref string):string {
+    for i in 0..pins.len() {
+        const pin = pins.borrow(i)
+        if pin.key == key { return pin.value.clone() }
+    }
+    return ""
+}
+
+-- parcel.lock is a flat TOML table of `key = "version"` lines.
+declare read_lock(file:ref string):Result<List<Pin>,string> {
+    var out = List<Pin>.new()
+    if fs.kind(ref file) == 0 { return Ok(out) }
+    const text = fs.read_to_string(ref file)?
+    const data = bytes.from_utf8(ref text)
+    var start = 0
+    while start < data.len() {
+        var end = start
+        while end < data.len() && data.get(end) != 10 { end += 1 }
+        var at = start
+        while at < end && (data.get(at) == 32 || data.get(at) == 9 || data.get(at) == 13) { at += 1 }
+        if at < end && data.get(at) != 35 {
+            var key_start = at
+            var key_end = at
+            if data.get(at) == 34 {
+                key_start = at + 1
+                key_end = key_start
+                while key_end < end && data.get(key_end) != 34 { key_end += 1 }
+                at = key_end + 1
+            } else {
+                while at < end && data.get(at) != 32 && data.get(at) != 61 { at += 1 }
+                key_end = at
+            }
+            while at < end && (data.get(at) == 32 || data.get(at) == 61) { at += 1 }
+            var value_end = at + 1
+            while value_end < end && data.get(value_end) != 34 { value_end += 1 }
+            if at >= end || data.get(at) != 34 || value_end >= end { return Err("parsing {file}: expected key = \"version\"") }
+            out.push(Pin { key:ast.slice(ref data, key_start, key_end); value:ast.slice(ref data, at + 1, value_end) })
+        }
+        start = end + 1
+    }
+    return Ok(out)
+}
+
+declare write_lock(pins:ref List<Pin>):Result<string,string> {
+    var out = ""
+    for i in 0..pins.len() {
+        const pin = pins.borrow(i)
+        var key = pin.key.clone()
+        const data = bytes.from_utf8(ref key)
+        for j in 0..data.len() {
+            if data.get(j) == 46 { key = manifest.quote(ref pin.key)?; break }
+        }
+        const value = manifest.quote(ref pin.value)?
+        out = "{out}{key} = {value}\n"
+    }
+    return Ok(out)
+}
+
+declare field(parsed:ref manifest.Manifest, key:string):Option<manifest.Value> {
+    for i in 0..parsed.fields.len() {
+        const value = parsed.fields.borrow(i)
+        if value.key == key { return Some(parsed.fields.get(i)) }
+    }
+    return None
+}
+
+declare text_field(parsed:ref manifest.Manifest, key:string):Result<string,string> {
+    match field(ref parsed, key.clone()) {
+        case Some(value) { if value.kind == "string" { return Ok(value.text.clone()) } }
+        case None {}
+    }
+    return Err("expected string for {key}")
+}
+
+impl Resolver {
+    declare registry(ref self, name:ref string, wanted:ref semver.Requirement, shown:ref string, key:ref string):Result<string,string> {
+        var base = ""
+        const variable = "PARCEL_REGISTRY"
+        match env.get(ref variable) {
+            case Some(dir) { base = path.join(ref dir, ref name) }
+            case None { return Err("set PARCEL_REGISTRY or supply --path") }
+        }
+        const pin = find_pin(ref self.previous, ref key)
+        if pin != "" {
+            const version = semver.parse(ref pin)?
+            if semver.matches(ref wanted, ref version) { return Ok(path.join(ref base, ref pin)) }
+        }
+        if fs.kind(ref base) != 2 { return Err("reading registry {base}: not a directory") }
+        const entries = fs.entries(ref base)
+        var best = ""
+        var highest = semver.Version { major:0; minor:0; patch:0; pre:"" }
+        for i in 0..entries.len() {
+            const leaf = entries.get(i)
+            const dir = path.join(ref base, ref leaf)
+            if fs.is_symlink(ref dir) || fs.kind(ref dir) != 2 { continue }
+            match semver.parse(ref leaf) {
+                case Ok(version) {
+                    if semver.matches(ref wanted, ref version) && (best == "" || semver.compare(ref version, ref highest) > 0) {
+                        best = leaf.clone()
+                        highest = version
+                    }
+                }
+                case Err(_) {}
+            }
+        }
+        if best == "" { return Err("no version of {name} matches {shown}") }
+        return Ok(path.join(ref base, ref best))
+    }
+
+    pub declare visit(ref mut self, root:string, parsed:ref manifest.Manifest, key:string):Result<Found,string> {
+        var cycle = self.active.len() >= 128
+        for i in 0..self.active.len() { if self.active.get(i) == root { cycle = true } }
+        if cycle { return Err("package cycle or nesting limit at {root}") }
+        const name = parsed.name.clone()
+        valid(ref name)?
+        const version_text = text_field(ref parsed, "version")?
+        const version = semver.parse(ref version_text)?
+        match field(ref parsed, "edition") {
+            case Some(_) { if text_field(ref parsed, "edition")? != "2026" { return Err("unsupported edition") } }
+            case None {}
+        }
+        const relative = text_field(ref parsed, "entry")?
+        const joined = path.join(ref root, ref relative)
+        const entry = fs.canonical(ref joined)
+        if entry == "" || fs.kind(ref entry) == 0 { return Err("missing entry {joined}") }
+        if !within(ref entry, ref root) || fs.kind(ref entry) != 1 || !is_source(ref entry) {
+            return Err("expected a .parcel entry within the package")
+        }
+        self.lock.push(Pin { key:key.clone(); value:version_text })
+        for i in 0..self.visited.len() {
+            if self.visited.get(i) == root { return Ok(Found { name:name; version:version; entry:entry }) }
+        }
+        self.active.push(root.clone())
+        for i in 0..parsed.dependencies.len() {
+            const spec = parsed.dependencies.borrow(i)
+            const dep = spec.name.clone()
+            valid(ref dep)?
+            var constraint = "*"
+            if spec.has_version { constraint = spec.version.clone() }
+            else { if !spec.has_path { return Err("invalid dependency {dep}") } }
+            const wanted = semver.requirement(ref constraint)?
+            const child = "{key}.{dep}"
+            var dir = ""
+            if spec.has_path { dir = path.join(ref root, ref spec.path) }
+            else { dir = self.registry(ref dep, ref wanted, ref constraint, ref child)? }
+            const real = fs.canonical(ref dir)
+            if real == "" || fs.kind(ref real) != 2 { return Err("missing dependency {dep} at {dir}") }
+            const inner = read(ref real)?
+            const found = self.visit(real.clone(), ref inner, child.clone())?
+            var pinned = true
+            if !spec.has_path {
+                const selected = path.file_name(ref dir)
+                const expected = semver.parse(ref selected)?
+                pinned = semver.compare(ref expected, ref found.version) == 0
+            }
+            if found.name != dep || !semver.matches(ref wanted, ref found.version) || !pinned {
+                const actual = found.name.clone()
+                const major = found.version.major
+                const minor = found.version.minor
+                const patch = found.version.patch
+                return Err("expected {dep} {constraint}, found {actual} {major}.{minor}.{patch}")
+            }
+            self.packages.push(modules.Package { root:root.clone(); name:dep; entry:found.entry.clone() })
+        }
+        self.active.pop()
+        self.visited.push(root.clone())
+        self.packages.push(modules.Package { root:root; name:""; entry:"" })
+        return Ok(Found { name:name; version:version; entry:entry })
+    }
+}
+
+pub declare within(file:ref string, root:ref string):boolean {
+    const data = bytes.from_utf8(ref file)
+    const base = bytes.from_utf8(ref root)
+    var size = base.len()
+    if size > 0 && base.get(size - 1) == 47 { size -= 1 }
+    if data.len() <= size || data.get(size) != 47 { return false }
+    for i in 0..size { if data.get(i) != base.get(i) { return false } }
+    return true
+}
+
+declare profile(parsed:ref manifest.Manifest, key:string):Option<manifest.Value> {
+    for i in 0..parsed.profiles.len() {
+        const value = parsed.profiles.borrow(i)
+        if value.key == key { return Some(parsed.profiles.get(i)) }
+    }
+    return None
+}
+
+declare debug_flag(parsed:ref manifest.Manifest, name:string, fallback:boolean):Result<boolean,string> {
+    match profile(ref parsed, "{name}.debug") {
+        case Some(value) {
+            if value.kind != "boolean" { return Err("invalid debug flag in profile.{name}") }
+            return Ok(value.text == "true")
+        }
+        case None { return Ok(fallback) }
+    }
+}
+
+declare optimization(parsed:ref manifest.Manifest, name:string, fallback:boolean):Result<boolean,string> {
+    match profile(ref parsed, "{name}.optimization") {
+        case Some(value) {
+            if value.kind == "number" && value.text == "0" { return Ok(false) }
+            if value.kind == "number" && (value.text == "1" || value.text == "2" || value.text == "3") { return Ok(true) }
+            return Err("invalid optimization level in profile.{name}")
+        }
+        case None { return Ok(fallback) }
+    }
+}
+
+-- Resolve a canonical package root. `replacement` is the edited manifest, or
+-- empty to use the file. `store` also writes the manifest and the lock.
+pub declare resolve(root:ref string, replacement:ref string, store:boolean):Result<Resolved,string> {
+    var parsed = read(ref root)?
+    if replacement != "" { parsed = manifest.parse(replacement.clone())? }
+    const lock = child(ref root, "parcel.lock")
+    var resolver = Resolver {
+        packages:List<modules.Package>.new()
+        visited:List<string>.new()
+        active:List<string>.new()
+        previous:read_lock(ref lock)?
+        lock:List<Pin>.new()
+    }
+    const found = resolver.visit(root.clone(), ref parsed, "root")?
+    const debug_dev = debug_flag(ref parsed, "dev", true)?
+    const debug_release = debug_flag(ref parsed, "release", false)?
+    const optimize_dev = optimization(ref parsed, "dev", false)?
+    const optimize_release = optimization(ref parsed, "release", true)?
+    if store {
+        if replacement != "" {
+            const file = child(ref root, "package.parcel")
+            save(ref file, ref replacement)?
+        }
+        const text = write_lock(ref resolver.lock)?
+        save(ref lock, ref text)?
+    }
+    return Ok(Resolved {
+        name:found.name.clone()
+        entry:found.entry.clone()
+        packages:resolver.packages.clone()
+        debug_dev:debug_dev
+        debug_release:debug_release
+        optimize_dev:optimize_dev
+        optimize_release:optimize_release
+    })
+}

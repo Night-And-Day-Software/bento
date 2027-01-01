@@ -1,0 +1,19 @@
+#!/usr/bin/env bash
+set -euo pipefail
+root=$(dirname "$(dirname "$(readlink -f "$0")")")
+export PARCEL_STDLIB="${PARCEL_STDLIB:-$root/share/std}"
+export PARCEL_RUNTIME="${PARCEL_RUNTIME:-$root/share/std/runtime/host.c}"
+export PARCEL_NET_RUNTIME="${PARCEL_NET_RUNTIME:-$root/share/std/runtime/net.c}"
+# Global flags such as --release may precede the command.
+for arg in "$@"; do
+    case "$arg" in
+        build|run|test)
+            if ! PARCEL_CC=$(command -v "${PARCEL_CC:-cc}"); then
+                echo 'Install a C compiler (Ubuntu/Debian: sudo apt install build-essential) or set PARCEL_CC.' >&2
+                exit 1
+            fi
+            export PARCEL_CC
+            break ;;
+    esac
+done
+exec "$root/lib/parcel" "$@"
