@@ -1,4 +1,7 @@
 //! Thread-local object modules. The caller supplies complete Cranelift IR.
+#[path = "../../../../bootstrap/codegen/cache.rs"]
+mod cache;
+mod incremental;
 use anyhow::{Result, anyhow, ensure};
 use cranelift_codegen::{
     ir,
@@ -23,6 +26,7 @@ struct State {
     units: HashMap<i64, Unit>,
     next: i64,
     error: CString,
+    build: Option<incremental::Build>,
 }
 thread_local! {static STATE:RefCell<State>=RefCell::new(State::default());}
 
@@ -44,17 +48,71 @@ pub extern "C" fn kc_error() -> *const c_char {
     STATE.with_borrow(|s| s.error.as_ptr())
 }
 
+fn target(optimize: i32) -> Result<cranelift_codegen::isa::OwnedTargetIsa> {
+    let mut flags = settings::builder();
+    flags.set("is_pic", "true")?;
+    if optimize != 0 {
+        flags.set("opt_level", "speed")?;
+    }
+    let isa = cranelift_native::builder_with_options(!cfg!(feature = "portable"))
+        .map_err(|e| anyhow!(e))?
+        .finish(settings::Flags::new(flags))?;
+    Ok(isa)
+}
+
+/// # Safety
+/// Output must be a NUL-terminated UTF-8 path.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn kc_cache_start(output: *const c_char, optimize: i32, verbose: i32) -> i64 {
+    invoke(|s| {
+        s.build = None;
+        let output = unsafe { text(output) }?;
+        s.build = incremental::Build::new(output.into(), optimize, verbose != 0);
+        Ok(i64::from(s.build.is_some()))
+    })
+}
+
+/// # Safety
+/// The caller supplies len readable bytes, including any embedded NULs.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn kc_cache_input(data: *const u8, len: usize) -> i64 {
+    invoke(|s| {
+        ensure!(
+            !data.is_null() && len <= isize::MAX as usize,
+            "invalid input"
+        );
+        if let Some(b) = &mut s.build {
+            b.input(unsafe { std::slice::from_raw_parts(data, len) });
+        }
+        Ok(0)
+    })
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn kc_cache_fresh() -> i64 {
+    invoke(|s| {
+        Ok(i64::from(
+            s.build.as_ref().is_some_and(incremental::Build::fresh),
+        ))
+    })
+}
+
+/// # Safety
+/// Binary must be a NUL-terminated UTF-8 path to the linked temporary file.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn kc_cache_save(binary: *const c_char) -> i64 {
+    invoke(|s| {
+        if let Some(b) = s.build.take() {
+            b.save(std::path::Path::new(&unsafe { text(binary) }?));
+        }
+        Ok(0)
+    })
+}
+
 #[unsafe(no_mangle)]
 pub extern "C" fn kc_new(optimize: i32) -> i64 {
     invoke(|s| {
-        let mut flags = settings::builder();
-        flags.set("is_pic", "true")?;
-        if optimize != 0 {
-            flags.set("opt_level", "speed")?;
-        }
-        let isa = cranelift_native::builder_with_options(!cfg!(feature = "portable"))
-            .map_err(|e| anyhow!(e))?
-            .finish(settings::Flags::new(flags))?;
+        let isa = target(optimize)?;
         let module = ObjectModule::new(ObjectBuilder::new(isa, "parcel", default_libcall_names())?);
         s.next += 1;
         s.units.insert(
@@ -129,7 +187,11 @@ pub unsafe extern "C" fn kc_declare(
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn kc_define(h: i64, index: i64, src: *const c_char) -> i64 {
     invoke(|s| {
-        let u = s.unit(h)?;
+        let build = &mut s.build;
+        let u = s
+            .units
+            .get_mut(&h)
+            .ok_or_else(|| anyhow!("invalid handle"))?;
         let &(id, done) = u
             .functions
             .get(usize::try_from(index)?)
@@ -154,7 +216,27 @@ pub unsafe extern "C" fn kc_define(h: i64, index: i64, src: *const c_char) -> i6
         }
         cranelift_codegen::verify_function(&ctx.func, u.module.isa())
             .map_err(|e| anyhow!("{e}"))?;
-        u.module.define_function(id, &mut ctx)?;
+        if let Some(build) = build {
+            let cache = &mut build.functions;
+            let (_, hit) = ctx
+                .compile_with_cache(u.module.isa(), cache, &mut Default::default())
+                .map_err(|e| anyhow!("{e:?}"))?;
+            if hit {
+                cache.reused += 1;
+            } else {
+                cache.compiled += 1;
+            }
+            let buf = &ctx.compiled_code().unwrap().buffer;
+            let relocs = buf
+                .relocs()
+                .iter()
+                .map(|r| cranelift_module::ModuleReloc::from_mach_reloc(r, &ctx.func, id))
+                .collect::<Vec<_>>();
+            u.module
+                .define_function_bytes(id, buf.alignment as u64, buf.data(), &relocs)?;
+        } else {
+            u.module.define_function(id, &mut ctx)?;
+        }
         u.functions[index as usize].1 = true;
         Ok(0)
     })

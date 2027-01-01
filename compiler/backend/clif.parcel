@@ -1,6 +1,10 @@
 @bake(std.bytes)
 
 extern "C" {
+    declare kc_cache_start(output:cstr, optimize:i32, verbose:i32):int
+    declare kc_cache_input(data:cstr, size:usize):int
+    declare kc_cache_fresh():int
+    declare kc_cache_save(binary:cstr):int
     declare kc_new(optimize:i32):int
     declare kc_error():cstr
     declare kc_free(handle:int):int
@@ -74,5 +78,37 @@ pub declare emit(h:int, path:string):int {
         const status = kc_emit(h, p as cstr)
         free(p)
         return status
+    }
+}
+
+pub declare cache_start(output:ref string, optimize:boolean, verbose:boolean):boolean {
+    var level:i32 = 0
+    var report:i32 = 0
+    if optimize { level = 1 }
+    if verbose { report = 1 }
+    const p = copy(ref output)
+    unsafe {
+        const active = kc_cache_start(p as cstr, level, report)
+        free(p)
+        return active == 1
+    }
+}
+
+pub declare cache_input(text:ref string) {
+    const data = bytes.from_utf8(ref text)
+    const p = copy(ref text)
+    unsafe {
+        kc_cache_input(p as cstr, data.len() as usize)
+        free(p)
+    }
+}
+
+pub declare cache_fresh():boolean { unsafe { return kc_cache_fresh() == 1 } }
+
+pub declare cache_save(binary:ref string) {
+    const p = copy(ref binary)
+    unsafe {
+        kc_cache_save(p as cstr)
+        free(p)
     }
 }

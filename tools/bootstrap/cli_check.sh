@@ -5,11 +5,13 @@ compiler=${1:-target/bootstrap/parcel}
 compiler=$(realpath "$compiler")
 bash tools/bootstrap/formatter.sh "$compiler"
 bash tools/bootstrap/diagnostics.sh "$compiler"
+bash tools/bootstrap/incremental.sh "$compiler"
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
 env -i "$compiler" --version | grep -qx "parcel 0.1.0"
 unset LD_LIBRARY_PATH
-export PARCEL_CC="$(command -v cc)"
+PARCEL_CC="$(command -v cc)"
+export PARCEL_CC
 "$compiler" --help | grep -q 'check|build|run|test'
 "$compiler" --version | grep -qx 'parcel 0.1.0'
 "$compiler" check examples/mvp.parcel

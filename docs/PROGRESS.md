@@ -660,3 +660,21 @@
 - nix flake check ./nix --all-systems --no-build passed. Added an installed
   compiler check with an empty environment. Full builds, the consumer flake
   and the bootstrap comparison are pending.
+
+## §24 Self-hosted incremental compilation
+
+- Persistent Linux builds fingerprint the loaded sources, compiler, bridge,
+  runtime files, target and linker settings. A matching executable skips
+  semantic checks and linking. Edited builds reuse Cranelift functions via
+  the seed's cache implementation and recreate relocations.
+- Added `-v`, `--verbose` and `--no-incremental`. The pinned compiler now
+  links against a Cargo-built portable bridge because the released bridge
+  predates the cache interface. Installed packages still need no Rust.
+- Passed Cargo formatting, 146 workspace tests, CLI isolation, the
+  [incremental checks](../tools/bootstrap/incremental.sh), ownership and
+  cleanup traces, ShellCheck, actionlint and diff checks. Changing one
+  imported function recompiled one function and reused 13. Started full
+  source verification, a fresh isolated bootstrap and installed-package tests.
+- Import resolution and parsing still run on each invocation. Explicit
+  native library options bypass reuse. Use `--no-incremental` after
+  replacing a system library or linker in place.

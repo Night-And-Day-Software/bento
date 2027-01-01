@@ -1135,15 +1135,17 @@ The installed, self-hosted `parcel` provides `new`, `init`, `add`, `remove`, `cl
 
 `parcel fmt [source.parcel] [--check]` normalizes brace indentation, selected operator and delimiter spacing, and trailing whitespace. It preserves line breaks between statements, comments and string contents. Package mode visits the entry and sources under `src/` and `tests/` without updating the lockfile. Check mode reports differences without writing and exits unsuccessfully if any file needs formatting. Both compilers parse the source before formatting and verify changed output before writing.
 
+### Incremental compilation
+
+Both compilers cache persistent builds beside the executable in `.parcel-cache/`. Each invocation resolves and parses imports. When the source paths and contents, compiler, target, options, linker environment and executable digest match, the compiler skips semantic checks, code generation and linking. The self-hosted Linux compiler also fingerprints the loaded bridge and runtime sources. After an edit, the compiler checks the full program, reuses unchanged Cranelift functions and rebuilds relocations. The Rust seed also rebuilds debug locations when enabled. Explicit native library options (`-L` or `-l`) disable reuse.
+
+Use `-v` or `--verbose` for reuse counts or a fresh build message on stderr. Use `--no-incremental` to bypass the cache, for example after replacing a system linker or library in place. Remove the adjacent cache directory to clear standalone or custom output caches.
+
 ### Rust seed tooling
 
 The following features are available only in the Rust seed. Its package builds and runs emit DWARF 4 function names and source lines by default in dev builds. Set `debug = true` or `false` in either profile to override its default. Explicit source builds and release builds default to no debug information. Use `-g` or `--debug` to enable it for an invocation. Optimizations may combine lines. Local variable inspection is still open.
 
 For example, from the repository root, run `parcel build -g examples/mvp.parcel -o mvp`, then `gdb ./mvp`. In GDB, use `break mvp.parcel:3`, `run`, `bt` and `continue` to stop in `add`, inspect the call stack and finish with output `35`.
-
-`build` and package `run` store incremental data in `.parcel-cache/` beside the executable. The seed loads and parses the import graph on each invocation. Matching source paths and contents, compiler binary, native target, options, linker environment and executable digest allow it to skip semantic checks, code generation and linking. After an edit it checks the program again and reuses unchanged Cranelift functions, including runtime functions. It rebuilds relocations and debug locations for the current program. Explicit native library options (`-L` or `-l`) disable reuse.
-
-Use `-v` or `--verbose` for reuse counts or a fresh build message on stderr. Use `--no-incremental` to bypass the cache, for example after replacing a system linker or library in place. Remove the adjacent cache directory to clear standalone or custom output caches.
 
 These tools accept a source path or use the nearest package.
 
