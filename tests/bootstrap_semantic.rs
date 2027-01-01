@@ -107,8 +107,42 @@ fn compare_bootstrap_semantics() {
             .unwrap()
             .success()
     );
+    // Start the largest import graphs first. Only read-only fixtures can
+    // run alongside the cases that repeatedly rewrite case.parcel.
+    let sources = [
+        "compiler/drivers/check.parcel",
+        "compiler/tests/mir_tests.parcel",
+        "compiler/tests/semantic_tests.parcel",
+        "compiler/drivers/main.parcel",
+        "compiler/drivers/parse.parcel",
+        "compiler/tests/lexer_tests.parcel",
+        "compiler/tests/parser_tests.parcel",
+        "examples/stdlib.parcel",
+        "examples/files_tests.parcel",
+        "examples/system_tests.parcel",
+        "examples/net_tests.parcel",
+    ];
+    let workers = std::thread::available_parallelism()
+        .map_or(1, usize::from)
+        .min(4);
+    let pending = std::sync::Mutex::new(sources.into_iter());
+    let check_sources = || loop {
+        let source = pending.lock().unwrap().next();
+        let Some(source) = source else { break };
+        compare_mir(&exe, Path::new(source), None);
+    };
+    std::thread::scope(|scope| {
+        for _ in 1..workers {
+            scope.spawn(check_sources);
+        }
+        check_cases(&exe, dir.path());
+        check_sources();
+    });
+}
+
+fn check_cases(exe: &Path, dir: &Path) {
     for root in ["examples", "std", "compiler"] {
-        verify_lowering(&exe, Path::new(root));
+        verify_lowering(exe, Path::new(root));
     }
     for name in [
         "closure_tests",
@@ -125,21 +159,21 @@ fn compare_bootstrap_semantics() {
         "errors",
         "tests",
     ] {
-        analyze(&exe, Path::new(&format!("examples/{name}.parcel")), None);
+        analyze(exe, Path::new(&format!("examples/{name}.parcel")), None);
     }
-    let path = dir.path().join("case.parcel");
-    module_cases(&exe, dir.path());
-    ownership_cases(&exe, &path);
-    closure_cases(&exe, &path);
-    ffi_cases(&exe, &path);
-    standard_cases(&exe, &path);
-    specialization_cases(&exe, &path);
+    let path = dir.join("case.parcel");
+    module_cases(exe, dir);
+    ownership_cases(exe, &path);
+    closure_cases(exe, &path);
+    ffi_cases(exe, &path);
+    standard_cases(exe, &path);
+    specialization_cases(exe, &path);
     fs::write(
         &path,
         "declare main() { const n = twice(3) }\ndeclare twice(x:int):int { return x * 2 }",
     )
     .unwrap();
-    analyze(&exe, &path, None);
+    analyze(exe, &path, None);
     for body in [
         "var x:int; if true { x = 1 } else { x = 2 }; const y = x",
         "const x = 1 + 2 * 3; const y = x > 3 && true",
@@ -149,7 +183,7 @@ fn compare_bootstrap_semantics() {
         "const pair = (42, true); const b:boolean = pair.1",
     ] {
         fs::write(&path, format!("declare main() {{ {body} }}")).unwrap();
-        analyze(&exe, &path, None);
+        analyze(exe, &path, None);
     }
     for (source, message) in [
         ("declare main(x:int){}", "expected declare main"),
@@ -228,7 +262,7 @@ fn compare_bootstrap_semantics() {
         ),
     ] {
         fs::write(&path, source).unwrap();
-        analyze(&exe, &path, Some(message));
+        analyze(exe, &path, Some(message));
     }
 }
 
@@ -920,21 +954,6 @@ declare main() { unsafe { const p = c_callback(bad) } }"#,
 }
 
 fn standard_cases(exe: &Path, file: &Path) {
-    for source in [
-        "compiler/drivers/check.parcel",
-        "compiler/drivers/main.parcel",
-        "compiler/drivers/parse.parcel",
-        "compiler/tests/lexer_tests.parcel",
-        "compiler/tests/parser_tests.parcel",
-        "compiler/tests/semantic_tests.parcel",
-        "compiler/tests/mir_tests.parcel",
-        "examples/stdlib.parcel",
-        "examples/files_tests.parcel",
-        "examples/system_tests.parcel",
-        "examples/net_tests.parcel",
-    ] {
-        compare_mir(exe, Path::new(source), None);
-    }
     for (source, expected) in [
         (
             r#"@bake(std.bytes.{from_utf8 as encode})
