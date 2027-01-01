@@ -254,3 +254,27 @@ and D. To audit the originals, run from the artifact root
 (cd raw && sha256sum -c compilers.sha256)
 sha256sum -c compilers.sha256
 ```
+
+## Profiling the compiler
+
+On x86-64 Linux, run the [benchmark](../tools/bootstrap/profile.sh) from
+the workspace root inside `nix develop ./nix` after building the CLI.
+It times a check and an uncached self-build, then verifies that the new
+compiler runs the §27 example and prints `35`. To compare revisions,
+pass both compiler paths as arguments. Keep each compiler beside its
+bridge and use compatible bridge versions. Repeat with the order reversed
+on an idle machine to check for timing variation.
+
+```sh
+bash tools/bootstrap/profile.sh
+target/debug/parcel build compiler/drivers/profile.parcel -o target/profile-compiler
+target/profile-compiler
+PARCEL_SOURCE=examples/ownership.parcel target/profile-compiler
+```
+
+The [phase driver](../compiler/drivers/profile.parcel) requires a built
+Rust seed for the commands above. It defaults to the CLI entry point and
+reports elapsed milliseconds for loading, semantic analysis, MIR lowering,
+ownership verification and cleanup. Use a standalone source with local
+or standard library imports. The driver includes test bodies and stops
+before code generation. It measures one lowering pass per invocation.

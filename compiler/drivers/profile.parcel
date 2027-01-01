@@ -1,0 +1,41 @@
+@bake("../semantic/modules.parcel")
+@bake("../semantic/semantic.parcel")
+@bake("../mir/mir.parcel")
+@bake("../mir/ownership.parcel")
+@bake(std.time)
+@bake(std.io)
+@bake(std.env)
+
+-- Profile one source without linking or consulting the incremental cache.
+declare main() {
+    var file = "compiler/cli/main.parcel"
+    const key = "PARCEL_SOURCE"
+    match env.get(ref key) {
+        case Some(path) { file = path }
+        case None {}
+    }
+    const packages = List<modules.Package>.new()
+    const start = time.monotonic_ms()
+    match modules.load(ref file, ref packages) {
+        case Err(e) { panic(e.message) }
+        case Ok(nodes) {
+            const loaded = time.monotonic_ms()
+            match semantic.check_nodes(nodes) {
+                case Err(e) { panic(e.message) }
+                case Ok(m) {
+                    const checked = time.monotonic_ms()
+                    var graph = mir.lower(ref m)
+                    const lowered = time.monotonic_ms()
+                    match ownership.verify(ref m, ref graph) {
+                        case Some(e) { panic(e.message) }
+                        case None {}
+                    }
+                    const verified = time.monotonic_ms()
+                    mir.cleanup(ref m, ref mut graph)
+                    const done = time.monotonic_ms()
+                    io.println("ms load={loaded - start} semantic={checked - loaded} lower={lowered - checked} ownership={verified - lowered} cleanup={done - verified}")
+                }
+            }
+        }
+    }
+}

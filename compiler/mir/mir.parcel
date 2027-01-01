@@ -89,13 +89,14 @@ declare owned(m:ref semantic.Module, ty:string):boolean {
             }
             continue
         }
-        for i in 0..m.nodes.len() {
-            if family != "" && kind(ref m, i) == "RecordDecl" && m.types.get(i) == family {
+        for idx in 0..m.layouts.len() {
+            const i = m.layouts.get(idx)
+            const n = m.nodes.borrow(i)
+            if family != "" && n.kind == "RecordDecl" && m.types.get(i) == family {
                 const params = semantic.parameters(ref m, i)
                 const args = container.arguments(name.clone(), params.len())
-                const decl = m.nodes.borrow(i)
-                for j in 1..decl.children.len() {
-                    const f = decl.children.get(j)
+                for j in 1..n.children.len() {
+                    const f = n.children.get(j)
                     if kind(ref m, f) != "Member" || m.modes.get(f) == "ref" { continue }
                     if m.modes.get(f) == "mut" { return true }
                     pending.push(container.substitute(m.types.get(f), ref params, ref args))
@@ -103,11 +104,9 @@ declare owned(m:ref semantic.Module, ty:string):boolean {
                 break
             }
             if m.types.get(i) != name { continue }
-            if family != "" && kind(ref m, i) != "Variant" { continue }
-            const n = m.nodes.borrow(i)
+            if family != "" && n.kind != "Variant" { continue }
             const record = n.kind == "RecordDecl"
             const variant = n.kind == "Variant"
-            if !record && !variant && n.kind != "Type" && n.kind != "Array" && n.kind != "Tuple" { continue }
             for j in 0..n.children.len() {
                 const f = n.children.get(j)
                 const tag = kind(ref m, f)

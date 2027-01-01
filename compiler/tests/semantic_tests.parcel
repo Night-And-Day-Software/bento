@@ -187,3 +187,29 @@ declare test "only breaks targeting the outer loop permit fallthrough" {
         case Err(e) { assert_eq(e.message, "missing return on some path") }
     }
 }
+
+declare test "global lookup keeps forward calls and local shadowing distinct" {
+    const module = checked("declare first():int {{ return later() }}\ndeclare later():int {{ return 42 }}\ndeclare main() {{ const later = first(); const value = later }}")
+    var calls = 0
+    var locals = 0
+    for i in 0..module.nodes.len() {
+        const node = module.nodes.borrow(i)
+        if node.kind != "Id" || node.text != "later" || module.targets.get(i) < 0 { continue }
+        const target = module.nodes.borrow(module.targets.get(i))
+        if target.kind == "Function" { calls += 1 }
+        if target.kind == "Const" { locals += 1 }
+    }
+    assert(calls > 0)
+    assert_eq(locals, 2)
+}
+
+declare test "duplicate global declarations report the second definition" {
+    const source = "declare f() {{}}\ndeclare f() {{}}"
+    match semantic.check(ref source) {
+        case Ok(_) { panic("accepted duplicate function") }
+        case Err(e) {
+            assert_eq(e.message, "duplicate declaration 'f'")
+            assert_eq(e.start, 15)
+        }
+    }
+}

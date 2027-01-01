@@ -2,5 +2,5 @@
 set -euo pipefail
 cd "$(dirname "$0")/../.."
 cargo fmt --all -- --check
-shellcheck --severity=warning tools/bootstrap/{lint,cli,from-release,suites}.sh \
+shellcheck --severity=warning tools/bootstrap/{lint,cli,from-release,profile,suites}.sh \
     tools/distribution/*.sh tools/distribution/parcel

@@ -34,21 +34,28 @@ declare temporary(command:ref string, source:ref string, flags:ref List<string>,
         linker.build_package(ref source, ref binary, ref flags, ref packages, optimize, 0)?
         return launch(ref binary)
     }
-    const m = linker.checked(ref source, ref packages)?
+    const program = linker.checked(ref source, ref packages)?
     const file = fs.canonical(ref source)
-    var passed = 0
-    var failed = 0
-    for i in 0..m.nodes.len() {
-        const node = m.nodes.borrow(i)
+    var labels = List<string>.new()
+    var ids = List<string>.new()
+    for i in 0..program.module.nodes.len() {
+        const node = program.module.nodes.borrow(i)
         if node.kind != "Test" || node.file != file { continue }
         var label = "at byte {node.start}"
         if node.children.len() > 1 {
-            const title = m.nodes.borrow(node.children.get(0))
+            const title = program.module.nodes.borrow(node.children.get(0))
             label = title.text.clone()
         }
-        if passed + failed == 0 { linker.compile(m.clone(), ref binary, ref flags, i, optimize)? }
+        labels.push(label)
+        ids.push("{i}")
+    }
+    if ids.len() > 0 { linker.compile(program, ref binary, ref flags, true, optimize)? }
+    var passed = 0
+    var failed = 0
+    for i in 0..ids.len() {
+        const label = labels.get(i)
         var selected = List<string>.new()
-        selected.push("{i}")
+        selected.push(ids.get(i))
         var success = false
         match process.run(ref binary, ref selected) {
             case Ok(code) { success = code == 0 }

@@ -1,3 +1,4 @@
+@bake(std.collections.{Map})
 @bake(ffi)
 @bake(modules)
 @bake(traits)
@@ -15,6 +16,7 @@ pub struct Target {
 pub struct Module {
     pub dispatch:List<Target>
     pub destructors:List<int>
+    pub layouts:List<int>
     pub captures:List<int>
     -- types, targets and modes use node indices. A target of -1 means
     -- there is no source declaration (including built-in operations).
@@ -54,7 +56,8 @@ struct Checker {
     pub types:List<string>
     pub targets:List<int>
     pub modes:List<string>
-    pub symbols:List<Symbol>
+    pub symbols:Map<string,int>
+    pub variants:List<int>
     pub locals:List<Symbol>
     pub ready:List<boolean>
     pub initialized_fields:List<string>
@@ -243,7 +246,7 @@ impl Checker {
             var access = "ref"
             if frame.mutable && mode != "ref" { access = "mut" }
             self.modes.push(access)
-            self.symbols.push(Symbol { name:key; node:id })
+            self.symbols.insert(key, id)
             current = id
         }
         return current
@@ -498,7 +501,12 @@ impl Checker {
         return node.children.get(j)
     }
     declare last(ref self, i:int):int { return self.child(i, self.count(i) - 1) }
-    declare global(ref self, name:string):int { return lookup(ref self.symbols, ref name) }
+    declare global(ref self, name:string):int {
+        match self.symbols.get(ref name) {
+            case Some(node) { return node }
+            case None { return -1 }
+        }
+    }
     declare local(ref self, name:string):int { return lookup(ref self.locals, ref name) }
     declare fail(ref mut self, i:int, message:string) {
         if self.problem >= 0 { return }
@@ -518,7 +526,8 @@ impl Checker {
     }
     declare define(ref mut self, name:string, i:int) {
         if self.global(name.clone()) >= 0 { self.fail(i, "duplicate declaration '{name}'"); return }
-        self.symbols.push(Symbol { name:name; node:i })
+        self.symbols.insert(name, i)
+        if self.kind(i) == "Variant" { self.variants.push(i) }
         self.targets.set(i, i)
     }
     declare bind(ref mut self, name:string, i:int, ty:string, mode:string, initialized:boolean) {
@@ -954,7 +963,7 @@ impl Checker {
     declare shape(ref mut self, i:int, ty:string):string {
         const key = "#{ty}"
         if self.global(key.clone()) < 0 {
-            self.symbols.push(Symbol { name:key; node:i })
+            self.symbols.insert(key, i)
         }
         return self.mark(i, ty)
     }
@@ -1096,11 +1105,11 @@ impl Checker {
     }
     declare variant(ref self, name:string):int {
         var found = -1
-        for i in 0..self.symbols.len() {
-            const entry = self.symbols.borrow(i)
-            if self.kind(entry.node) == "Variant" && self.text(entry.node) == name {
+        for i in 0..self.variants.len() {
+            const entry = self.variants.get(i)
+            if self.text(entry) == name {
                 if found >= 0 { return -1 }
-                found = entry.node
+                found = entry
             }
         }
         return found
@@ -2278,7 +2287,8 @@ pub declare check_nodes(nodes:List<ast.Node>):Result<Module,parser.Diagnostic> {
         types:List<string>.new()
         targets:List<int>.new()
         modes:List<string>.new()
-        symbols:List<Symbol>.new()
+        symbols:Map<string,int>.new()
+        variants:List<int>.new()
         locals:List<Symbol>.new()
         ready:List<boolean>.new()
         initialized_fields:List<string>.new()
@@ -2302,11 +2312,14 @@ pub declare check_nodes(nodes:List<ast.Node>):Result<Module,parser.Diagnostic> {
         return Err(e)
     }
     var destructors = List<int>.new()
+    var layouts = List<int>.new()
     for j in 0..c.nodes.len() {
         const node = c.nodes.borrow(j)
         if node.kind == "Method" && node.text == "drop" { destructors.push(j) }
+        -- Keep source order for MIR ownership queries, including all enum variants.
+        if node.kind == "RecordDecl" || node.kind == "Variant" || node.kind == "Type" || node.kind == "Array" || node.kind == "Tuple" { layouts.push(j) }
     }
-    return Ok(Module { destructors:destructors; dispatch:c.dispatch; captures:c.captures; nodes:c.nodes; types:c.types; targets:c.targets; modes:c.modes })
+    return Ok(Module { layouts:layouts; destructors:destructors; dispatch:c.dispatch; captures:c.captures; nodes:c.nodes; types:c.types; targets:c.targets; modes:c.modes })
 }
 
 -- At a join, intersect parent and child writes at the narrower path.

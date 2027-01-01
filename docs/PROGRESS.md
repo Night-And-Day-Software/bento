@@ -697,3 +697,30 @@
   failed verification.
 - Hosted cache restoration and the optional pinned release download
   remain unverified locally.
+
+## Compiler profiling and verified MIR reuse
+
+- Added [phase and self-build benchmarks](SELF_HOSTING.md#profiling-the-compiler).
+  Indexed global declarations with the standard map and kept locals in
+  scope order. Unqualified variant lookup now scans only registered variants.
+  MIR ownership queries visit layout candidates in their original node order.
+- The Parcel CLI carries checked MIR into cleanup and compilation. It lowers
+  again when a production build removes tests. The test runner collects
+  labels and IDs before moving the module into compilation, avoiding a full
+  clone. The Rust seed already uses hashed global lookup and passes checked
+  MIR to code generation. Language rules and the bridge ABI are unchanged.
+- Three runs per revision of the Rust-built phase driver on the same
+  pre-change CLI source gave median MIR lowering times of 17,199 ms before
+  and 698 ms after. Median semantic analysis went from 31,971 to 30,204 ms.
+  In three interleaved checks per CLI on the updated compiler source,
+  median wall time fell from 17.343 s to 8.129 s.
+  Other checks were running concurrently, so small differences are uncertain.
+- Passed lint, 146 workspace tests, bootstrap source verification, the §27
+  output check, 522 native ownership traces, 207 rejected sequences, cleanup
+  traces, CLI isolation and incremental checks, 122 self-hosted tests in
+  17 suites, and artifact checksums.
+  Added coverage for forward references, local shadowing, duplicate globals,
+  and a source with both a production entry point and failing tests.
+- Open work includes profiling native code generation and excluding unused
+  test literals from the data section. Both the previous and current CLI
+  retain those strings even though production skips test execution.

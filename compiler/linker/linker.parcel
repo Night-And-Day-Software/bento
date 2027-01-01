@@ -66,43 +66,51 @@ pub declare build_package(source:ref string, output:ref string, flags:ref List<s
                 if clif.cache_fresh() { return Ok(true) }
             }
             const m = verify(ref source, semantic.check_nodes(loaded.nodes))?
-            return compile(m, ref output, ref flags, -1, optimize)
+            return compile(m, ref output, ref flags, false, optimize)
         }
     }
 }
 
-pub declare checked(source:ref string, packages:ref List<modules.Package>):Result<semantic.Module,string> {
+pub struct Verified {
+    pub module:semantic.Module
+    pub graph:List<mir.Op>
+}
+
+pub declare checked(source:ref string, packages:ref List<modules.Package>):Result<Verified,string> {
     return verify(ref source, semantic.check_package(ref source, ref packages))
 }
 
-declare verify(source:ref string, outcome:Result<semantic.Module,parser.Diagnostic>):Result<semantic.Module,string> {
+declare verify(source:ref string, outcome:Result<semantic.Module,parser.Diagnostic>):Result<Verified,string> {
     match outcome {
         case Err(e) { return Err(diagnostics.render(ref source, ref e)) }
         case Ok(m) {
             const graph = mir.lower(ref m)
             match ownership.verify(ref m, ref graph) {
                 case Some(e) { return Err(diagnostics.render(ref source, ref e)) }
-                case None { return Ok(m) }
+                case None { return Ok(Verified { module:m; graph:graph }) }
             }
         }
     }
 }
 
-pub declare compile(input:semantic.Module, output:ref string, flags:ref List<string>, selected:int, optimize:boolean):Result<boolean,string> {
-    var m = input
+pub declare compile(input:Verified, output:ref string, flags:ref List<string>, testing:boolean, optimize:boolean):Result<boolean,string> {
+    var m = input.module
+    var graph = input.graph
+    var removed = false
     for i in 0..m.nodes.len() {
         const node = m.nodes.borrow_mut(i)
         if node.kind == "Test" {
-            if selected >= 0 {
+            if testing {
                 node.kind = "Function"
                 node.text = "$test"
                 m.types.set(i, "void")
-            } else { node.kind = "Template" }
+            } else { node.kind = "Template"; removed = true }
         } else {
-            if selected >= 0 && node.kind == "Function" && (node.text == "main" || node.text == "M0$main") { node.text = "original_main" }
+            if testing && node.kind == "Function" && (node.text == "main" || node.text == "M0$main") { node.text = "original_main" }
         }
     }
-    var graph = mir.lower(ref m)
+    -- Test builds keep every verified body. Production may omit test entries.
+    if removed { graph = mir.lower(ref m) }
     mir.cleanup(ref m, ref mut graph)
     const pid = process.id()
     const dir = "{output}.tmp-{pid}"
