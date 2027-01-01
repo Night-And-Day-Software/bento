@@ -1424,7 +1424,11 @@ each projected operation.
 
 The [C interface](../compiler/backend/bridge/parcel_clif.h) accepts native
 signatures and complete textual Cranelift functions. Parcel constructs
-blocks, block parameters, instructions and edges. The bridge uses the
+blocks, block parameters, instructions and edges. For generated bodies,
+`kc_define_native` accepts space-prefixed `fnN` and `gvN` operands with
+module indices and no import declarations. The bridge assigns dense local
+indices in first-use order and retains module indices in external names for
+relocation. `kc_define` continues to accept complete CLIF. The bridge uses the
 Cranelift 0.121.2 reader and verifier, the host calling convention, PIC
 and optional speed optimization. It has no dependency on the Rust Parcel
 compiler. CLIF syntax is version-specific.

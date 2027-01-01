@@ -780,3 +780,10 @@
 - Locations cover whole functions. Precise scope ranges, shadowing,
   references, aggregates, strings, wide integers and other architectures
   remain open. The isolated multi-generation bootstrap was not rerun.
+
+## Native CLIF declarations by first use
+
+- Generated native bodies now pass module IDs to the bridge. It emits only referenced functions and data, assigns dense local indices by first use, and caches parsed prototypes per module. Complete CLIF callers keep the existing interface. Graph traversal is unchanged.
+- Added a regression that shifts module IDs from 0 to 11, checks a Cranelift cache hit, and verifies current function and data relocation targets. It also covers repeated call/address operands and invalid IDs.
+- A synthetic 160-function ring with one call per body took 708 ms with all declarations and 250 ms with local declarations (median process CPU time over three runs per format on the same debug bridge, excluding module setup and linking). End-to-end speedup remains unmeasured.
+- Passed bootstrap lint, all 147 workspace tests, the focused bridge regression, self-hosted CLI build with a verified seed from cornetfish, MVP output `35`, CLI checks, 17 Parcel suites (122 tests), and `git diff --check`. Checked the bridge documentation against the C header and Parcel bindings.
