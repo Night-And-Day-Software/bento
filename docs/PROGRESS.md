@@ -594,3 +594,14 @@
   upgrades, dependency removal and uninstall. Independent multi-generation
   bootstrap and source verification were not rerun for this CI change.
 - Confirm the selected job in Actions. Timing improvements remain unmeasured.
+
+## Parallel native semantic comparisons
+
+- The semantic integration test took 55–69 seconds across the native matrix
+  on PR #3. Schedule the eleven independent MIR comparisons with up to four
+  workers, starting the largest import graphs first. Share the built checker
+  and keep all writes to temporary fixtures sequential.
+- Formatting, the locked seed build, `git diff --check` and two focused runs
+  passed. Locally the original took 65.39 seconds and the final test took
+  27.23 seconds. The original overlapped an intermediate run, so use CI
+  for platform comparisons. Workspace and bootstrap checks started locally.
