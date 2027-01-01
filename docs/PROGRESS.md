@@ -633,3 +633,19 @@
 - Reproduced the installer failure on compiler B when adding a final
   newline. Explicitly bind each trailing token before reading its span.
   A B-built formatter probe passed both missing-newline fixtures.
+
+## CLI compiler diagnostics
+
+- Carried source paths and related ownership spans through the self-hosted
+  checker. Diagnostics show the source line and caret range, including
+  errors in imported modules and at EOF. Kept the comparison drivers'
+  one-line protocol. Added shared codes and help for type mismatches,
+  moved values and conflicting borrows to Parcel and the Rust seed.
+- Passed Cargo formatting, workspace tests, CLI isolation, the focused
+  [diagnostic checks](../tools/bootstrap/diagnostics.sh), ownership traces,
+  ShellCheck, actionlint and diff checks. Source verification and a fresh
+  bootstrap started before incorporating the merged formatter.
+- Excerpts cover the first line of a span. Columns count Unicode scalars,
+  so combining marks and wide characters can affect terminal alignment.
+  Secondary ownership excerpts are self-hosted only. Other errors remain
+  uncoded. The Rust CLI selects codes from existing diagnostic text.

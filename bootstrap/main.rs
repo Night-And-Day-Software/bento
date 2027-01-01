@@ -212,9 +212,26 @@ fn execute(
         let (source, span) = sources.locate(span);
         let file = source.path.display().to_string();
         let location = (file.as_str(), span.start..span.end);
-        let _ = Report::build(ReportKind::Error, location.clone())
+        let message = sources.diagnostic(message);
+        let report = Report::build(ReportKind::Error, location.clone())
             .with_config(Config::default().with_index_type(IndexType::Byte))
-            .with_message(sources.diagnostic(message))
+            .with_message(&message);
+        let report = if message.starts_with("use of moved ") {
+            report
+                .with_code("E0382")
+                .with_help("borrow the value at the earlier use if you need to keep ownership")
+        } else if message.starts_with("conflicting access to borrowed binding") {
+            report
+                .with_code("E0502")
+                .with_help("finish using the earlier reference before this access")
+        } else if message.starts_with("expected ") && message.contains(", found ") {
+            report
+                .with_code("E0301")
+                .with_help("make the expression match the expected type")
+        } else {
+            report
+        };
+        let _ = report
             .with_label(Label::new(location).with_message("here"))
             .finish()
             .eprint((file.as_str(), Source::from(&source.text)));

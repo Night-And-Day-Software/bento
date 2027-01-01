@@ -33,9 +33,21 @@ declare enqueue(queue:ref mut List<int>, op:ref mir.Op) {
 }
 declare problem(m:ref semantic.Module, i:int, message:string):parser.Diagnostic {
     const n = m.nodes.borrow(i)
-    if n.file != "" { return parser.Diagnostic { start:n.start; end:n.end; message:"{n.file}: {message}" } }
-    return parser.Diagnostic { start:n.start; end:n.end; message:message }
+    return parser.diagnostic(n.file.clone(), n.start, n.end, message)
 }
+declare related(m:ref semantic.Module, bad:int, origin:int, code:string, message:string):parser.Diagnostic {
+    var e = problem(ref m, bad, message)
+    e.code = code
+    if origin >= 0 {
+        const n = m.nodes.borrow(origin)
+        if n.file == e.file {
+            e.origin_start = n.start
+            e.origin_end = n.end
+        }
+    }
+    return e
+}
+
 declare moved(g:ref List<mir.Op>, origin:ref mir.Op):int {
     var seen = flags(g.len())
     var queue = List<int>.new()
@@ -101,13 +113,13 @@ declare borrowed(m:ref semantic.Module, g:ref List<mir.Op>, origin:ref mir.Op, l
             const tag = ".{label.text}"
             if state.path == "" {
                 -- A loan on the entire enum can reach any payload.
-                if bad >= 0 { return Some(problem(ref m, bad, "conflicting borrow")) }
+                if bad >= 0 { return Some(related(ref m, bad, origin.site, "E0502", "conflicting borrow")) }
                 transfer(ref m, ref mut queue, ref op, "")
                 if op.other >= 0 { queue.push(State { pc:op.other; holder:h; conflict:bad; path:""; site:state.site }) }
                 continue
             }
             if lifetime.prefix(state.path.clone(), tag.clone()) {
-                if bad >= 0 { return Some(problem(ref m, bad, "conflicting borrow")) }
+                if bad >= 0 { return Some(related(ref m, bad, origin.site, "E0502", "conflicting borrow")) }
                 if op.holder >= 0 {
                     const rest = lifetime.strip(state.path.clone(), tag)
                     queue.push(State { pc:op.next; holder:op.holder; conflict:-1; path:rest; site:op.holder })
@@ -118,7 +130,7 @@ declare borrowed(m:ref semantic.Module, g:ref List<mir.Op>, origin:ref mir.Op, l
             continue
         }
         if op.kind == "Unwrap" && op.site == h {
-            if bad >= 0 { return Some(problem(ref m, bad, "conflicting borrow")) }
+            if bad >= 0 { return Some(related(ref m, bad, origin.site, "E0502", "conflicting borrow")) }
             if lifetime.prefix(state.path.clone(), ".Err") {
                 queue.push(State { pc:op.other; holder:h; conflict:-1; path:state.path.clone(); site:state.site })
             } else {
@@ -130,7 +142,7 @@ declare borrowed(m:ref semantic.Module, g:ref List<mir.Op>, origin:ref mir.Op, l
             continue
         }
         if (op.kind == "Call" || op.kind == "ForeignCall" || op.kind == "Dispatch") && op.site == h {
-            if bad >= 0 { return Some(problem(ref m, bad, "conflicting borrow")) }
+            if bad >= 0 { return Some(related(ref m, bad, origin.site, "E0502", "conflicting borrow")) }
             if op.holder >= 0 {
                 const paths = lifetime.outputs(ref m, ref leaves, h, state.site, state.path.clone())
                 for j in 0..paths.len() { transfer(ref m, ref mut queue, ref op, paths.get(j)) }
@@ -177,7 +189,7 @@ declare borrowed(m:ref semantic.Module, g:ref List<mir.Op>, origin:ref mir.Op, l
                 if !indexed && !lifetime.inside(ref m, op.holder, state.site) { continue }
             }
             if covers || lifetime.prefix(access.clone(), state.path.clone()) {
-                if bad >= 0 { return Some(problem(ref m, bad, "conflicting borrow")) }
+                if bad >= 0 { return Some(related(ref m, bad, origin.site, "E0502", "conflicting borrow")) }
                 var carries = state.path != "" || m.modes.get(h) == ""
                 if op.holder >= 0 {
                     const dest = m.nodes.borrow(op.holder)
@@ -254,7 +266,7 @@ declare analyze(m:ref semantic.Module, g:ref List<mir.Op>, leaves:ref List<lifet
                 if op.path.get(j) == "*" { return Some(problem(ref m, op.site, "cannot move through a runtime index")) }
             }
             const bad = moved(ref g, ref op)
-            if bad >= 0 { return Some(problem(ref m, bad, "use of moved value")) }
+            if bad >= 0 { return Some(related(ref m, bad, op.site, "E0382", "use of moved value")) }
         }
         if loan(ref op) {
             match borrowed(ref m, ref g, ref op, ref leaves, -1) {

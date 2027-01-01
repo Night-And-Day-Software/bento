@@ -7,6 +7,7 @@ on:
       - 'std/**'
       - 'tools/bootstrap/from-release.sh'
       - 'tools/bootstrap/formatter.sh'
+      - 'tools/bootstrap/diagnostics.sh'
       - 'tools/distribution/**'
       - 'Cargo.*'
   push:

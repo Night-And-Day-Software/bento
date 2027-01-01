@@ -10,9 +10,23 @@ pub struct Node {
 }
 
 pub struct Diagnostic {
+    pub code:string
+    pub file:string
+    pub origin_start:int
+    pub origin_end:int
     pub message:string
     pub start:int
     pub end:int
+}
+
+pub declare diagnostic(file:string, start:int, end:int, message:string):Diagnostic {
+    return Diagnostic { code:""; file:file; start:start; end:end; message:message; origin_start:-1; origin_end:-1 }
+}
+
+-- The comparison drivers use a single-line protocol.
+pub declare describe(e:ref Diagnostic):string {
+    if e.file == "" { return e.message.clone() }
+    return "{e.file}: {e.message}"
 }
 
 struct Part {
@@ -712,7 +726,7 @@ declare part(kind:string, start:int, end:int):Part {
 }
 
 declare issue(message:string, i:int):Diagnostic {
-    return Diagnostic { message:message; start:i; end:i + 1 }
+    return diagnostic("", i, i + 1, message)
 }
 
 -- Keep literal text and format specs in the source. Lex embedded expressions
@@ -777,7 +791,7 @@ declare tokenize(source:ref string, base:int, depth:int, parts:ref mut List<Part
     const data = bytes.from_utf8(ref source)
     match lexer.lex(ref source) {
         case Err(problem) {
-            return Err(Diagnostic { message:problem.kind; start:base + problem.start; end:base + problem.end })
+            return Err(diagnostic("", base + problem.start, base + problem.end, problem.kind))
         }
         case Ok(tokens) {
             for i in 0..tokens.len() {
@@ -841,7 +855,7 @@ declare pub parse(source:ref string):Result<List<Node>,Diagnostic> {
     p.module_tree()
     if p.error != "" {
         const bad = p.parts.borrow(p.pos)
-        return Err(Diagnostic { message:p.error; start:bad.start; end:bad.end })
+        return Err(diagnostic("", bad.start, bad.end, p.error))
     }
     return Ok(p.nodes)
 }

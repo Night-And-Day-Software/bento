@@ -1491,6 +1491,16 @@ exit status and inherits linker diagnostics.
 
 The self-hosted CLI supports single-file and package formatting as described in [§24](#24-packages-and-cli).
 
+The CLI reports the failing source path, one-based line and Unicode scalar column, and a half-open byte range. It shows the first affected line and underlines the span, including a caret for an empty span at end of file. Imported modules use their own source locations.
+
+| Code | Meaning | Suggested action |
+|---|---|---|
+| E0301 | Expression type mismatch | Check the expected and actual types. |
+| E0382 | Use after move | Borrow at the earlier use if ownership must be retained. |
+| E0502 | Conflicting borrow | End the earlier reference’s use before the conflicting access. |
+
+The self-hosted CLI also highlights the original move or borrow when it is in the same file. The Rust seed uses Ariadne for its source excerpts. Comparison drivers retain the one-line diagnostic format.
+
 The bootstrap CLI accepts `check`, `build`, `run` and `test` followed by
 a source path. Build defaults to the source stem in the current directory.
 Use `-o path` to choose another destination. Test selection is restricted to
