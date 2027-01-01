@@ -51,6 +51,7 @@ declare main() {
     io.println("Hello, Parcel!")
 }
 PARCEL
+parcel fmt hello.parcel
 parcel check hello.parcel
 parcel run hello.parcel
 parcel build hello.parcel -o hello
@@ -68,8 +69,14 @@ parcel new mathkit --lib
 parcel new hello --entry app/start.parcel
 cd hello
 parcel add mathkit --path ../mathkit
+parcel fmt
+parcel fmt --check
 parcel run
 ```
+
+Use `parcel fmt` to format the entry and sources under `src/` and `tests/`.
+Use `parcel fmt --check` in CI to report files that need formatting without
+writing to them. Both commands accept a single source path.
 
 Each package has a `package.parcel` manifest. The entry point can be any
 `.parcel` file inside the package.

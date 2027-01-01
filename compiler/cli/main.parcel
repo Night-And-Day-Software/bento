@@ -1,3 +1,4 @@
+@bake(formatter)
 @bake("../linker/linker.parcel")
 @bake("../semantic/modules.parcel")
 @bake("../project/commands.parcel")
@@ -167,8 +168,36 @@ declare edit_dependencies(command:ref string, args:ref List<string>):Result<int,
     return Ok(0)
 }
 
+declare format_sources(args:ref List<string>):Result<int,string> {
+    var check = false
+    var source = ""
+    for i in 2..args.len() {
+        const option = args.get(i)
+        if option == "--check" && !check { check = true; continue }
+        const data = bytes.from_utf8(ref option)
+        if source != "" || data.len() == 0 || data.get(0) == 45 { return Err("unexpected option {option}") }
+        source = option
+    }
+    if source != "" { formatter.file(ref source, check)?; return Ok(0) }
+    const base = commands.root()?
+    const unchanged = ""
+    const project = resolve.resolve(ref base, ref unchanged, false)?
+    const files = commands.suites(ref base, ref project.entry)?
+    var failures = 0
+    for i in 0..files.len() {
+        const file = files.get(i)
+        match formatter.file(ref file, check) {
+            case Ok(changed) {}
+            case Err(message) { io.println("{file}: {message}"); failures += 1 }
+        }
+    }
+    if failures > 0 { return Err("{failures} failed files") }
+    return Ok(0)
+}
+
 declare usage() {
     io.println("Usage: parcel <check|build|run|test> [source.parcel] [--release] [-o output] [-L directory] [-l library]")
+    io.println("       parcel fmt [source.parcel] [--check]")
     io.println("       parcel new <path> [--lib] [--entry file.parcel]")
     io.println("       parcel init [--lib] [--entry file.parcel]")
     io.println("       parcel add <name> [--path directory] [--version requirement]")
@@ -190,6 +219,7 @@ declare cli():Result<int,string> {
         return Ok(0)
     }
     const command = args.get(1)
+    if command == "fmt" { return format_sources(ref args) }
     if command == "--version" || command == "-V" { io.println("parcel 0.1.0"); return Ok(0) }
     if command == "new" || command == "init" { return create_package(ref command, ref args) }
     if command == "add" || command == "remove" { return edit_dependencies(ref command, ref args) }

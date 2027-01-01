@@ -1125,13 +1125,15 @@ Both the self-hosted compiler and the Rust seed read this format and write the s
 
 Run `parcel new hello` or `parcel init` to scaffold an application. Add `--lib` to scaffold a library with a public entry module at `src/lib.parcel`, and `--entry path/to/file.parcel` to choose another entry point. Project names are ASCII identifiers. Generated names convert hyphens to underscores. Commit the generated `parcel.lock`. Build artifacts go under `target/dev/`, or `target/release/` with `--release`. Level 0 disables optimization and levels 1–3 select Cranelift speed optimization.
 
-With no source argument, `check`, `build`, `run` and `test` find the nearest manifest from the working directory. `test` runs the entry and every `.parcel` file under `src/` and `tests/`. Explicit source arguments keep the single-file workflow. `clean` removes the two default package executables and their profile caches. Libraries are checked and compiled through importing applications.
+With no source argument, `fmt`, `check`, `build`, `run` and `test` find the nearest manifest from the working directory. `test` runs the entry and every `.parcel` file under `src/` and `tests/`. Explicit source arguments keep the single-file workflow. `clean` removes the two default package executables and their profile caches. Libraries are checked and compiled through importing applications.
 
 Use `parcel add mathkit --path ../mathkit` for a local dependency. The saved path resolves relative to the manifest. Add `--version` to require a compatible version. Use `parcel remove mathkit` to remove it. Both commands edit the manifest in place and keep its comments. The declared name must match the package name. Cycles are errors. Import a direct dependency with `@bake(pkg.mathkit)`.
 
 For `parcel add http --version 1.0`, set `PARCEL_REGISTRY` to a local directory containing unpacked packages such as `http/1.2.0/package.parcel`. Version strings use Cargo-style SemVer requirements. Each dependency keeps its compatible locked version or initially selects the highest matching version. A missing pinned version is an error. Local paths track live sources. No network registry, publishing or content verification is defined.
 
-The installed, self-hosted `parcel` provides `new`, `init`, `add`, `remove`, `clean`, `check`, `build`, `run` and `test`, with `--release`, `-o`, `-L` and `-l`. It locates its standard library through `PARCEL_STDLIB`, which the installer's launcher sets.
+The installed, self-hosted `parcel` provides `new`, `init`, `add`, `remove`, `clean`, `fmt`, `check`, `build`, `run` and `test`, with `--release`, `-o`, `-L` and `-l`. It locates its standard library through `PARCEL_STDLIB`, which the installer's launcher sets.
+
+`parcel fmt [source.parcel] [--check]` normalizes brace indentation, selected operator and delimiter spacing, and trailing whitespace. It preserves line breaks between statements, comments and string contents. Package mode visits the entry and sources under `src/` and `tests/` without updating the lockfile. Check mode reports differences without writing and exits unsuccessfully if any file needs formatting. Both compilers parse the source before formatting and verify changed output before writing.
 
 ### Rust seed tooling
 
@@ -1145,7 +1147,6 @@ Use `-v` or `--verbose` for reuse counts or a fresh build message on stderr. Use
 
 These tools accept a source path or use the nearest package.
 
-- `parcel fmt [source.parcel] [--check]` normalizes brace indentation, selected operator and delimiter spacing, and trailing whitespace. It preserves line breaks between statements, comments and string contents. Package mode visits the entry and sources under `src/` and `tests/`. Check mode reports differences without writing.
 - `parcel doc [source.parcel] [-o api.html]` writes HTML beside the source by default. It lists exported declarations, their public methods and the entry point. Place `---` comment lines immediately above a declaration to document it. Package mode documents the entry file.
 - `parcel emit [source.parcel] --kind ast|hir|mir|clif` prints the loaded syntax tree, resolved functions, checked MIR (default), or verified Cranelift IR before machine code generation. These diagnostic formats are unstable.
 - `parcel bench [source.parcel] --release --iterations 10` builds once and times ten independent program runs by default. It reports mean and minimum elapsed milliseconds including process startup. It discards stdout, inherits stderr and stops on a failed run. Each run repeats any program side effects.
@@ -1162,7 +1163,7 @@ These tools accept a source path or use the nearest package.
 | parcel remove | Remove dependency | yes |
 | parcel clean | Remove artifacts | yes |
 | parcel bench | Run benchmarks | seed only |
-| parcel fmt | Format | seed only |
+| parcel fmt | Format | yes |
 | parcel doc | Generate documentation | seed only |
 | parcel emit | Inspect IR | seed only |
 
@@ -1487,6 +1488,8 @@ link leaves the previous executable in place. The driver reports the host
 exit status and inherits linker diagnostics.
 
 ### Standalone CLI on Linux
+
+The self-hosted CLI supports single-file and package formatting as described in [§24](#24-packages-and-cli).
 
 The bootstrap CLI accepts `check`, `build`, `run` and `test` followed by
 a source path. Build defaults to the source stem in the current directory.

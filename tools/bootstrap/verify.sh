@@ -2,6 +2,7 @@
 # Run from the workspace after building the Rust compiler.
 set -euo pipefail
 compiler=target/debug/parcel
+bash tools/bootstrap/formatter.sh "$compiler"
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
 for suite in examples/{*_tests,tests}.parcel compiler/tests/*.parcel; do
