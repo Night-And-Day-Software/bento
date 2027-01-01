@@ -1,0 +1,373 @@
+-- Reader and editor for package.parcel. bootstrap/package/manifest.rs accepts
+-- the same syntax, so both compilers must change together.
+@bake(std.bytes)
+@bake("../syntax/ast.parcel")
+
+pub struct Pair { pub key:string; pub value:string }
+
+pub struct Dependency {
+    pub name:string
+    pub path:string
+    pub has_path:boolean
+    pub version:string
+    pub has_version:boolean
+    pub start:int
+    pub end:int
+}
+
+-- kind is "string", "number", "boolean" or "table". Profile values
+-- use keys such as "dev.optimization".
+pub struct Value {
+    pub key:string
+    pub kind:string
+    pub text:string
+    pub table:List<Pair>
+}
+
+pub struct Manifest {
+    pub text:string
+    pub name:string
+    pub fields:List<Value>
+    pub dependencies:List<Dependency>
+    pub profiles:List<Value>
+    pub close:int
+    pub dependencies_close:int
+}
+
+-- Quote a string for the manifest.
+pub declare quote(text:ref string):Result<string,string> {
+    const data = bytes.from_utf8(ref text)
+    var out = List<u8>.new()
+    out.push(34)
+    for i in 0..data.len() {
+        const c = data.get(i)
+        var escape:u8 = 0
+        if c == 34 || c == 92 { escape = c }
+        if c == 10 { escape = 110 }
+        if c == 13 { escape = 114 }
+        if c == 9 { escape = 116 }
+        if escape != 0 { out.push(92); out.push(escape) }
+        else {
+            if c < 32 || c == 127 { return Err("unsupported character in {text}") }
+            out.push(c)
+        }
+    }
+    out.push(34)
+    return bytes.to_utf8(ref out)
+}
+
+declare word_byte(c:u8):boolean {
+    return c == 45 || c == 95 || (c >= 48 && c <= 57) || (c >= 65 && c <= 90) || (c >= 97 && c <= 122)
+}
+
+struct Cursor {
+    pub data:List<u8>
+    pub at:int
+}
+
+impl Cursor {
+    pub declare fail(ref self, message:string):string {
+        var line = 1
+        for i in 0..self.at { if self.data.get(i) == 10 { line += 1 } }
+        return "package.parcel:{line}: {message}"
+    }
+    declare peek(ref self, offset:int):u8 {
+        if self.at + offset >= self.data.len() { return 0 }
+        return self.data.get(self.at + offset)
+    }
+    pub declare done(ref self):boolean { return self.at >= self.data.len() }
+    -- Skip blanks and comments. Reports whether a newline or ';' was crossed.
+    pub declare skip(ref mut self):Result<boolean,string> {
+        var separated = false
+        while !self.done() {
+            const c = self.peek(0)
+            if c == 45 && self.peek(1) == 45 && self.peek(2) == 91 {
+                self.at += 3
+                var closed = false
+                while !self.done() {
+                    if self.peek(0) == 93 && self.peek(1) == 45 && self.peek(2) == 45 { self.at += 3; closed = true; break }
+                    if self.peek(0) == 10 { separated = true }
+                    self.at += 1
+                }
+                if !closed { return Err(self.fail("unterminated comment")) }
+                continue
+            }
+            if c == 45 && self.peek(1) == 45 {
+                while !self.done() && self.peek(0) != 10 { self.at += 1 }
+                continue
+            }
+            if c == 10 || c == 59 { separated = true }
+            else { if c != 32 && c != 9 && c != 13 { break } }
+            self.at += 1
+        }
+        return Ok(separated)
+    }
+    pub declare eat(ref mut self, c:u8):boolean {
+        if self.done() || self.peek(0) != c { return false }
+        self.at += 1
+        return true
+    }
+    pub declare expect(ref mut self, c:u8, name:string):Result<boolean,string> {
+        self.skip()?
+        if !self.eat(c) { return Err(self.fail("expected '{name}'")) }
+        return Ok(true)
+    }
+    pub declare word(ref mut self):Result<string,string> {
+        self.skip()?
+        const start = self.at
+        -- A trailing comment is not part of the word.
+        while word_byte(self.peek(0)) && !(self.peek(0) == 45 && self.peek(1) == 45) { self.at += 1 }
+        if self.at == start { return Err(self.fail("expected a name")) }
+        return Ok(ast.slice(ref self.data, start, self.at))
+    }
+    pub declare quoted(ref mut self):Result<string,string> {
+        self.expect(34, "\"")?
+        var out = List<u8>.new()
+        while !self.done() {
+            const c = self.peek(0)
+            self.at += 1
+            if c == 34 { return bytes.to_utf8(ref out) }
+            if c == 10 { break }
+            if c == 92 {
+                const e = self.peek(0)
+                self.at += 1
+                var decoded:u8 = 0
+                if e == 34 || e == 92 { decoded = e }
+                if e == 110 { decoded = 10 }
+                if e == 114 { decoded = 13 }
+                if e == 116 { decoded = 9 }
+                if decoded == 0 { return Err(self.fail("unsupported string escape")) }
+                out.push(decoded)
+            } else { out.push(c) }
+        }
+        return Err(self.fail("unterminated string"))
+    }
+    pub declare value(ref mut self, key:string):Result<Value,string> {
+        self.skip()?
+        var table = List<Pair>.new()
+        if self.peek(0) == 34 {
+            const text = self.quoted()?
+            return Ok(Value { key:key; kind:"string"; text:text; table:table })
+        }
+        if self.eat(123) {
+            loop {
+                self.skip()?
+                if self.eat(125) { break }
+                const name = self.word()?
+                self.expect(61, "=")?
+                const text = self.quoted()?
+                for i in 0..table.len() {
+                    const old = table.borrow(i)
+                    if old.key == name { return Err(self.fail("duplicate key '{name}'")) }
+                }
+                table.push(Pair { key:name; value:text })
+                self.skip()?
+                if !self.eat(44) {
+                    self.expect(125, "}}")?
+                    break
+                }
+            }
+            return Ok(Value { key:key; kind:"table"; text:""; table:table })
+        }
+        const word = self.word()?
+        if word == "true" || word == "false" { return Ok(Value { key:key; kind:"boolean"; text:word; table:table }) }
+        const data = bytes.from_utf8(ref word)
+        var start = 0
+        if data.get(0) == 45 { start = 1 }
+        var number = data.len() > start && data.len() - start <= 18
+        for i in start..data.len() {
+            if data.get(i) < 48 || data.get(i) > 57 { number = false }
+        }
+        if !number { return Err(self.fail("expected a string, number, boolean or {{ ... }}")) }
+        return Ok(Value { key:key; kind:"number"; text:word; table:table })
+    }
+    -- A field or block must end its line, use ';' or close the enclosing block.
+    pub declare end_item(ref mut self):Result<boolean,string> {
+        const separated = self.skip()?
+        if !separated && self.peek(0) != 125 { return Err(self.fail("expected a newline or ';'")) }
+        return Ok(true)
+    }
+}
+
+declare contains(values:ref List<Value>, key:ref string):boolean {
+    for i in 0..values.len() {
+        const v = values.borrow(i)
+        if v.key == key { return true }
+    }
+    return false
+}
+
+declare dependency(value:ref Value, start:int, end:int):Dependency {
+    var out = Dependency { name:value.key.clone(); path:""; has_path:false; version:""; has_version:false; start:start; end:end }
+    if value.kind == "string" {
+        out.version = value.text.clone()
+        out.has_version = true
+    }
+    for i in 0..value.table.len() {
+        const entry = value.table.borrow(i)
+        if entry.key == "path" { out.path = entry.value.clone(); out.has_path = true }
+        if entry.key == "version" { out.version = entry.value.clone(); out.has_version = true }
+    }
+    return out
+}
+
+pub declare parse(text:string):Result<Manifest,string> {
+    var cursor = Cursor { data:bytes.from_utf8(ref text); at:0 }
+    const keyword = cursor.word()?
+    if keyword != "package" { return Err(cursor.fail("expected package \"name\" {{ ... }}")) }
+    const name = cursor.quoted()?
+    cursor.expect(123, "{{")?
+    var fields = List<Value>.new()
+    var dependencies = List<Dependency>.new()
+    var profiles = List<Value>.new()
+    var blocks = List<string>.new()
+    var close = 0
+    var dependencies_close = -1
+    loop {
+        cursor.skip()?
+        const at = cursor.at
+        if cursor.eat(125) { close = at; break }
+        var key = cursor.word()?
+        while cursor.eat(46) {
+            const next = cursor.word()?
+            key = "{key}.{next}"
+        }
+        cursor.skip()?
+        if cursor.eat(61) {
+            if key == "name" { return Err(cursor.fail("the name belongs in the package header")) }
+            const data = bytes.from_utf8(ref key)
+            for i in 0..data.len() { if data.get(i) == 46 { return Err(cursor.fail("expected a block")) } }
+            const value = cursor.value(key.clone())?
+            if contains(ref fields, ref key) { return Err(cursor.fail("duplicate key '{key}'")) }
+            fields.push(value)
+        } else {
+            cursor.expect(123, "{{")?
+            for i in 0..blocks.len() {
+                if blocks.get(i) == key { return Err(cursor.fail("duplicate block '{key}'")) }
+            }
+            blocks.push(key.clone())
+            var entries = List<Value>.new()
+            var spans = List<Dependency>.new()
+            var end = 0
+            loop {
+                cursor.skip()?
+                const start = cursor.at
+                if cursor.eat(125) { end = start; break }
+                const field = cursor.word()?
+                cursor.expect(61, "=")?
+                const value = cursor.value(field.clone())?
+                if contains(ref entries, ref field) { return Err(cursor.fail("duplicate key '{field}'")) }
+                if key == "dependencies" { spans.push(dependency(ref value, start, cursor.at)) }
+                entries.push(value)
+                cursor.end_item()?
+            }
+            if key == "dependencies" {
+                dependencies = spans
+                dependencies_close = end
+            }
+            if key == "profile.dev" || key == "profile.release" {
+                var profile = "dev"
+                if key == "profile.release" { profile = "release" }
+                for i in 0..entries.len() {
+                    var value = entries.get(i)
+                    const field = value.key.clone()
+                    value.key = "{profile}.{field}"
+                    profiles.push(value)
+                }
+            }
+        }
+        cursor.end_item()?
+    }
+    cursor.skip()?
+    if !cursor.done() { return Err(cursor.fail("unexpected text after the package block")) }
+    return Ok(Manifest { text:text; name:name; fields:fields; dependencies:dependencies; profiles:profiles; close:close; dependencies_close:dependencies_close })
+}
+
+declare blank(c:u8):boolean { return c == 32 || c == 9 }
+
+declare append(out:ref mut List<u8>, text:ref string) {
+    const data = bytes.from_utf8(ref text)
+    for i in 0..data.len() { out.push(data.get(i)) }
+}
+
+declare copy(out:ref mut List<u8>, data:ref List<u8>, start:int, end:int) {
+    for i in start..end { out.push(data.get(i)) }
+}
+
+declare finish(out:ref List<u8>):string {
+    return ast.slice(ref out, 0, out.len())
+}
+
+-- Insert indented lines just inside the block that closes at `close`.
+declare insert(text:ref string, close:int, lines:ref List<string>):string {
+    const data = bytes.from_utf8(ref text)
+    var start = close
+    while start > 0 && data.get(start - 1) != 10 { start -= 1 }
+    var margin = List<u8>.new()
+    var at = start
+    while at < close && blank(data.get(at)) { margin.push(data.get(at)); at += 1 }
+    const indent = finish(ref margin)
+    var body = ""
+    for i in 0..lines.len() {
+        const line = lines.get(i)
+        body = "{body}{indent}    {line}\n"
+    }
+    var out = List<u8>.new()
+    if at == close {
+        copy(ref mut out, ref data, 0, start)
+        append(ref mut out, ref body)
+        copy(ref mut out, ref data, start, data.len())
+    } else {
+        var end = close
+        while end > 0 && blank(data.get(end - 1)) { end -= 1 }
+        copy(ref mut out, ref data, 0, end)
+        out.push(10)
+        append(ref mut out, ref body)
+        append(ref mut out, ref indent)
+        copy(ref mut out, ref data, close, data.len())
+    }
+    return finish(ref out)
+}
+
+-- Add a dependency whose value is already written in manifest syntax.
+pub declare add(manifest:ref Manifest, name:ref string, value:ref string):string {
+    var lines = List<string>.new()
+    var close = manifest.dependencies_close
+    if close >= 0 { lines.push("{name} = {value}") }
+    else {
+        close = manifest.close
+        lines.push("dependencies {{")
+        lines.push("    {name} = {value}")
+        lines.push("}}")
+    }
+    return insert(ref manifest.text, close, ref lines)
+}
+
+pub declare remove(manifest:ref Manifest, name:ref string):Option<string> {
+    var start = -1
+    var end = -1
+    for i in 0..manifest.dependencies.len() {
+        const item = manifest.dependencies.borrow(i)
+        if item.name == name { start = item.start; end = item.end }
+    }
+    if start < 0 { return None }
+    const data = bytes.from_utf8(ref manifest.text)
+    var line = start
+    while line > 0 && data.get(line - 1) != 10 { line -= 1 }
+    var alone = true
+    for i in line..start { if !blank(data.get(i)) { alone = false } }
+    var after = end
+    while after < data.len() && (blank(data.get(after)) || data.get(after) == 13 || data.get(after) == 59) { after += 1 }
+    const newline = after < data.len() && data.get(after) == 10
+    var comment = after + 1 < data.len() && data.get(after) == 45 && data.get(after + 1) == 45
+    if comment && after + 2 < data.len() && data.get(after + 2) == 91 { comment = false }
+    if alone && (newline || comment) {
+        start = line
+        while end < data.len() && data.get(end) != 10 { end += 1 }
+        if end < data.len() { end += 1 }
+    } else { end = after }
+    var out = List<u8>.new()
+    copy(ref mut out, ref data, 0, start)
+    copy(ref mut out, ref data, end, data.len())
+    return Some(finish(ref out))
+}

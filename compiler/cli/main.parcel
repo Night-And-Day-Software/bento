@@ -1,0 +1,241 @@
+@bake("../linker/linker.parcel")
+@bake("../semantic/modules.parcel")
+@bake("../project/commands.parcel")
+@bake("../project/resolve.parcel")
+@bake(std.fs)
+@bake(std.io)
+@bake(std.path)
+@bake(std.bytes)
+@bake(std.process)
+
+declare arguments():Result<List<string>,string> {
+    const file = "/proc/self/cmdline"
+    const data = fs.read_bytes(ref file)?
+    var args = List<string>.new()
+    var part = List<u8>.new()
+    for i in 0..data.len() {
+        const byte = data.get(i)
+        if byte == 0 {
+            args.push(bytes.to_utf8(ref part)?)
+            part.clear()
+        } else { part.push(byte) }
+    }
+    return Ok(args)
+}
+
+declare launch(binary:ref string):Result<int,string> {
+    const args = List<string>.new()
+    return process.run(ref binary, ref args)
+}
+
+declare temporary(command:ref string, source:ref string, flags:ref List<string>, packages:ref List<modules.Package>, optimize:boolean, binary:ref string):Result<int,string> {
+    if command == "run" {
+        linker.build_package(ref source, ref binary, ref flags, ref packages, optimize)?
+        return launch(ref binary)
+    }
+    const m = linker.checked(ref source, ref packages)?
+    const file = fs.canonical(ref source)
+    var passed = 0
+    var failed = 0
+    for i in 0..m.nodes.len() {
+        const node = m.nodes.borrow(i)
+        if node.kind != "Test" || node.file != file { continue }
+        var label = "at byte {node.start}"
+        if node.children.len() > 1 {
+            const title = m.nodes.borrow(node.children.get(0))
+            label = title.text.clone()
+        }
+        if passed + failed == 0 { linker.compile(m.clone(), ref binary, ref flags, i, optimize)? }
+        var selected = List<string>.new()
+        selected.push("{i}")
+        var success = false
+        match process.run(ref binary, ref selected) {
+            case Ok(code) { success = code == 0 }
+            case Err(_) {}
+        }
+        if success { passed += 1; io.println("test {label} ... ok") }
+        else { failed += 1; io.println("test {label} ... FAILED") }
+    }
+    io.println("{passed} passed, {failed} failed")
+    if failed > 0 { return Ok(1) }
+    return Ok(0)
+}
+
+-- Run one command over one source file. `output` may be empty.
+declare execute(command:ref string, source:ref string, output:ref string, flags:ref List<string>, packages:ref List<modules.Package>, optimize:boolean):Result<int,string> {
+    if command == "check" { linker.checked(ref source, ref packages)?; return Ok(0) }
+    if command == "build" {
+        var target = output.clone()
+        if target == "" {
+            const name = path.file_name(ref source)
+            const data = bytes.from_utf8(ref name)
+            if path.extension(ref name) != "parcel" { return Err("expected .parcel source") }
+            var stem = List<u8>.new()
+            for j in 0..data.len() - 7 { stem.push(data.get(j)) }
+            target = bytes.to_utf8(ref stem)?
+        }
+        linker.build_package(ref source, ref target, ref flags, ref packages, optimize)?
+        return Ok(0)
+    }
+    if command == "run" && output != "" {
+        linker.build_package(ref source, ref output, ref flags, ref packages, optimize)?
+        return launch(ref output)
+    }
+    const pid = process.id()
+    const dir = ".parcel-{pid}"
+    fs.create_dir(ref dir)?
+    const binary = "{dir}/program"
+    const outcome = temporary(ref command, ref source, ref flags, ref packages, optimize, ref binary)
+    if fs.exists(ref binary) { fs.remove_file(ref binary)? }
+    fs.remove_dir(ref dir)?
+    return outcome
+}
+
+-- Without a source file, work on the nearest package.
+declare package_command(command:ref string, output:ref string, flags:ref List<string>, release:boolean):Result<int,string> {
+    const base = commands.root()?
+    const unchanged = ""
+    const project = resolve.resolve(ref base, ref unchanged, true)?
+    var optimize = project.optimize_dev
+    if release { optimize = project.optimize_release }
+    const entry = project.entry.clone()
+    if command == "test" {
+        const files = commands.suites(ref base, ref entry)?
+        var failures = 0
+        for i in 0..files.len() {
+            const file = files.get(i)
+            const none = ""
+            match execute(ref command, ref file, ref none, ref flags, ref project.packages, optimize) {
+                case Ok(code) { if code != 0 { failures += 1 } }
+                case Err(message) { io.println("{file}: {message}"); failures += 1 }
+            }
+        }
+        if failures > 0 { return Err("{failures} failed files") }
+        return Ok(0)
+    }
+    var target = output.clone()
+    if (command == "build" || command == "run") && target == "" {
+        target = commands.output(ref base, ref project.name, release, true)?
+    }
+    return execute(ref command, ref entry, ref target, ref flags, ref project.packages, optimize)
+}
+
+declare value_after(args:ref List<string>, i:int):Result<string,string> {
+    if i + 1 >= args.len() {
+        const option = args.get(i)
+        return Err("missing argument for {option}")
+    }
+    return Ok(args.get(i + 1))
+}
+
+declare create_package(command:ref string, args:ref List<string>):Result<int,string> {
+    var lib = false
+    var entry = ""
+    var target = ""
+    var i = 2
+    while i < args.len() {
+        const option = args.get(i)
+        if option == "--lib" { lib = true; i += 1; continue }
+        if option == "--entry" && entry == "" { entry = value_after(ref args, i)?; i += 2; continue }
+        if command != "new" || target != "" { return Err("unexpected option {option}") }
+        target = option
+        i += 1
+    }
+    const new = command == "new"
+    if !new { target = "." }
+    if target == "" { return Err("missing package path") }
+    commands.init(ref target, new, lib, ref entry)?
+    return Ok(0)
+}
+
+declare edit_dependencies(command:ref string, args:ref List<string>):Result<int,string> {
+    if args.len() < 3 { return Err("missing dependency name") }
+    const name = args.get(2)
+    var dependency = ""
+    var version = ""
+    var i = 3
+    while i < args.len() {
+        const option = args.get(i)
+        var known = false
+        if command == "add" && option == "--path" && dependency == "" { dependency = value_after(ref args, i)?; known = true }
+        if command == "add" && option == "--version" && version == "" { version = value_after(ref args, i)?; known = true }
+        if !known { return Err("unexpected option {option}") }
+        i += 2
+    }
+    if command == "add" { commands.add(ref name, ref dependency, ref version)? }
+    else { commands.remove(ref name)? }
+    return Ok(0)
+}
+
+declare usage() {
+    io.println("Usage: parcel <check|build|run|test> [source.parcel] [--release] [-o output] [-L directory] [-l library]")
+    io.println("       parcel new <path> [--lib] [--entry file.parcel]")
+    io.println("       parcel init [--lib] [--entry file.parcel]")
+    io.println("       parcel add <name> [--path directory] [--version requirement]")
+    io.println("       parcel remove <name>")
+    io.println("       parcel clean")
+}
+
+declare cli():Result<int,string> {
+    const all = arguments()?
+    var args = List<string>.new()
+    var release = false
+    for i in 0..all.len() {
+        const arg = all.get(i)
+        if arg == "--release" { release = true }
+        else { args.push(arg) }
+    }
+    if args.len() < 2 || args.get(1) == "--help" || args.get(1) == "-h" {
+        usage()
+        return Ok(0)
+    }
+    const command = args.get(1)
+    if command == "--version" || command == "-V" { io.println("parcel 0.1.0"); return Ok(0) }
+    if command == "new" || command == "init" { return create_package(ref command, ref args) }
+    if command == "add" || command == "remove" { return edit_dependencies(ref command, ref args) }
+    if command == "clean" {
+        if args.len() > 2 { return Err("clean takes no arguments") }
+        commands.clean()?
+        return Ok(0)
+    }
+    if command != "check" && command != "build" && command != "run" && command != "test" { return Err("unknown command {command}") }
+    var source = ""
+    var output = ""
+    var flags = List<string>.new()
+    var i = 2
+    while i < args.len() {
+        const option = args.get(i)
+        const data = bytes.from_utf8(ref option)
+        if data.len() > 0 && data.get(0) != 45 && source == "" {
+            source = option
+            i += 1
+            continue
+        }
+        const value = value_after(ref args, i)?
+        if option == "-o" && command == "build" && output == "" { output = value }
+        else {
+            if option != "-L" && option != "-l" { return Err("unexpected option {option}") }
+            flags.push("{option}{value}")
+        }
+        i += 2
+    }
+    if source == "" { return package_command(ref command, ref output, ref flags, release) }
+    var packages = List<modules.Package>.new()
+    const real = fs.canonical(ref source)
+    if real != "" {
+        const base = commands.find(ref real)
+        if base != "" {
+            const unchanged = ""
+            const project = resolve.resolve(ref base, ref unchanged, false)?
+            packages = project.packages.clone()
+        }
+    }
+    return execute(ref command, ref source, ref output, ref flags, ref packages, release)
+}
+
+declare main() {
+    match cli() {
+        case Ok(code) { if code != 0 { process.exit_with(code as i32) } }
+        case Err(message) { io.println(message); process.exit_with(1) }
+    }
+}

@@ -1,0 +1,2 @@
+declare text():string { return "Hello from Parcel" }
+declare pub greeting():string { return text() }

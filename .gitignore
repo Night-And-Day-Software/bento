@@ -1,6 +1,7 @@
 /target/
+/compiler/target/
 /result
 /mvp
 /result-lsp
-/keldro/target/
-.keldro-cache/
+/examples/mvp
+.parcel-cache/

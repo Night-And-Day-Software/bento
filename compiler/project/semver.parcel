@@ -1,0 +1,267 @@
+-- Semantic versions and Cargo-style requirements, matching the `semver` crate
+-- used by the Rust seed.
+@bake(std.bytes)
+@bake("../syntax/ast.parcel")
+
+pub struct Version {
+    pub major:int
+    pub minor:int
+    pub patch:int
+    pub pre:string
+}
+
+-- minor and patch are -1 when the requirement leaves them out.
+struct Comparator {
+    pub op:string
+    pub major:int
+    pub minor:int
+    pub patch:int
+    pub pre:string
+}
+
+pub struct Requirement { pub parts:List<Comparator> }
+
+declare digit(c:u8):boolean { return c >= 48 && c <= 57 }
+
+-- Returns -1 for text that is not a number without leading zeros.
+declare numeral(data:ref List<u8>, start:int, end:int):int {
+    if end <= start || end - start > 18 { return -1 }
+    if end - start > 1 && data.get(start) == 48 { return -1 }
+    var out = 0
+    for i in start..end {
+        const c = data.get(i)
+        if !digit(c) { return -1 }
+        out = out * 10 + (c - 48) as int
+    }
+    return out
+}
+
+-- Dot separated [0-9A-Za-z-] identifiers. Pre-release numbers have no leading zeros.
+declare identifiers(data:ref List<u8>, start:int, end:int, release:boolean):boolean {
+    var from = start
+    for i in start..end + 1 {
+        if i < end && data.get(i) != 46 { continue }
+        if i == from { return false }
+        var numeric = true
+        for j in from..i {
+            const c = data.get(j)
+            if !digit(c) {
+                numeric = false
+                if !(c == 45 || (c >= 65 && c <= 90) || (c >= 97 && c <= 122)) { return false }
+            }
+        }
+        if release && numeric && i - from > 1 && data.get(from) == 48 { return false }
+        from = i + 1
+    }
+    return true
+}
+
+declare find(data:ref List<u8>, start:int, end:int, byte:u8):int {
+    for i in start..end { if data.get(i) == byte { return i } }
+    return end
+}
+
+-- Parses "major[.minor[.patch[-pre][+build]]]". Wildcards end the version.
+declare core(data:ref List<u8>, start:int, end:int):Result<Comparator,string> {
+    const stop = find(ref data, start, end, 43)
+    if stop < end && !identifiers(ref data, stop + 1, end, false) { return Err("invalid build metadata") }
+    const dash = find(ref data, start, stop, 45)
+    var pre = ""
+    if dash < stop {
+        if !identifiers(ref data, dash + 1, stop, true) { return Err("invalid pre-release") }
+        pre = ast.slice(ref data, dash + 1, stop)
+    }
+    var out = Comparator { op:""; major:-1; minor:-1; patch:-1; pre:pre }
+    var from = start
+    var index = 0
+    var wildcard = false
+    while from <= dash {
+        const dot = find(ref data, from, dash, 46)
+        const star = dot - from == 1 && (data.get(from) == 42 || data.get(from) == 120 || data.get(from) == 88)
+        if star && index > 0 { wildcard = true; out.op = "*" }
+        else {
+            const value = numeral(ref data, from, dot)
+            if value < 0 || wildcard || index > 2 { return Err("invalid version number") }
+            if index == 0 { out.major = value }
+            if index == 1 { out.minor = value }
+            if index == 2 { out.patch = value }
+        }
+        index += 1
+        from = dot + 1
+    }
+    if index > 3 || out.major < 0 { return Err("invalid version number") }
+    if (dash < stop || stop < end) && out.patch < 0 { return Err("pre-release needs a full version") }
+    return Ok(out)
+}
+
+pub declare parse(text:ref string):Result<Version,string> {
+    const data = bytes.from_utf8(ref text)
+    match core(ref data, 0, data.len()) {
+        case Ok(v) {
+            if v.patch < 0 || v.op == "*" { return Err("invalid version '{text}'") }
+            return Ok(Version { major:v.major; minor:v.minor; patch:v.patch; pre:v.pre.clone() })
+        }
+        case Err(e) { return Err("invalid version '{text}': {e}") }
+    }
+}
+
+pub declare requirement(text:ref string):Result<Requirement,string> {
+    const data = bytes.from_utf8(ref text)
+    var parts = List<Comparator>.new()
+    var from = 0
+    var count = 0
+    loop {
+        var end = find(ref data, from, data.len(), 44)
+        const next = end + 1
+        var start = from
+        while start < end && data.get(start) == 32 { start += 1 }
+        while end > start && data.get(end - 1) == 32 { end -= 1 }
+        count += 1
+        if end - start == 1 && (data.get(start) == 42 || data.get(start) == 120 || data.get(start) == 88) {
+            if count > 1 || next <= data.len() { return Err("invalid version requirement '{text}'") }
+            break
+        }
+        var op = ""
+        if start < end {
+            const c = data.get(start)
+            if c == 61 { op = "=" }
+            if c == 62 { op = ">" }
+            if c == 60 { op = "<" }
+            if c == 126 { op = "~" }
+            if c == 94 { op = "^" }
+            if op != "" { start += 1 }
+            if (op == ">" || op == "<") && start < end && data.get(start) == 61 {
+                if op == ">" { op = ">=" } else { op = "<=" }
+                start += 1
+            }
+        }
+        while start < end && data.get(start) == 32 { start += 1 }
+        match core(ref data, start, end) {
+            case Ok(value) {
+                var part = value
+                if op != "" { part.op = op }
+                if part.op == "" { part.op = "^" }
+                parts.push(part)
+            }
+            case Err(e) { return Err("invalid version requirement '{text}': {e}") }
+        }
+        if next > data.len() { break }
+        from = next
+    }
+    return Ok(Requirement { parts:parts })
+}
+
+-- Numeric identifiers sort before text. A release sorts after its pre-releases.
+declare compare_pre(a:ref string, b:ref string):int {
+    if a == b { return 0 }
+    if a == "" { return 1 }
+    if b == "" { return -1 }
+    const x = bytes.from_utf8(ref a)
+    const y = bytes.from_utf8(ref b)
+    var i = 0
+    var j = 0
+    loop {
+        if i >= x.len() { return -1 }
+        if j >= y.len() { return 1 }
+        const m = find(ref x, i, x.len(), 46)
+        const n = find(ref y, j, y.len(), 46)
+        var xn = true
+        var yn = true
+        for k in i..m { if !digit(x.get(k)) { xn = false } }
+        for k in j..n { if !digit(y.get(k)) { yn = false } }
+        if xn && !yn { return -1 }
+        if yn && !xn { return 1 }
+        if xn && m - i != n - j {
+            if m - i < n - j { return -1 }
+            return 1
+        }
+        var k = 0
+        while i + k < m && j + k < n {
+            if x.get(i + k) < y.get(j + k) { return -1 }
+            if x.get(i + k) > y.get(j + k) { return 1 }
+            k += 1
+        }
+        if m - i < n - j { return -1 }
+        if m - i > n - j { return 1 }
+        i = m + 1
+        j = n + 1
+    }
+}
+
+declare compare_number(a:int, b:int):int {
+    if a < b { return -1 }
+    if a > b { return 1 }
+    return 0
+}
+
+pub declare compare(a:ref Version, b:ref Version):int {
+    var order = compare_number(a.major, b.major)
+    if order == 0 { order = compare_number(a.minor, b.minor) }
+    if order == 0 { order = compare_number(a.patch, b.patch) }
+    if order == 0 { order = compare_pre(ref a.pre, ref b.pre) }
+    return order
+}
+
+declare exact(c:ref Comparator, v:ref Version):boolean {
+    if v.major != c.major { return false }
+    if c.minor >= 0 && v.minor != c.minor { return false }
+    if c.patch >= 0 && v.patch != c.patch { return false }
+    return v.pre == c.pre
+}
+
+-- direction is 1 for greater and -1 for less.
+declare beyond(c:ref Comparator, v:ref Version, direction:int):boolean {
+    if v.major != c.major { return compare_number(v.major, c.major) == direction }
+    if c.minor < 0 { return false }
+    if v.minor != c.minor { return compare_number(v.minor, c.minor) == direction }
+    if c.patch < 0 { return false }
+    if v.patch != c.patch { return compare_number(v.patch, c.patch) == direction }
+    return compare_pre(ref v.pre, ref c.pre) == direction
+}
+
+declare tilde(c:ref Comparator, v:ref Version):boolean {
+    if v.major != c.major { return false }
+    if c.minor >= 0 && v.minor != c.minor { return false }
+    if c.patch >= 0 && v.patch != c.patch { return v.patch > c.patch }
+    return compare_pre(ref v.pre, ref c.pre) >= 0
+}
+
+declare caret(c:ref Comparator, v:ref Version):boolean {
+    if v.major != c.major { return false }
+    if c.minor < 0 { return true }
+    if c.patch < 0 {
+        if c.major > 0 { return v.minor >= c.minor }
+        return v.minor == c.minor
+    }
+    if c.major > 0 {
+        if v.minor != c.minor { return v.minor > c.minor }
+        if v.patch != c.patch { return v.patch > c.patch }
+    } else {
+        if c.minor > 0 {
+            if v.minor != c.minor { return false }
+            if v.patch != c.patch { return v.patch > c.patch }
+        } else { if v.minor != c.minor || v.patch != c.patch { return false } }
+    }
+    return compare_pre(ref v.pre, ref c.pre) >= 0
+}
+
+declare satisfies(c:ref Comparator, v:ref Version):boolean {
+    if c.op == "=" || c.op == "*" { return exact(ref c, ref v) }
+    if c.op == ">" { return beyond(ref c, ref v, 1) }
+    if c.op == ">=" { return exact(ref c, ref v) || beyond(ref c, ref v, 1) }
+    if c.op == "<" { return beyond(ref c, ref v, -1) }
+    if c.op == "<=" { return exact(ref c, ref v) || beyond(ref c, ref v, -1) }
+    if c.op == "~" { return tilde(ref c, ref v) }
+    return caret(ref c, ref v)
+}
+
+pub declare matches(wanted:ref Requirement, v:ref Version):boolean {
+    var named = v.pre == ""
+    for i in 0..wanted.parts.len() {
+        const c = wanted.parts.borrow(i)
+        if !satisfies(ref c, ref v) { return false }
+        -- Pre-releases only match when a requirement names one for the same version.
+        if c.major == v.major && c.minor == v.minor && c.patch == v.patch && c.pre != "" { named = true }
+    }
+    return named
+}

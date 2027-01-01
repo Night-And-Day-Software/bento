@@ -1,0 +1,17 @@
+{
+  "name": "Parcel Manifest",
+  "scopeName": "source.parcel-manifest",
+  "patterns": [
+    {"name": "comment.block.parcel-manifest", "begin": "--\\[", "end": "\\]--"},
+    {"name": "comment.line.double-dash.parcel-manifest", "match": "--.*$"},
+    {
+      "name": "string.quoted.double.parcel-manifest",
+      "begin": "\"", "end": "\"|$",
+      "patterns": [{"name": "constant.character.escape.parcel-manifest", "match": "\\\\."}]
+    },
+    {"name": "keyword.control.parcel-manifest", "match": "\\b(package|dependencies|profile)\\b"},
+    {"name": "constant.language.boolean.parcel-manifest", "match": "\\b(true|false)\\b"},
+    {"name": "constant.numeric.parcel-manifest", "match": "\\b[0-9]+(?:\\.[0-9]+)?\\b"},
+    {"name": "variable.other.parcel-manifest", "match": "\\b[A-Za-z_][\\w-]*"}
+  ]
+}

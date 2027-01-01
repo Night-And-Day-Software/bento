@@ -1,0 +1,18 @@
+@bake("../linker/linker.parcel")
+@bake(std.io)
+@bake(std.process)
+
+declare main() {
+    const source = linker.setting("PARCEL_SOURCE", "")
+    const output = linker.setting("PARCEL_OUTPUT", "")
+    const bridge = linker.setting("PARCEL_BRIDGE", "")
+    var flags = List<string>.new()
+    if bridge != "" {
+        flags.push("-L{bridge}")
+        flags.push("-lparcel_clif")
+    }
+    match linker.build(ref source, ref output, ref flags) {
+        case Ok(_) {}
+        case Err(e) { io.println(e); process.exit_with(1) }
+    }
+}

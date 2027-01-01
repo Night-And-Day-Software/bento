@@ -1,0 +1,7 @@
+-- The self-hosted compiler as a Parcel package. To build it from this
+-- directory: parcel build -L ../target/debug -l parcel_clif
+package "parcel" {
+    version = "0.1.0"
+    edition = "2026"
+    entry = "cli/main.parcel"
+}

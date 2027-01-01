@@ -1,0 +1,283 @@
+-- Package commands: new, init, add, remove, clean and source discovery.
+@bake(std.fs)
+@bake(std.path)
+@bake(std.env)
+@bake(std.bytes)
+@bake("manifest.parcel")
+@bake("resolve.parcel")
+@bake("../syntax/ast.parcel")
+
+-- The nearest directory at or above `start` that holds a manifest, or "".
+pub declare find(start:ref string):string {
+    var dir = start.clone()
+    while dir != "" {
+        const file = resolve.child(ref dir, "package.parcel")
+        if fs.kind(ref file) == 1 { return dir }
+        const parent = path.parent(ref dir)
+        if parent == dir { break }
+        dir = parent
+    }
+    return ""
+}
+
+pub declare root():Result<string,string> {
+    const current = env.current_dir()?
+    const found = find(ref current)
+    if found == "" { return Err("no package.parcel found in this directory or its parents") }
+    return Ok(found)
+}
+
+declare split(text:ref string):List<string> {
+    const data = bytes.from_utf8(ref text)
+    var out = List<string>.new()
+    var start = 0
+    for i in 0..data.len() + 1 {
+        if i < data.len() && data.get(i) != 47 { continue }
+        const part = ast.slice(ref data, start, i)
+        if part != "" && part != "." { out.push(part) }
+        start = i + 1
+    }
+    return out
+}
+
+-- A package entry chosen by the user, as a normalized relative path.
+declare entry_path(entry:ref string):Result<string,string> {
+    if path.is_absolute(ref entry) { return Err("the entry must be a relative path inside the package") }
+    const parts = split(ref entry)
+    var out = ""
+    for i in 0..parts.len() {
+        const part = parts.get(i)
+        if part == ".." { return Err("the entry must be a relative path inside the package") }
+        if out == "" { out = part }
+        else { out = "{out}/{part}" }
+    }
+    if !resolve.is_source(ref out) { return Err("expected a .parcel source file as the entry, not '{entry}'") }
+    return Ok(out)
+}
+
+-- Create each missing directory below `base`, refusing symlinks.
+declare make_dirs(base:ref string, relative:ref string):Result<boolean,string> {
+    const parts = split(ref relative)
+    var dir = base.clone()
+    for i in 0..parts.len() {
+        const part = parts.get(i)
+        dir = path.join(ref dir, ref part)
+        if fs.is_symlink(ref dir) { return Err("refusing symlink {dir}") }
+        if fs.kind(ref dir) == 0 { fs.create_dir(ref dir)? }
+    }
+    return Ok(true)
+}
+
+declare create_new(file:ref string, text:ref string):Result<boolean,string> {
+    if fs.is_symlink(ref file) || fs.kind(ref file) != 0 { return Err("refusing to overwrite {file}") }
+    fs.write(ref file, ref text)?
+    return Ok(true)
+}
+
+declare dashes(name:ref string):string {
+    const data = bytes.from_utf8(ref name)
+    var out = List<u8>.new()
+    for i in 0..data.len() {
+        var c = data.get(i)
+        if c == 45 { c = 95 }
+        out.push(c)
+    }
+    return ast.slice(ref out, 0, out.len())
+}
+
+-- `new` creates `dir`. `entry` is empty for the default entry point.
+pub declare init(dir:ref string, new:boolean, lib:boolean, entry:ref string):Result<boolean,string> {
+    var chosen = entry.clone()
+    if chosen == "" {
+        if lib { chosen = "src/lib.parcel" }
+        else { chosen = "src/main.parcel" }
+    }
+    const source_path = entry_path(ref chosen)?
+    if new { fs.create_dir(ref dir)? }
+    const base = fs.canonical(ref dir)
+    if base == "" { return Err("cannot read {dir}") }
+    const leaf = path.file_name(ref base)
+    const name = dashes(ref leaf)
+    resolve.valid(ref name)?
+    const manifest_file = resolve.child(ref base, "package.parcel")
+    const lock = resolve.child(ref base, "parcel.lock")
+    if fs.kind(ref manifest_file) != 0 || fs.kind(ref lock) != 0 { return Err("project already exists") }
+    const src = "src"
+    const tests = "tests"
+    make_dirs(ref base, ref src)?
+    make_dirs(ref base, ref tests)?
+    const parent = path.parent(ref source_path)
+    make_dirs(ref base, ref parent)?
+    const source = path.join(ref base, ref source_path)
+    if fs.is_symlink(ref source) || fs.kind(ref source) == 0 {
+        var text = "@bake(std.io)\ndeclare main() {{ io.println(\"Hello, Parcel!\") }}\n"
+        if lib { text = "declare pub answer():int {{ return 42 }}\n" }
+        create_new(ref source, ref text)?
+    }
+    const quoted = manifest.quote(ref source_path)?
+    const text = "package \"{name}\" {{\n    version = \"0.1.0\"\n    edition = \"2026\"\n    entry = {quoted}\n}}\n"
+    create_new(ref manifest_file, ref text)?
+    const ignore = resolve.child(ref base, ".gitignore")
+    if fs.kind(ref ignore) == 0 {
+        const ignored = "/target/\n"
+        create_new(ref ignore, ref ignored)?
+    }
+    const unchanged = ""
+    resolve.resolve(ref base, ref unchanged, true)?
+    return Ok(true)
+}
+
+-- `dependency` and `version` are empty when not supplied.
+pub declare add(name:ref string, dependency:ref string, version:ref string):Result<boolean,string> {
+    const base = root()?
+    const parsed = resolve.read(ref base)?
+    resolve.valid(ref name)?
+    for i in 0..parsed.dependencies.len() {
+        const old = parsed.dependencies.borrow(i)
+        if old.name == name { return Err("dependency already exists") }
+    }
+    var spec = ""
+    if dependency != "" {
+        const current = env.current_dir()?
+        var target = path.join(ref current, ref dependency)
+        if resolve.within(ref target, ref base) {
+            const data = bytes.from_utf8(ref target)
+            const head = bytes.from_utf8(ref base)
+            target = ast.slice(ref data, head.len() + 1, data.len())
+        }
+        const quoted = manifest.quote(ref target)?
+        spec = "{{ path = {quoted} }}"
+        if version != "" {
+            const wanted = manifest.quote(ref version)?
+            spec = "{{ path = {quoted}, version = {wanted} }}"
+        }
+    } else {
+        var wanted = version.clone()
+        if wanted == "" { wanted = "*" }
+        spec = manifest.quote(ref wanted)?
+    }
+    const edited = manifest.add(ref parsed, ref name, ref spec)
+    resolve.resolve(ref base, ref edited, true)?
+    return Ok(true)
+}
+
+pub declare remove(name:ref string):Result<boolean,string> {
+    const base = root()?
+    const parsed = resolve.read(ref base)?
+    match manifest.remove(ref parsed, ref name) {
+        case Some(edited) { resolve.resolve(ref base, ref edited, true)? }
+        case None { return Err("unknown dependency '{name}'") }
+    }
+    return Ok(true)
+}
+
+-- The default executable of a package, refusing symlinked build directories.
+pub declare output(base:ref string, name:ref string, release:boolean, create:boolean):Result<string,string> {
+    resolve.valid(ref name)?
+    var parts = List<string>.new()
+    parts.push("target")
+    if release { parts.push("release") }
+    else { parts.push("dev") }
+    var dir = base.clone()
+    for i in 0..parts.len() {
+        const part = parts.get(i)
+        dir = path.join(ref dir, ref part)
+        if fs.is_symlink(ref dir) { return Err("refusing symlink {dir}") }
+        if create && fs.kind(ref dir) == 0 { fs.create_dir(ref dir)? }
+    }
+    const file = path.join(ref dir, ref name)
+    if fs.is_symlink(ref file) { return Err("refusing symlink {file}") }
+    return Ok(file)
+}
+
+-- Directory entries include "." and "..", which recursive walks must skip.
+declare children(dir:ref string):List<string> {
+    const entries = fs.entries(ref dir)
+    var out = List<string>.new()
+    for i in 0..entries.len() {
+        const leaf = entries.get(i)
+        if leaf != "." && leaf != ".." { out.push(leaf) }
+    }
+    return out
+}
+
+declare remove_tree(file:ref string):Result<boolean,string> {
+    if !fs.is_symlink(ref file) && fs.kind(ref file) == 2 {
+        const entries = children(ref file)
+        for i in 0..entries.len() {
+            const leaf = entries.get(i)
+            const child = path.join(ref file, ref leaf)
+            remove_tree(ref child)?
+        }
+        fs.remove_dir(ref file)?
+    } else { fs.remove_file(ref file)? }
+    return Ok(true)
+}
+
+pub declare clean():Result<boolean,string> {
+    const base = root()?
+    const parsed = resolve.read(ref base)?
+    for i in 0..2 {
+        const release = i == 1
+        const file = output(ref base, ref parsed.name, release, false)?
+        const dir = path.parent(ref file)
+        const cache = resolve.child(ref dir, ".parcel-cache")
+        if !fs.is_symlink(ref cache) && fs.kind(ref cache) == 2 { remove_tree(ref cache)? }
+        if fs.kind(ref file) == 1 { fs.remove_file(ref file)? }
+    }
+    return Ok(true)
+}
+
+-- Component order, so `a/b` sorts before `a-c` like Rust paths.
+declare precedes(a:ref string, b:ref string):boolean {
+    const x = bytes.from_utf8(ref a)
+    const y = bytes.from_utf8(ref b)
+    var i = 0
+    while i < x.len() && i < y.len() {
+        var c = x.get(i)
+        var d = y.get(i)
+        if c != d {
+            if c == 47 { c = 0 }
+            if d == 47 { d = 0 }
+            return c < d
+        }
+        i += 1
+    }
+    return x.len() < y.len()
+}
+
+declare collect(dir:ref string, files:ref mut List<string>):Result<boolean,string> {
+    if fs.is_symlink(ref dir) || fs.kind(ref dir) != 2 { return Ok(false) }
+    const entries = children(ref dir)
+    for i in 0..entries.len() {
+        const leaf = entries.get(i)
+        const child = path.join(ref dir, ref leaf)
+        if fs.is_symlink(ref child) { continue }
+        if fs.kind(ref child) == 2 { collect(ref child, ref mut files)?; continue }
+        if fs.kind(ref child) == 1 && resolve.is_source(ref child) { files.push(child.clone()) }
+    }
+    return Ok(true)
+}
+
+-- The entry and every source under src/ and tests/, sorted and unique.
+pub declare suites(base:ref string, entry:ref string):Result<List<string>,string> {
+    var found = List<string>.new()
+    found.push(entry.clone())
+    const src = resolve.child(ref base, "src")
+    const tests = resolve.child(ref base, "tests")
+    collect(ref src, ref mut found)?
+    collect(ref tests, ref mut found)?
+    var sorted = List<string>.new()
+    var last = ""
+    while sorted.len() < found.len() {
+        var best = ""
+        for i in 0..found.len() {
+            const file = found.get(i)
+            if (last == "" || precedes(ref last, ref file)) && (best == "" || precedes(ref file, ref best)) { best = file.clone() }
+        }
+        if best == "" { break }
+        sorted.push(best.clone())
+        last = best
+    }
+    return Ok(sorted)
+}
