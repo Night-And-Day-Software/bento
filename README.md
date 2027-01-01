@@ -4,6 +4,45 @@ Parcel is an experimental systems programming language with ownership and
 borrowing. Its compiler is self-hosting: the compiler written in Parcel
 rebuilds itself byte for byte on x86-64 Linux. Source files use `.parcel`.
 
+## NixOS and Home Manager
+
+On x86-64 Linux, `parcel` and `default` install the self-hosted compiler.
+The package includes the Cranelift bridge and standard library, and supplies
+the C toolchain and runtime paths automatically. You can try it without
+installing anything into your profile.
+
+```sh
+nix run 'github:Night-And-Day-Software/bento?dir=nix' -- --version
+```
+
+Add this input to your dotfiles flake.
+
+```nix
+inputs.parcel.url = "github:Night-And-Day-Software/bento?dir=nix";
+```
+
+For Home Manager, pass `extraSpecialArgs = { inherit inputs; };` to your
+Home Manager configuration and add the packages in a module.
+
+```nix
+{ inputs, pkgs, ... }:
+let
+  tools = inputs.parcel.packages.${pkgs.stdenv.hostPlatform.system};
+in {
+  home.packages = [ tools.parcel tools.parcel-lsp ];
+}
+```
+
+For a system-wide installation, pass `specialArgs = { inherit inputs; };`
+to `nixosSystem` and use `environment.systemPackages` in the module instead.
+The LSP is optional. Run `nix flake update parcel` to update the pin, then
+rebuild your configuration.
+
+The first build compiles the Rust seed, uses it to build compiler A and
+installs the compiler B built by A. The seed is available separately as
+`parcel-bootstrap`. Choose one compiler per profile because both provide
+`bin/parcel`. On aarch64 Linux and Darwin the default remains the Rust seed.
+
 ## Install on Linux x86-64
 
 The GitHub package targets Ubuntu 22.04 and newer compatible glibc
@@ -11,7 +50,7 @@ systems. You need Bash and a C compiler with development headers. On
 Ubuntu or Debian, install the toolchain with `sudo apt install build-essential`.
 You can use Parcel without Rust, Cargo or Nix.
 
-This repository is private. Sign in with a GitHub account that has access.
+Sign in with GitHub to download an Actions artifact.
 If you have the GitHub CLI, run `gh auth login` first, then run
 
 ```bash

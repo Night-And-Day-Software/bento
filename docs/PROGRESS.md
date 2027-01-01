@@ -649,3 +649,14 @@
   so combining marks and wide characters can affect terminal alignment.
   Secondary ownership excerpts are self-hosted only. Other errors remain
   uncoded. The Rust CLI selects codes from existing diagnostic text.
+
+## Self-hosted Parcel in Nix profiles
+
+- feature/parcel-nix starts at c0e6d91. The x86_64-linux default and
+  parcel package build compiler B through compiler A. The wrapper locates
+  the compiler toolchain, bundled standard library, native runtime and
+  Cranelift bridge. Exposed parcel-bootstrap alongside parcel-lsp and
+  retained the Rust default for the two aarch64 systems.
+- nix flake check ./nix --all-systems --no-build passed. Added an installed
+  compiler check with an empty environment. Full builds, the consumer flake
+  and the bootstrap comparison are pending.

@@ -17,7 +17,9 @@
         };
       });
 
-      packages = eachSystem (pkgs: {
+      packages = eachSystem (pkgs: let
+        supportsSelfHosting = pkgs.stdenv.hostPlatform.system == "x86_64-linux";
+      in rec {
         parcel-lsp = pkgs.rustPlatform.buildRustPackage {
           pname = "parcel-lsp";
           version = "0.1.0";
@@ -34,7 +36,10 @@
           buildType = "debug";
         };
 
-        default = pkgs.rustPlatform.buildRustPackage {
+        default = parcel;
+        parcel = if supportsSelfHosting then pkgs.callPackage ./self-hosted.nix { seed = parcel-bootstrap; } else parcel-bootstrap;
+
+        parcel-bootstrap = pkgs.rustPlatform.buildRustPackage {
           pname = "parcel";
           version = "0.1.0";
           src = pkgs.lib.fileset.toSource {
@@ -46,8 +51,13 @@
           cargoLock.lockFile = ../Cargo.lock;
           buildType = "debug";
           nativeBuildInputs = [ pkgs.makeWrapper ];
+          cargoBuildFlags = pkgs.lib.optionals supportsSelfHosting [ "--workspace" "--features" "parcel-clif/portable" ];
+          meta.mainProgram = "parcel";
           postInstall = ''
             wrapProgram "$out/bin/parcel" --set-default CC "${pkgs.stdenv.cc}/bin/cc"
+            ${pkgs.lib.optionalString supportsSelfHosting ''
+              install -Dm755 target/*/debug/libparcel_clif.so "$out/lib/libparcel_clif.so"
+            ''}
           '';
         };
       });
