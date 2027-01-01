@@ -28,7 +28,6 @@ struct Body {
     pub slots:string
     pub next_slot:int
     pub nodes:List<int>
-    pub globals:List<int>
 }
 impl Body {
     declare pub storage(ref mut self, words:int):int {
@@ -173,13 +172,6 @@ impl Body {
     }
     -- A frame only needs storage for nodes used in this body. Module-wide
     -- indices can otherwise consume the host stack in a few recursive calls.
-    declare pub constant(ref mut self, node:int):int {
-        for j in 0..self.globals.len() {
-            if self.globals.get(j) == node { return j + 4 }
-        }
-        self.globals.push(node)
-        return self.globals.len() + 3
-    }
     declare pub offset(ref mut self, node:int):int {
         for j in 0..self.nodes.len() {
             if self.nodes.get(j) == node { return j * 8 }
@@ -377,10 +369,10 @@ declare external(m:ref semantic.Module, site:int):Result<string,string> {
 }
 
 -- Convert C register values to internal slots and back at callback boundaries.
-declare wrapper(m:ref semantic.Module, site:int, callee:int, imports:ref string):Result<string,string> {
+declare wrapper(m:ref semantic.Module, site:int, callee:int):Result<string,string> {
     const sig = external(ref m, site)?
     const decl = m.nodes.borrow(site)
-    var body = Body { varcode:""; serial:0; slots:""; next_slot:1; nodes:List<int>.new(); globals:List<int>.new(); chunks:List<string>.new(); lines:0; recursive:List<Recursive>.new() }
+    var body = Body { varcode:""; serial:0; slots:""; next_slot:1; nodes:List<int>.new(); chunks:List<string>.new(); lines:0; recursive:List<Recursive>.new() }
     var params = ""
     for j in 1..decl.children.len() {
         const arg = decl.children.get(j)
@@ -422,7 +414,7 @@ declare wrapper(m:ref semantic.Module, site:int, callee:int, imports:ref string)
         else { if width < 64 { v = body.value("ireduce.i{width} v{v}") } }
         body.line(" return v{v}")
     }
-    return Ok("function %callback{sig} {{{imports}{body.finish()}}}")
+    return Ok("function %callback{sig} {{\n{body.finish()}}}")
 }
 
 declare runtime_import(name:string, sig:string):int {
@@ -733,11 +725,11 @@ declare copy_value(m:ref semantic.Module, body:ref mut Body, src:int, ty:string,
     return Ok(dst)
 }
 
-declare lower(debug_handle:int, m:ref semantic.Module, graph:ref List<mir.Op>, entry:int, seen:ref mut mir.Visits, imports:ref string, ids:ref List<int>, data_ids:ref List<int>, recursive:ref List<Recursive>):Result<string,string> {
+declare lower(debug_handle:int, m:ref semantic.Module, graph:ref List<mir.Op>, entry:int, seen:ref mut mir.Visits, ids:ref List<int>, data_ids:ref List<int>, recursive:ref List<Recursive>):Result<string,string> {
     const start = graph.borrow(entry)
     const f = m.nodes.borrow(start.site)
     const sig = signature(ref m, start.site)?
-    var body = Body { varcode:""; serial:0; slots:""; next_slot:1; nodes:List<int>.new(); globals:List<int>.new(); chunks:List<string>.new(); lines:0; recursive:List<Recursive>.new() }
+    var body = Body { varcode:""; serial:0; slots:""; next_slot:1; nodes:List<int>.new(); chunks:List<string>.new(); lines:0; recursive:List<Recursive>.new() }
     body.recursive = recursive.clone()
     const output = callable.output(ref m, start.site)
     const aggregate = output != "void" && !scalar(output.clone()) && m.modes.get(start.site) == "" && (f.kind != "Closure" || f.mode == "")
@@ -967,7 +959,7 @@ declare lower(debug_handle:int, m:ref semantic.Module, graph:ref List<mir.Op>, e
         if k == "CString" || k == "RawCast" || k == "Offset" || k == "RawLoad" || k == "RawStore" || k == "ForeignCall" {
             var returned = -1
             if k == "CString" {
-                const global_id = body.constant(n.children.get(0))
+                const global_id = data_ids.get(n.children.get(0))
                 returned = body.value("global_value.i64 gv{global_id}")
             }
             if k == "RawCast" { returned = body.load(n.children.get(0)) }
@@ -1581,11 +1573,11 @@ declare lower(debug_handle:int, m:ref semantic.Module, graph:ref List<mir.Op>, e
             var lengths = List<int>.new()
             for j in 0..n.children.len() {
                 const part = n.children.get(j)
-                const id = body.constant(part)
+                const id = data_ids.get(part)
                 chunks.push(body.value("global_value.i64 gv{id}"))
                 chunks.push(body.load(part))
             }
-            const suffix = body.constant(i)
+            const suffix = data_ids.get(i)
             chunks.push(body.value("global_value.i64 gv{suffix}"))
             var total = body.value("iconst.i64 1")
             for j in 0..chunks.len() {
@@ -1683,14 +1675,14 @@ declare lower(debug_handle:int, m:ref semantic.Module, graph:ref List<mir.Op>, e
             var v = -1
             if n.kind == "ResultValue" { v = body.load(start.site) }
             if n.kind == "Text" {
-                const global_id = body.constant(i)
+                const global_id = data_ids.get(i)
                 const ptr = body.value("global_value.i64 gv{global_id}")
                 v = body.value("call fn3(v{ptr})")
                 body.line(" trapz v{v}, user1")
             }
             if n.kind == "Number" && !floating(ref ty) { v = body.value("iconst.i64 {n.text}") }
             if (n.kind == "Decimal" || n.kind == "Number") && floating(ref ty) {
-                const global_id = body.constant(i)
+                const global_id = data_ids.get(i)
                 const addr = body.value("global_value.i64 gv{global_id}")
                 const null = body.value("iconst.i64 0")
                 var fn_id = 7
@@ -1994,13 +1986,6 @@ declare lower(debug_handle:int, m:ref semantic.Module, graph:ref List<mir.Op>, e
         body.line(" jump block{op.next}")
     }
     body.line("}}")
-    var symbols = ""
-    for j in 0..body.globals.len() {
-        const addr = data_ids.get(body.globals.get(j))
-        if addr < 0 { return Err("missing constant in {f.text}") }
-        const id = j + 4
-        symbols = "{symbols} gv{id} = symbol u1:{addr}\n"
-    }
     if debug_handle >= 0 {
         for j in 0..body.nodes.len() {
             const node = body.nodes.get(j)
@@ -2012,12 +1997,12 @@ declare lower(debug_handle:int, m:ref semantic.Module, graph:ref List<mir.Op>, e
         }
     }
     const size = (body.nodes.len() + 1) * 8
-    return Ok("function %body{sig} {{\n ss0 = explicit_slot {size}\n{body.slots}{imports}{symbols}{body.finish()}")
+    return Ok("function %body{sig} {{\n ss0 = explicit_slot {size}\n{body.slots}{body.finish()}")
 }
 
 -- Build the four UTF-8 output paths once per object.
 declare char_writer(buffered:boolean):string {
-    var writer = Body { varcode:"function %write_char(i64) {{\n sig0 = (i32) -> i32\n fn0 = u0:0 sig0\nblock0(v0: i64):\n"; serial:1; slots:""; next_slot:1; nodes:List<int>.new(); globals:List<int>.new(); chunks:List<string>.new(); lines:0; recursive:List<Recursive>.new() }
+    var writer = Body { varcode:"function %write_char(i64) {{\n sig0 = (i32) -> i32\n fn0 = u0:0 sig0\nblock0(v0: i64):\n"; serial:1; slots:""; next_slot:1; nodes:List<int>.new(); chunks:List<string>.new(); lines:0; recursive:List<Recursive>.new() }
     if buffered {
         writer.varcode = "function %encode(i64,i64) {{\nblock0(v0:i64,v1:i64):\n v2 = iconst.i64 0\n store v2, v1\n brif v0, block10, block11\nblock11:\n v3 = iconst.i16 12380\n store v3, v1\n return\nblock10:\n"
         writer.serial = 4
@@ -2076,50 +2061,39 @@ declare populate(m:ref semantic.Module, graph:ref List<mir.Op>, h:int, inputs:re
     if clif.symbol(h, "putchar", "(i32) -> i32", 1) != 0 { return Err(clif.error()) }
     if clif.symbol(h, "kd_digits", "(i64)", 0) != 1 { return Err(clif.error()) }
     if clif.symbol(h, "kd_print", "(i64)", 0) != 2 { return Err(clif.error()) }
-    var imports = " sig0 = (i32) -> i32\n fn0 = u0:0 sig0\n sig1 = (i64)\n fn1 = u0:1 sig1\n fn2 = u0:2 sig1\n"
     -- Unsigned division also handles the magnitude of the minimum signed value.
-    const digits = "function %digits(i64) {{{imports}block0(v0: i64):\n v1 = iconst.i64 10\n v2 = udiv v0, v1\n brif v2, block1, block2\nblock1:\n call fn1(v2)\n jump block2\nblock2:\n v3 = urem v0, v1\n v4 = ireduce.i32 v3\n v5 = iadd_imm v4, 48\n v6 = call fn0(v5)\n return\n}}"
-    if clif.define(h, 1, digits) < 0 { return Err(clif.error()) }
-    const print = "function %print(i64) {{{imports}block0(v0: i64):\n v1 = icmp_imm slt v0, 0\n brif v1, block1, block2(v0)\nblock1:\n v2 = iconst.i32 45\n v3 = call fn0(v2)\n v4 = ineg v0\n jump block2(v4)\nblock2(v5: i64):\n call fn1(v5)\n v6 = iconst.i32 10\n v7 = call fn0(v6)\n return\n}}"
-    if clif.define(h, 2, print) < 0 { return Err(clif.error()) }
+    const digits = "function %digits(i64) {{\nblock0(v0: i64):\n v1 = iconst.i64 10\n v2 = udiv v0, v1\n brif v2, block1, block2\nblock1:\n call fn1(v2)\n jump block2\nblock2:\n v3 = urem v0, v1\n v4 = ireduce.i32 v3\n v5 = iadd_imm v4, 48\n v6 = call fn0(v5)\n return\n}}"
+    if clif.define_native(h, 1, digits) < 0 { return Err(clif.error()) }
+    const print = "function %print(i64) {{\nblock0(v0: i64):\n v1 = icmp_imm slt v0, 0\n brif v1, block1, block2(v0)\nblock1:\n v2 = iconst.i32 45\n v3 = call fn0(v2)\n v4 = ineg v0\n jump block2(v4)\nblock2(v5: i64):\n call fn1(v5)\n v6 = iconst.i32 10\n v7 = call fn0(v6)\n return\n}}"
+    if clif.define_native(h, 2, print) < 0 { return Err(clif.error()) }
     if clif.symbol(h, "strdup", "(i64) -> i64", 1) != 3 { return Err(clif.error()) }
     if clif.symbol(h, "free", "(i64)", 1) != 4 { return Err(clif.error()) }
     if clif.symbol(h, "puts", "(i64) -> i32", 1) != 5 { return Err(clif.error()) }
-    imports = "{imports} sig3 = (i64) -> i64\n fn3 = u0:3 sig3\n fn4 = u0:4 sig1\n sig5 = (i64) -> i32\n fn5 = u0:5 sig5\n"
     if clif.symbol(h, "strcmp", "(i64, i64) -> i32", 1) != 6 { return Err(clif.error()) }
-    imports = "{imports} sig6 = (i64, i64) -> i32\n fn6 = u0:6 sig6\n"
     if clif.symbol(h, "strtod", "(i64, i64) -> f64", 1) != 7 { return Err(clif.error()) }
     if clif.symbol(h, "strtof", "(i64, i64) -> f32", 1) != 8 { return Err(clif.error()) }
-    imports = "{imports} sig7 = (i64, i64) -> f64\n fn7 = u0:7 sig7\n sig8 = (i64, i64) -> f32\n fn8 = u0:8 sig8\n"
     if clif.symbol(h, "kd_char", "(i64)", 0) != 9 { return Err(clif.error()) }
     if clif.define(h, 9, char_writer(false)) < 0 { return Err(clif.error()) }
     if clif.data(h, "kd_true", "true") != 0 || clif.data(h, "kd_false", "false") != 1 { return Err(clif.error()) }
-    imports = "{imports} fn9 = u0:9 sig1\n gv0 = symbol u1:0\n gv1 = symbol u1:1\n"
     if clif.symbol(h, "write", "(i32, i64, i64) -> i64", 1) != 10 { return Err(clif.error()) }
     if clif.symbol(h, "abort", "()", 1) != 11 { return Err(clif.error()) }
     if clif.data(h, "kd_bounds", "array index out of bounds\n") != 2 { return Err(clif.error()) }
-    imports = "{imports} sig10 = (i32, i64, i64) -> i64\n fn10 = u0:10 sig10\n sig11 = ()\n fn11 = u0:11 sig11\n gv2 = symbol u1:2\n"
     if clif.symbol(h, "strlen", "(i64) -> i64", 1) != 12 { return Err(clif.error()) }
     if clif.data(h, "kd_newline", "\n") != 3 { return Err(clif.error()) }
-    imports = "{imports} fn12 = u0:12 sig3\n gv3 = symbol u1:3\n"
     if clif.symbol(h, "malloc", "(i64) -> i64", 1) != 13 { return Err(clif.error()) }
     if clif.symbol(h, "memcpy", "(i64, i64, i64) -> i64", 1) != 14 { return Err(clif.error()) }
     if clif.symbol(h, "kd_decimal", "(i64, i64, i64) -> i64", 0) != 15 { return Err(clif.error()) }
     if clif.define(h, 15, text.decimal()) < 0 { return Err(clif.error()) }
-    imports = "{imports} fn13 = u0:13 sig3\n sig14 = (i64, i64, i64) -> i64\n fn14 = u0:14 sig14\n fn15 = u0:15 sig14\n"
     if clif.symbol(h, "realloc", "(i64, i64) -> i64", 1) != 16 { return Err(clif.error()) }
     if clif.symbol(h, "kd_append", "(i64, i64) -> i64", 0) != 17 { return Err(clif.error()) }
     if clif.symbol(h, "kd_element", "(i64, i64, i64) -> i64", 0) != 18 { return Err(clif.error()) }
     if clif.symbol(h, "kd_clear", "(i64, i64)", 0) != 19 { return Err(clif.error()) }
     if clif.define(h, 17, heap.append()) < 0 || clif.define(h, 18, heap.element()) < 0 || clif.define(h, 19, heap.clear()) < 0 { return Err(clif.error()) }
-    imports = "{imports} sig16 = (i64, i64) -> i64\n fn16 = u0:16 sig16\n fn17 = u0:17 sig16\n fn18 = u0:18 sig14\n sig19 = (i64, i64)\n fn19 = u0:19 sig19\n"
     if clif.symbol(h, "kd_multiply", "(i64, i64, i64)", 0) != 20 { return Err(clif.error()) }
     if clif.define(h, 20, wide.multiply()) < 0 { return Err(clif.error()) }
-    imports = "{imports} sig20 = (i64, i64, i64)\n fn20 = u0:20 sig20\n"
     if clif.symbol(h, "kd_hash_text", "(i64) -> i64", 0) != 21 { return Err(clif.error()) }
     const hash_text = "function %hash_text(i64) -> i64 {{\nblock0(v0: i64):\n v1 = iconst.i64 5381\n jump block1(v0, v1)\nblock1(v2: i64, v3: i64):\n v4 = uload8.i64 v2\n brif v4, block2, block3\nblock2:\n v5 = imul_imm v3, 33\n v6 = iadd v5, v4\n v7 = iadd_imm v2, 1\n jump block1(v7, v6)\nblock3:\n return v3\n}}"
     if clif.define(h, 21, hash_text) < 0 { return Err(clif.error()) }
-    imports = "{imports} fn21 = u0:21 sig3\n"
     if clif.symbol(h, "kd_radix", "(i64,i64,i64,i64,i64,i64) -> i64", 0) != 22 { return Err(clif.error()) }
     if clif.define(h, 22, text.radix()) < 0 { return Err(clif.error()) }
     if clif.symbol(h, "kd_pad", "(i64,i64) -> i64", 0) != 23 { return Err(clif.error()) }
@@ -2127,7 +2101,6 @@ declare populate(m:ref semantic.Module, graph:ref List<mir.Op>, h:int, inputs:re
     if clif.symbol(h, "kd_encode", "(i64,i64)", 0) != 24 { return Err(clif.error()) }
     if clif.define(h, 24, char_writer(true)) < 0 { return Err(clif.error()) }
     if clif.symbol(h, "strfromd", "(i64,i64,i64,f64) -> i32", 1) != 25 { return Err(clif.error()) }
-    imports = "{imports} sig22 = (i64,i64,i64,i64,i64,i64) -> i64\n fn22 = u0:22 sig22\n fn23 = u0:23 sig16\n fn24 = u0:24 sig19\n sig25 = (i64,i64,i64,f64) -> i32\n fn25 = u0:25 sig25\n"
     var data_ids = List<int>.new()
     for j in 0..m.nodes.len() { data_ids.push(-1) }
     for j in 0..m.nodes.len() {
@@ -2166,9 +2139,8 @@ declare populate(m:ref semantic.Module, graph:ref List<mir.Op>, h:int, inputs:re
         const sig = external(ref m, i)?
         var id = runtime_import(symbol.text.clone(), sig.clone())
         if id < 0 {
-            id = clif.symbol(h, symbol.text.clone(), sig.clone(), 1)
+            id = clif.symbol(h, symbol.text.clone(), sig, 1)
             if id < 0 { return Err(clif.error()) }
-            imports = "{imports} sig{id} = {sig}\n fn{id} = u0:{id} sig{id}\n"
         }
         ids.set(i, id)
     }
@@ -2180,10 +2152,9 @@ declare populate(m:ref semantic.Module, graph:ref List<mir.Op>, h:int, inputs:re
         const sig = signature(ref m, op.site)?
         var name = "kd_{op.site}"
         if f.text == "main" || f.text == "M0$main" { name = "main"; found = true }
-        const id = clif.symbol(h, name, sig.clone(), 0)
+        const id = clif.symbol(h, name, sig, 0)
         if id < 0 { return Err(clif.error()) }
         ids.set(op.site, id)
-        imports = "{imports} sig{id} = {sig}\n fn{id} = u0:{id} sig{id}\n"
     }
     var callbacks = List<int>.new()
     for i in 0..m.nodes.len() { callbacks.push(-1) }
@@ -2194,11 +2165,10 @@ declare populate(m:ref semantic.Module, graph:ref List<mir.Op>, h:int, inputs:re
         var id = callbacks.get(target)
         if id < 0 {
             const sig = external(ref m, target)?
-            id = clif.symbol(h, "kd_callback_{target}", sig.clone(), 0)
+            id = clif.symbol(h, "kd_callback_{target}", sig, 0)
             if id < 0 { return Err(clif.error()) }
-            const source = wrapper(ref m, target, ids.get(target), ref imports)?
-            if clif.define(h, id, source) < 0 { return Err(clif.error()) }
-            imports = "{imports} sig{id} = {sig}\n fn{id} = u0:{id} sig{id}\n"
+            const source = wrapper(ref m, target, ids.get(target))?
+            if clif.define_native(h, id, source) < 0 { return Err(clif.error()) }
             callbacks.set(target, id)
         }
         ids.set(op.site, id)
@@ -2213,7 +2183,7 @@ declare populate(m:ref semantic.Module, graph:ref List<mir.Op>, h:int, inputs:re
         const atoi = clif.symbol(h, "atoi", "(i64) -> i32", 1)
         const entry = clif.symbol(h, "main", "(i32, i64) -> i32", 0)
         if atoi < 0 || entry < 0 { return Err(clif.error()) }
-        var code = "function %tests(i32, i64) -> i32 {{{imports} fn{atoi} = u0:{atoi} sig5\nblock0(v0: i32, v1: i64):\n v2 = icmp_imm eq v0, 2\n trapz v2, user7\n v3 = load.i64 v1+8\n v4 = call fn{atoi}(v3)\n v5 = iconst.i32 0\n"
+        var code = "function %tests(i32, i64) -> i32 {{\nblock0(v0: i32, v1: i64):\n v2 = icmp_imm eq v0, 2\n trapz v2, user7\n v3 = load.i64 v1+8\n v4 = call fn{atoi}(v3)\n v5 = iconst.i32 0\n"
         for j in 0..tests.len() {
             const id = tests.get(j)
             const callee = ids.get(id)
@@ -2222,7 +2192,7 @@ declare populate(m:ref semantic.Module, graph:ref List<mir.Op>, h:int, inputs:re
             const flag = 6 + j
             code = "{code} v{flag} = icmp_imm eq v4, {id}\n brif v{flag}, block{yes}, block{no}\nblock{yes}:\n call fn{callee}()\n return v5\nblock{no}:\n"
         }
-        if clif.define(h, entry, "{code} trap user7\n}}") < 0 { return Err(clif.error()) }
+        if clif.define_native(h, entry, "{code} trap user7\n}}") < 0 { return Err(clif.error()) }
     }
     -- A recursive payload behind List or Box needs an actual recursive
     -- call at runtime instead of unbounded expansion while emitting IR.
@@ -2249,22 +2219,21 @@ declare populate(m:ref semantic.Module, graph:ref List<mir.Op>, h:int, inputs:re
         const release = clif.symbol(h, "kd_release_{i}", "(i64)", 0)
         const copy = clif.symbol(h, "kd_copy_{i}", "(i64, i64)", 0)
         if release < 0 || copy < 0 { return Err(clif.error()) }
-        imports = "{imports} fn{release} = u0:{release} sig1\n fn{copy} = u0:{copy} sig19\n"
         recursive.push(Recursive { ty:ty; release:release; copy:copy })
     }
     for j in 0..recursive.len() {
         const helper = recursive.get(j)
         const fields = shape(ref m, helper.ty.clone())?
-        var body = Body { varcode:"block0(v0: i64):\n"; serial:1; slots:""; next_slot:1; nodes:List<int>.new(); globals:List<int>.new(); chunks:List<string>.new(); lines:0; recursive:recursive.clone() }
+        var body = Body { varcode:"block0(v0: i64):\n"; serial:1; slots:""; next_slot:1; nodes:List<int>.new(); chunks:List<string>.new(); lines:0; recursive:recursive.clone() }
         var fresh = 1
         release_value(ref m, ref mut body, ref ids, ref mut fresh, 0, helper.ty.clone(), 0)?
-        const drop_ir = "function %release(i64) {{{body.slots}{imports}{body.finish()} return\n}}"
-        if clif.define(h, helper.release, drop_ir) < 0 { return Err(clif.error()) }
-        var writer = Body { varcode:"block0(v0: i64, v1: i64):\n"; serial:2; slots:""; next_slot:1; nodes:List<int>.new(); globals:List<int>.new(); chunks:List<string>.new(); lines:0; recursive:recursive.clone() }
+        const drop_ir = "function %release(i64) {{{body.slots}\n{body.finish()} return\n}}"
+        if clif.define_native(h, helper.release, drop_ir) < 0 { return Err(clif.error()) }
+        var writer = Body { varcode:"block0(v0: i64, v1: i64):\n"; serial:2; slots:""; next_slot:1; nodes:List<int>.new(); chunks:List<string>.new(); lines:0; recursive:recursive.clone() }
         const value = copy_value(ref m, ref mut writer, 0, helper.ty.clone(), ref mut fresh, 0)?
         writer.transfer(1, value, fields.len())
-        const copy_ir = "function %copy(i64, i64) {{{writer.slots}{imports}{writer.finish()} return\n}}"
-        if clif.define(h, helper.copy, copy_ir) < 0 { return Err(clif.error()) }
+        const copy_ir = "function %copy(i64, i64) {{{writer.slots}\n{writer.finish()} return\n}}"
+        if clif.define_native(h, helper.copy, copy_ir) < 0 { return Err(clif.error()) }
     }
     var seen = mir.visits(graph.len())
     for pc in 0..graph.len() {
@@ -2272,10 +2241,10 @@ declare populate(m:ref semantic.Module, graph:ref List<mir.Op>, h:int, inputs:re
         if op.kind != "Entry" { continue }
         const decl = m.nodes.borrow(op.site)
         if debug_handle >= 0 && clif.debug_function(h, ref decl.file, ref decl.text) < 0 { return Err(clif.error()) }
-        match lower(debug_handle, ref m, ref graph, pc, ref mut seen, ref imports, ref ids, ref data_ids, ref recursive) {
+        match lower(debug_handle, ref m, ref graph, pc, ref mut seen, ref ids, ref data_ids, ref recursive) {
             case Err(e) { return Err("{decl.file}:{decl.start} {decl.text}: {e}") }
             case Ok(source) {
-                if clif.define(h, ids.get(op.site), source) < 0 {
+                if clif.define_native(h, ids.get(op.site), source) < 0 {
                     const reason = clif.error()
                     return Err("{decl.file}:{decl.start} {decl.text}: {reason}")
                 }

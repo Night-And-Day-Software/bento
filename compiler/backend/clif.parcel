@@ -14,6 +14,7 @@ extern "C" {
     declare kc_debug_function(handle:int, path:cstr, name:cstr):int
     declare kc_debug_local(handle:int, name:cstr, ty:cstr, offset:int):int
     declare kc_debug_block(handle:int, block:int, start:int):int
+    declare kc_define_native(handle:int, index:int, source:cstr):int
     declare kc_define(handle:int, index:int, source:cstr):int
     declare kc_data(handle:int, name:cstr, data:cstr, size:usize):int
     declare kc_emit(handle:int, path:cstr):int
@@ -56,6 +57,14 @@ pub declare symbol(h:int, name:string, signature:string, imported:i32):int {
         free(n)
         free(s)
         return id
+    }
+}
+pub declare define_native(h:int, id:int, source:string):int {
+    const p = copy(ref source)
+    unsafe {
+        const status = kc_define_native(h, id, p as cstr)
+        free(p)
+        return status
     }
 }
 pub declare define(h:int, id:int, source:string):int {

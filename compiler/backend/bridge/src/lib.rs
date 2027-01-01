@@ -21,6 +21,7 @@ use std::{
 
 struct Unit {
     module: ObjectModule,
+    prototypes: HashMap<String, ir::Signature>,
     functions: Vec<(FuncId, bool)>,
     data: usize,
     locations: locations::Locations,
@@ -141,6 +142,7 @@ pub extern "C" fn kc_new(optimize: i32) -> i64 {
             s.next,
             Unit {
                 module,
+                prototypes: HashMap::new(),
                 functions: vec![],
                 data: 0,
                 locations: Default::default(),
@@ -161,6 +163,62 @@ unsafe fn text(p: *const c_char) -> Result<String> {
     Ok(unsafe { CStr::from_ptr(p) }.to_str()?.to_owned())
 }
 impl Unit {
+    // Generated operands are space-prefixed fnN or gvN. Number each kind
+    // by first use so unrelated module edits leave the cache template alone.
+    // Only external names carry module IDs, rebound on every cache hit.
+    fn native_source(&self, src: &str) -> Result<String> {
+        use std::fmt::Write;
+        let (header, body) = src.split_once('{').ok_or_else(|| anyhow!("missing body"))?;
+        let mut decls = format!("{header}{{\n");
+        let mut code = String::with_capacity(body.len());
+        let mut funcs = HashMap::new();
+        let mut globals = HashMap::new();
+        let mut start = 0;
+        for (pos, _) in body.match_indices(' ') {
+            let operand = &body[pos + 1..];
+            let (prefix, ids) = if operand.starts_with("fn") {
+                ("fn", &mut funcs)
+            } else if operand.starts_with("gv") {
+                ("gv", &mut globals)
+            } else {
+                continue;
+            };
+            let digits = operand[2..].bytes().take_while(u8::is_ascii_digit).count();
+            if digits == 0 {
+                continue; // e.g. fneg
+            }
+            let id = operand[2..2 + digits].parse::<usize>()?;
+            let next = ids.len();
+            let local = *ids.entry(id).or_insert(next);
+            if local == next {
+                if prefix == "fn" {
+                    let &(target, _) = self
+                        .functions
+                        .get(id)
+                        .ok_or_else(|| anyhow!("unknown function fn{id}"))?;
+                    let sig = &self
+                        .module
+                        .declarations()
+                        .get_function_decl(target)
+                        .signature;
+                    writeln!(
+                        decls,
+                        " sig{local} = {sig}\n fn{local} = u0:{id} sig{local}"
+                    )?;
+                } else {
+                    ensure!(id < self.data, "unknown data gv{id}");
+                    writeln!(decls, " gv{local} = symbol u1:{id}")?;
+                }
+            }
+            code.push_str(&body[start..pos + 3]);
+            write!(code, "{local}")?;
+            start = pos + 3 + digits;
+        }
+        decls.push_str(&code);
+        decls.push_str(&body[start..]);
+        Ok(decls)
+    }
+
     fn parse(&self, src: &str) -> Result<ir::Function> {
         let opts = cranelift_reader::ParseOptions {
             default_calling_convention: self.module.isa().default_call_conv(),
@@ -192,7 +250,10 @@ pub unsafe extern "C" fn kc_declare(
         let name = unsafe { text(name) }?;
         let sig = unsafe { text(sig) }?;
         ensure!(u.module.get_name(&name).is_none(), "duplicate symbol");
-        let proto = u.parse(&format!("function %prototype{sig} {{\n}}"))?;
+        if !u.prototypes.contains_key(&sig) {
+            let proto = u.parse(&format!("function %prototype{sig} {{\n}}"))?;
+            u.prototypes.insert(sig.clone(), proto.signature.clone());
+        }
         let linkage = if import != 0 {
             Linkage::Import
         } else {
@@ -200,7 +261,7 @@ pub unsafe extern "C" fn kc_declare(
         };
         let id = u
             .module
-            .declare_function(&name, linkage, &proto.signature)?;
+            .declare_function(&name, linkage, &u.prototypes[&sig])?;
         u.functions.push((id, import != 0));
         Ok(i64::from(id.as_u32()))
     })
@@ -209,6 +270,16 @@ pub unsafe extern "C" fn kc_declare(
 /// The source must be a readable NUL-terminated CLIF string.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn kc_define(h: i64, index: i64, src: *const c_char) -> i64 {
+    unsafe { define(h, index, src, false) }
+}
+/// # Safety
+/// The source must be a readable NUL-terminated generated body with module IDs.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn kc_define_native(h: i64, index: i64, src: *const c_char) -> i64 {
+    unsafe { define(h, index, src, true) }
+}
+
+unsafe fn define(h: i64, index: i64, src: *const c_char, native: bool) -> i64 {
     invoke(|s| {
         let build = &mut s.build;
         let u = s
@@ -221,7 +292,13 @@ pub unsafe extern "C" fn kc_define(h: i64, index: i64, src: *const c_char) -> i6
             .ok_or_else(|| anyhow!("unknown function"))?;
         ensure!(!done, "already defined or imported");
         let mut ctx = u.module.make_context();
-        ctx.func = u.parse(&unsafe { text(src) }?)?;
+        ensure!(!src.is_null(), "null string");
+        let source = unsafe { CStr::from_ptr(src) }.to_str()?;
+        ctx.func = if native {
+            u.parse(&u.native_source(source)?)?
+        } else {
+            u.parse(source)?
+        };
         ensure!(
             ctx.func.signature == u.module.declarations().get_function_decl(id).signature,
             "signature mismatch"
@@ -316,6 +393,70 @@ pub unsafe extern "C" fn kc_emit(h: i64, path: *const c_char) -> i64 {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn native_cache_rebinds_function_and_data_relocations() {
+        use cranelift_module::{ModuleReloc, ModuleRelocTarget};
+        let dir = tempfile::tempdir().unwrap();
+        let mut cache = cache::Cache::new(dir.path().to_owned());
+        for shift in [0, 11] {
+            let h = kc_new(0);
+            unsafe {
+                for i in 0..=shift {
+                    let name = CString::new(format!("f{i}")).unwrap();
+                    assert_eq!(kc_declare(h, name.as_ptr(), c"(i64)".as_ptr(), 1), i);
+                    let data = CString::new(format!("d{i}")).unwrap();
+                    assert_eq!(kc_data(h, data.as_ptr(), b"x".as_ptr(), 1), i);
+                }
+            }
+            STATE.with_borrow_mut(|state| {
+                let unit = state.unit(h).unwrap();
+                assert_eq!(unit.prototypes.len(), 1);
+                let src = unit
+                    .native_source(&format!(
+                        "function %caller() -> i64 {{
+                     block0:
+                       v0 = global_value.i64 gv{shift}
+                       call fn{shift}(v0)
+                       v1 = func_addr.i64 fn{shift}
+                       return v1
+                     }}"
+                    ))
+                    .unwrap();
+                assert_eq!(src.matches(" = u0:").count(), 1);
+                assert!(src.contains("call fn0(v0)"));
+                assert!(src.contains("func_addr.i64 fn0"));
+                assert!(
+                    unit.native_source("function %bad() { call fn99() }")
+                        .is_err()
+                );
+                assert!(
+                    unit.native_source("function %bad() { v0 = global_value.i64 gv99 }")
+                        .is_err()
+                );
+                let mut ctx = unit.module.make_context();
+                ctx.func = unit.parse(&src).unwrap();
+                let (_, hit) = ctx
+                    .compile_with_cache(unit.module.isa(), &mut cache, &mut Default::default())
+                    .unwrap();
+                assert_eq!(hit, shift != 0);
+                let targets: Vec<_> = ctx
+                    .compiled_code()
+                    .unwrap()
+                    .buffer
+                    .relocs()
+                    .iter()
+                    .map(|r| ModuleReloc::from_mach_reloc(r, &ctx.func, FuncId::from_u32(100)).name)
+                    .collect();
+                for namespace in [0, 1] {
+                    assert!(targets.iter().any(|target| matches!(target,
+                        ModuleRelocTarget::User { namespace: ns, index }
+                            if *ns == namespace && *index == shift as u32
+                    )));
+                }
+            });
+            assert_eq!(kc_free(h), 0);
+        }
+    }
 
     #[test]
     fn malformed_ir_and_reused_handles() {

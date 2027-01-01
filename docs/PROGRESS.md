@@ -818,3 +818,10 @@
 - Passed bootstrap lint, ShellCheck for the incremental script, a self-hosted compiler source check and both portable bridge tests. Interrupted the workspace test run when switching to a self-hosted seed. The Rust seed retains its existing post-parse cache.
 - Built with the existing Parcel seed at 4dfd9a4. Passed the MVP output check (35), CLI checks including incremental regressions, all 122 Parcel tests, bootstrap checksum verification and `git diff --check`.
 - Median fresh build time for a synthetic file with 500 functions plus main fell from 76.0 ms to 47.7 ms across 11 alternating runs per compiler on a shared machine. Both binaries printed 35.
+
+## Native CLIF declarations by first use
+
+- Generated native bodies now pass module IDs to the bridge. It emits only referenced functions and data, assigns dense local indices by first use, and caches parsed prototypes per module. Complete CLIF callers keep the existing interface. Graph traversal is unchanged.
+- Added a regression that shifts module IDs from 0 to 11, checks a Cranelift cache hit, and verifies current function and data relocation targets. It also covers repeated call/address operands and invalid IDs.
+- A synthetic 160-function ring with one call per body took 708 ms with all declarations and 250 ms with local declarations (median process CPU time over three runs per format on the same debug bridge, excluding module setup and linking). End-to-end speedup remains unmeasured.
+- Passed bootstrap lint, all 147 workspace tests, the focused bridge regression, self-hosted CLI build with a verified seed from cornetfish, MVP output `35`, CLI checks, 17 Parcel suites (122 tests), and `git diff --check`. Checked the bridge documentation against the C header and Parcel bindings.
