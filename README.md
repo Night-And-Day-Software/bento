@@ -117,46 +117,61 @@ version requirements and profiles.
 
 The Rust seed uses Logos and Chumsky. The Parcel compiler has its own frontend, ownership checker, MIR, native lowering, linker driver and package manager. Both use Cranelift. See the [language specification](docs/SPEC.md) and [isolated bootstrap procedure](docs/SELF_HOSTING.md#isolated-bootstrap).
 
-### Build with a released compiler
+### Build and test on x86-64 Linux
 
-On x86-64 Linux with glibc 2.35 or newer, run this from the repository root
-with Bash, curl, GNU coreutils, tar, gzip, patchelf, Cargo, Rust and a C toolchain.
+Run from the repository root. Keep the shell open for the test commands.
 
 ```sh
-bash tools/bootstrap/from-release.sh
-target/bootstrap/parcel check examples/mvp.parcel
+nix develop ./nix
+bash tools/bootstrap/lint.sh
+bash tools/bootstrap/cli.sh
+cat target/bootstrap/BUILD
+export PARCEL_CC="$(command -v cc)"
+bash tools/bootstrap/cli_check.sh
+bash tools/bootstrap/suites.sh target/bootstrap/parcel
 ```
 
-The [bootstrap script](tools/bootstrap/from-release.sh) verifies the downloaded
-archive against a pinned SHA-256 digest before extraction. It compiles the
-checkout with the released Parcel compiler, builds the current Cranelift
-bridge with Cargo and links it into the new compiler. It then
-checks that the new compiler runs the MVP and prints `35`. Keep the resulting
-compiler and bridge together in `target/bootstrap/`. Run it from the checkout
-so it finds the standard library and C runtime. For offline builds set
-`PARCEL_BOOTSTRAP_ARCHIVE` to the local archive path.
+The [build script](tools/bootstrap/cli.sh) uses the last local
+`target/bootstrap/parcel` or builds the Rust seed on a cold start. It builds
+the current Cranelift bridge with Cargo, compiles the new Parcel compiler
+once and checks that the new compiler runs the MVP and prints `35` before
+replacing the previous build. Both test commands reuse that executable.
+
+Keep the compiler, bridge, `BUILD` and `SHA256SUMS` together. The build
+record lists the compiler and seed versions, source revision and seed
+digest. Check the recorded files with
+`(cd target/bootstrap && sha256sum -c SHA256SUMS)`. A revision ending in
+`-dirty` indicates local compiler, library or Rust source changes.
+
+Use `--from-rust` if the previous compiler cannot parse new syntax.
+Use `--from-release` to select the [pinned release](tools/bootstrap/from-release.sh)
+instead. The download requires curl and is verified against a pinned SHA-256
+digest. For offline use, set `PARCEL_BOOTSTRAP_ARCHIVE` to the archive path.
 
 ### Verify self-hosting from Rust
 
-Use the Rust seed when introducing syntax the
-pinned compiler cannot parse. On x86-64 Linux, run the following from the
-repository root with a fresh output directory.
+Run the isolated reproducibility audit on x86-64 Linux from the repository
+root with a fresh output directory.
 
 ```sh
 nix develop ./nix
 bash tools/bootstrap/bootstrap.sh target/abc-01
 ```
 
+### Package the compiler
+
 To build an installer locally, run `bash tools/distribution/build.sh` and
 `bash tools/distribution/test.sh` in the Nix shell. The archive
 and checksum appear in `target/dist/`. Local Nix builds reference the
 Nix store. Use the Ubuntu-built GitHub artifact for distribution.
 
-For the same build used by routine Linux packaging CI, run
-`bash tools/distribution/build.sh --from-release` followed by
-`bash tools/distribution/test.sh`. On relevant pull requests and pushes to
-`main`, CI uses the pinned compiler and builds only the bridge with Rust.
-Version tags and manual runs build from the Rust seed.
+For a package build, run the distribution build in place of the CLI build
+above. It accepts the same seed options. The installed build record is in
+`~/.local/lib/parcel/current/lib/BUILD` with the default prefix.
+
+Both CI workflows run Rust formatting and ShellCheck first. Linux packaging
+restores the latest available tested compiler from the main branch cache.
+A cache miss uses Rust. Only successful main branch tests populate the cache.
 
 Maintainers can publish a persistent release by pushing a version tag
 such as `v0.1.0`. GitHub Actions runs the same installation tests before

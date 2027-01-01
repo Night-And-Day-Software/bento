@@ -68,8 +68,9 @@ branches and loop iterations. A moved field can prevent using the whole record.
 ## Verify the change
 
 Confirm `parcel --version` identifies the language compiler. In this
-repository, the Rust seed can also be built with `nix develop ./nix -c cargo build`
-and invoked as `target/debug/parcel`. Identify which compiler you tested.
+repository, prefer `target/bootstrap/parcel` and inspect `target/bootstrap/BUILD`
+for the exact revision. Follow the [build instructions](../../README.md#build-and-test-on-x86-64-linux)
+if a rebuild is needed. Identify which compiler you tested.
 If the self-hosted linker cannot find `/usr/bin/cc`, set
 `export PARCEL_CC="$(command -v cc)"` in a shell with a working C compiler.
 

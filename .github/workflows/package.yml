@@ -3,6 +3,10 @@ on:
   pull_request:
     paths:
       - '.github/workflows/package.yml'
+      - '.github/workflows/lint.yml'
+      - 'tools/bootstrap/cli.sh'
+      - 'tools/bootstrap/lint.sh'
+      - 'tools/bootstrap/suites.sh'
       - 'compiler/**'
       - 'std/**'
       - 'tools/bootstrap/from-release.sh'
@@ -22,21 +26,34 @@ concurrency:
   group: package-${{ github.event.pull_request.number || github.run_id }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 jobs:
+  lint:
+    uses: ./.github/workflows/lint.yml
   linux:
+    needs: lint
     runs-on: ubuntu-22.04
     timeout-minutes: 45
     steps:
       - uses: actions/checkout@v4
       - run: sudo apt-get update && sudo apt-get install -y patchelf
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
-      - name: Build with the pinned Parcel compiler
-        if: github.event_name == 'pull_request' || (github.event_name == 'push' && github.ref == 'refs/heads/main')
-        run: bash tools/distribution/build.sh --from-release
-      - name: Build from the Rust seed
-        if: github.event_name == 'workflow_dispatch' || startsWith(github.ref, 'refs/tags/')
+      - name: Restore the last tested compiler
+        uses: actions/cache/restore@v4
+        with:
+          path: target/bootstrap
+          key: parcel-linux-x64-v1-${{ github.sha }}
+          restore-keys: parcel-linux-x64-v1-
+      - name: Build Parcel once
         run: bash tools/distribution/build.sh
+      - name: Run each suite with the new compiler
+        run: PARCEL_CC="$(command -v cc)" bash tools/bootstrap/suites.sh target/bootstrap/parcel
       - name: Test installation and upgrade outside the checkout
         run: bash tools/distribution/test.sh
+      - name: Save the tested compiler for the next build
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+        uses: actions/cache/save@v4
+        with:
+          path: target/bootstrap
+          key: parcel-linux-x64-v1-${{ github.sha }}
       - uses: actions/upload-artifact@v4
         if: github.event_name != 'pull_request'
         with:

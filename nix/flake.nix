@@ -12,7 +12,7 @@
           packages = [ self.packages.${pkgs.stdenv.hostPlatform.system}.default ];
         };
         default = pkgs.mkShell {
-          packages = with pkgs; [ cargo rustc rustfmt clippy python3 ]
+          packages = with pkgs; [ cargo rustc rustfmt clippy python3 shellcheck ]
             ++ pkgs.lib.optionals pkgs.stdenv.hostPlatform.isLinux [ pkgs.bubblewrap ];
         };
       });

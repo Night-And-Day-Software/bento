@@ -679,3 +679,21 @@
   native MVP, ownership model, cleanup traces and compiler source checks
   passed. A fresh bootstrap produced identical B, C and D binaries and
   matching B/C test results. No skill work remains open.
+
+## Reuse the previous Parcel compiler
+
+- Local and Linux package builds share a single compiler invocation. Use
+  the saved Parcel binary when available and Rust on a cold start. Record
+  versions, revisions and checksums with the compiler and bridge.
+- Added a lint dependency to both CI workflows. Linux packaging restores
+  the tested main branch compiler and saves a new one after testing.
+  The isolated multi-generation bootstrap remains a separate audit.
+- Passed formatting, ShellCheck, actionlint, skill validation, diff checks
+  and 146 workspace tests. Ran a cold build followed by a warm package
+  build and matched the recorded seed hash to the cold executable.
+  The new compiler passed the native MVP, CLI checks and 120 tests in 17
+  suites. Verified installation, upgrade, checksums and removal. In a
+  scratch copy, a failed build preserved the seed and modified metadata
+  failed verification.
+- Hosted cache restoration and the optional pinned release download
+  remain unverified locally.

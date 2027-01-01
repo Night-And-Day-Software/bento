@@ -25,6 +25,7 @@ Read [the Parcel v0.1 specification](docs/SPEC.md) before making changes. It des
 
 - Follow the syntax in §§3–7. Newlines separate statements. Use semicolons between statements on the same line. Use `const` for immutable bindings and `var` for mutable ones.
 - For documentation changes, check links, section references, and examples against the specification. Run `git diff --check` and review new files separately.
-- Run `cargo fmt --all -- --check` and `cargo test --workspace` from the repository root. Add focused tests for accepted programs and diagnostics for rejected programs.
+- Run `bash tools/bootstrap/lint.sh` first, then `cargo test --workspace` from the repository root. Add focused tests for accepted programs and diagnostics for rejected programs.
 - Use `parcel test <source.parcel>` for Parcel's own `declare test` blocks. Run each test file separately. Report which checks ran and any that were unavailable.
-- Verify the self-hosted compiler with `bash tools/bootstrap/verify.sh` (after building the Rust seed). Check that it still reproduces itself with `bash tools/bootstrap/bootstrap.sh <fresh dir>`.
+- On x86-64 Linux, build once with `bash tools/bootstrap/cli.sh` and test that binary with `bash tools/bootstrap/cli_check.sh` and `PARCEL_CC="$(command -v cc)" bash tools/bootstrap/suites.sh target/bootstrap/parcel`. Keep `target/bootstrap/BUILD` and `SHA256SUMS` with the compiler and bridge for the next build.
+- For explicit source and reproducibility audits, run `bash tools/bootstrap/verify.sh` after building the Rust seed and `bash tools/bootstrap/bootstrap.sh <fresh dir>`.

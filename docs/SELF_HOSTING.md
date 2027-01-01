@@ -138,6 +138,7 @@ compiler or isolate the Rust toolchain.
 From the workspace under Linux x86-64 in the Nix shell, run
 
 ```sh
+bash tools/bootstrap/lint.sh
 bash tools/bootstrap/cli.sh
 export PARCEL_CC="$(command -v cc)"
 target/bootstrap/parcel check examples/mvp.parcel
@@ -146,6 +147,10 @@ target/bootstrap/parcel run examples/mvp.parcel
 target/bootstrap/parcel test examples/tests.parcel
 bash tools/bootstrap/cli_check.sh
 ```
+
+The CLI build reuses the previous local compiler and records both versions
+in `target/bootstrap/BUILD`. Use `--from-rust` for a fresh seed. The isolated
+bootstrap below is a separate reproducibility audit.
 
 The driver reads NUL-delimited arguments from Linux procfs. The standalone
 test runner builds one suite, then starts one child per test. Native library

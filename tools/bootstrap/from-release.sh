@@ -20,19 +20,5 @@ fi
 (cd "$work" && printf '%s  seed.tar.gz\n' "$sha" | sha256sum -c -)
 tar -xzf "$work/seed.tar.gz" -C "$work"
 lib="$work/$name/lib"
-PARCEL_CC="$(command -v "${PARCEL_CC:-cc}")"
-export PARCEL_CC
-unset PARCEL_STDLIB PARCEL_RUNTIME PARCEL_NET_RUNTIME
-# The release bridge runs the seed. The new compiler needs the current cache ABI.
-cargo build --locked -p parcel-clif --features portable
-cp target/debug/libparcel_clif.so "$work/"
-export LD_LIBRARY_PATH="$lib${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
-"$lib/parcel" build compiler/cli/main.parcel -L "$work" -l parcel_clif -o "$work/parcel"
-patchelf --add-rpath "\$ORIGIN" "$work/parcel"
-unset LD_LIBRARY_PATH
-"$work/parcel" run examples/mvp.parcel > "$work/actual"
-printf '35\n' | cmp - "$work/actual"
-mkdir -p target/bootstrap
-mv "$work/libparcel_clif.so" target/bootstrap/
-mv "$work/parcel" target/bootstrap/parcel
-echo "Built target/bootstrap/parcel"
+patchelf --set-rpath '$ORIGIN' "$lib/parcel"
+PARCEL_SEED="$lib/parcel" PARCEL_SEED_REVISION="$tag" bash tools/bootstrap/cli.sh

@@ -18,6 +18,9 @@ rm "$PARCEL_PREFIX/bin/parcel"
 bash "$installer"
 bash "$installer"
 export PATH="$PARCEL_PREFIX/bin:$PATH"
+(cd "$PARCEL_PREFIX/lib/parcel/current/lib" && sha256sum -c SHA256SUMS)
+grep -Fx "version=$(parcel --version)" "$PARCEL_PREFIX/lib/parcel/current/lib/BUILD"
+grep -Fx "revision=$(cat "$PARCEL_PREFIX/lib/parcel/current/REVISION")" "$PARCEL_PREFIX/lib/parcel/current/lib/BUILD"
 cp "$workspace/examples/mvp.parcel" .
 bash "$workspace/tools/bootstrap/formatter.sh" "$(command -v parcel)"
 parcel check mvp.parcel

@@ -1,0 +1,6 @@
+#!/usr/bin/env bash
+set -euo pipefail
+cd "$(dirname "$0")/../.."
+cargo fmt --all -- --check
+shellcheck --severity=warning tools/bootstrap/{lint,cli,from-release,suites}.sh \
+    tools/distribution/*.sh tools/distribution/parcel
