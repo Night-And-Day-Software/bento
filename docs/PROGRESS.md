@@ -825,3 +825,12 @@
 - Added a regression that shifts module IDs from 0 to 11, checks a Cranelift cache hit, and verifies current function and data relocation targets. It also covers repeated call/address operands and invalid IDs.
 - A synthetic 160-function ring with one call per body took 708 ms with all declarations and 250 ms with local declarations (median process CPU time over three runs per format on the same debug bridge, excluding module setup and linking). End-to-end speedup remains unmeasured.
 - Passed bootstrap lint, all 147 workspace tests, the focused bridge regression, self-hosted CLI build with a verified seed from cornetfish, MVP output `35`, CLI checks, 17 Parcel suites (122 tests), and `git diff --check`. Checked the bridge documentation against the C header and Parcel bindings.
+
+## Integrate four self-hosted compiler optimizations
+
+- Combined reusable MIR traversal marks, indexed loan states, pre-parse
+  dependency validation and first-use CLIF declarations. Native lowering
+  passes the reusable marks and no longer takes a shared import string.
+- Workspace semantic comparison exposed private method calls from
+  `load_tracked`. Made `kind` and `resolve` callable on the private
+  `Loader` type, matching `load`.

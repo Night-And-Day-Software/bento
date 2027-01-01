@@ -109,13 +109,13 @@ declare append_helper(track:boolean, inputs:ref mut List<Input>, nodes:ref mut L
 
 impl Loader {
     -- Track the answers used by resolution, including absent shadow candidates.
-    declare kind(ref mut self, file:ref string):int {
+    pub declare kind(ref mut self, file:ref string):int {
         const value = fs.kind(ref file)
         if self.track { self.inputs.push(Input { probe:"K{file}"; file:""; source:"{value}" }) }
         return value
     }
 
-    declare resolve(ref mut self, file:ref string):string {
+    pub declare resolve(ref mut self, file:ref string):string {
         const value = fs.canonical(ref file)
         if self.track { self.inputs.push(Input { probe:"C{file}"; file:""; source:value.clone() }) }
         return value
