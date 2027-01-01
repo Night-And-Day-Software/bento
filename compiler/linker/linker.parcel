@@ -55,18 +55,26 @@ pub declare build_package(source:ref string, output:ref string, flags:ref List<s
     if output == "" || path.extension(ref output) == "parcel" || fs.kind(ref output) == 2 { return Err("unsafe output path {output}") }
     if fs.exists(ref output) && fs.canonical(ref output) == fs.canonical(ref source) { return Err("output would overwrite source") }
     const active = cache != 0 && flags.len() == 0 && clif.cache_start(ref output, optimize, cache == 2)
+    if active {
+        const mode = "debug={debug}"
+        clif.cache_input(ref mode)
+        clif.cache_input(ref source)
+        for i in 0..packages.len() {
+            const item = packages.borrow(i)
+            clif.cache_input(ref item.root)
+            clif.cache_input(ref item.name)
+            clif.cache_input(ref item.entry)
+        }
+        if clif.cache_fresh() { return Ok(true) }
+    }
     match modules.load_tracked(ref source, ref packages, active || debug) {
         case Err(e) { return Err(diagnostics.render(ref source, ref e)) }
         case Ok(loaded) {
             if active {
-                const mode = "debug={debug}"
-                clif.cache_input(ref mode)
                 for i in 0..loaded.inputs.len() {
                     const item = loaded.inputs.borrow(i)
-                    clif.cache_input(ref item.identity)
-                    if item.file != "" { clif.cache_input(ref item.source) }
+                    clif.cache_watch(ref item.probe, ref item.source)
                 }
-                if clif.cache_fresh() { return Ok(true) }
             }
             var m = verify(ref source, semantic.check_nodes(loaded.nodes))?
             if debug { m.inputs = loaded.inputs }

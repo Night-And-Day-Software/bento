@@ -53,5 +53,45 @@ grep '^compiled ' stats
 "$compiler" build -v --no-incremental -o uncached 2>stats
 test ! -d .parcel-cache
 printf '36\n' | cmp - <(./uncached)
+# Missing local candidates are dependencies even when bundled math wins.
+rm src/math.parcel
+sed -i 's/math.answer()/math.min(12, 13)/' src/main.parcel
+"$compiler" build
+printf '12\n' | cmp - <(target/dev/demo)
+printf 'declare pub min(a:int,b:int):int { return b }\n' >src/first.parcel
+ln -s first.parcel src/math.parcel
+"$compiler" build
+printf '13\n' | cmp - <(target/dev/demo)
+printf 'declare pub min(a:int,b:int):int { return 14 }\n' >src/second.parcel
+ln -sfn second.parcel src/math.parcel
+"$compiler" build
+printf '14\n' | cmp - <(target/dev/demo)
+mkdir src/math
+if "$compiler" build >error 2>&1; then exit 1; fi
+grep -q ambiguous error
+rm src/math.parcel
+mv src/second.parcel src/math/second.parcel
+"$compiler" build
+"$compiler" build -v 2>stats
+grep '^fresh ' stats
+printf 'invalid source\n' >src/math/extra.parcel
+if "$compiler" build >error 2>&1; then exit 1; fi
+grep -q extra.parcel error
+rm src/math/extra.parcel
+# Corrupt dependency metadata must trigger a full reload.
+for stamp in target/dev/.parcel-cache/*.stamp; do printf broken >"$stamp"; done
+"$compiler" build -v 2>stats
+grep '^compiled ' stats
+printf '14\n' | cmp - <(target/dev/demo)
+# Changing only a dependency entry leaves the previous file intact.
+(cd .. && "$compiler" new mathkit --lib)
+"$compiler" add mathkit --path ../mathkit
+printf '@bake(pkg.mathkit)\n@bake(std.io)\ndeclare main() { io.println(mathkit.answer()) }\n' >src/main.parcel
+"$compiler" build
+printf '42\n' | cmp - <(target/dev/demo)
+printf 'declare pub answer():int { return 43 }\n' >../mathkit/src/other.parcel
+sed -i 's/lib\.parcel/other.parcel/' ../mathkit/package.parcel
+"$compiler" build
+printf '43\n' | cmp - <(target/dev/demo)
 "$compiler" clean
 test ! -d target/dev/.parcel-cache

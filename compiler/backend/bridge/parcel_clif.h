@@ -9,6 +9,7 @@ extern "C" {
    Pass UTF-8 C strings. All inputs are borrowed for the duration of the call. */
 int64_t kc_cache_start(const char *output, int32_t optimize, int32_t verbose);
 int64_t kc_cache_input(const uint8_t *data, size_t len);
+int64_t kc_cache_watch(const char *key, const uint8_t *data, size_t len);
 int64_t kc_cache_fresh(void);
 int64_t kc_cache_save(const char *binary);
 int64_t kc_new(int32_t optimize);
