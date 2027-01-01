@@ -31,7 +31,7 @@ declare launch(binary:ref string):Result<int,string> {
 
 declare temporary(command:ref string, source:ref string, flags:ref List<string>, packages:ref List<modules.Package>, optimize:boolean, binary:ref string):Result<int,string> {
     if command == "run" {
-        linker.build_package(ref source, ref binary, ref flags, ref packages, optimize)?
+        linker.build_package(ref source, ref binary, ref flags, ref packages, optimize, 0)?
         return launch(ref binary)
     }
     const m = linker.checked(ref source, ref packages)?
@@ -63,7 +63,7 @@ declare temporary(command:ref string, source:ref string, flags:ref List<string>,
 }
 
 -- Run one command over one source file. `output` may be empty.
-declare execute(command:ref string, source:ref string, output:ref string, flags:ref List<string>, packages:ref List<modules.Package>, optimize:boolean):Result<int,string> {
+declare execute(command:ref string, source:ref string, output:ref string, flags:ref List<string>, packages:ref List<modules.Package>, optimize:boolean, cache:int):Result<int,string> {
     if command == "check" { linker.checked(ref source, ref packages)?; return Ok(0) }
     if command == "build" {
         var target = output.clone()
@@ -75,11 +75,11 @@ declare execute(command:ref string, source:ref string, output:ref string, flags:
             for j in 0..data.len() - 7 { stem.push(data.get(j)) }
             target = bytes.to_utf8(ref stem)?
         }
-        linker.build_package(ref source, ref target, ref flags, ref packages, optimize)?
+        linker.build_package(ref source, ref target, ref flags, ref packages, optimize, cache)?
         return Ok(0)
     }
     if command == "run" && output != "" {
-        linker.build_package(ref source, ref output, ref flags, ref packages, optimize)?
+        linker.build_package(ref source, ref output, ref flags, ref packages, optimize, cache)?
         return launch(ref output)
     }
     const pid = process.id()
@@ -93,7 +93,7 @@ declare execute(command:ref string, source:ref string, output:ref string, flags:
 }
 
 -- Without a source file, work on the nearest package.
-declare package_command(command:ref string, output:ref string, flags:ref List<string>, release:boolean):Result<int,string> {
+declare package_command(command:ref string, output:ref string, flags:ref List<string>, release:boolean, cache:int):Result<int,string> {
     const base = commands.root()?
     const unchanged = ""
     const project = resolve.resolve(ref base, ref unchanged, true)?
@@ -106,7 +106,7 @@ declare package_command(command:ref string, output:ref string, flags:ref List<st
         for i in 0..files.len() {
             const file = files.get(i)
             const none = ""
-            match execute(ref command, ref file, ref none, ref flags, ref project.packages, optimize) {
+            match execute(ref command, ref file, ref none, ref flags, ref project.packages, optimize, cache) {
                 case Ok(code) { if code != 0 { failures += 1 } }
                 case Err(message) { io.println("{file}: {message}"); failures += 1 }
             }
@@ -118,7 +118,7 @@ declare package_command(command:ref string, output:ref string, flags:ref List<st
     if (command == "build" || command == "run") && target == "" {
         target = commands.output(ref base, ref project.name, release, true)?
     }
-    return execute(ref command, ref entry, ref target, ref flags, ref project.packages, optimize)
+    return execute(ref command, ref entry, ref target, ref flags, ref project.packages, optimize, cache)
 }
 
 declare value_after(args:ref List<string>, i:int):Result<string,string> {
@@ -196,7 +196,7 @@ declare format_sources(args:ref List<string>):Result<int,string> {
 }
 
 declare usage() {
-    io.println("Usage: parcel <check|build|run|test> [source.parcel] [--release] [-o output] [-L directory] [-l library]")
+    io.println("Usage: parcel <check|build|run|test> [source.parcel] [--release] [-v] [--no-incremental] [-o output] [-L directory] [-l library]")
     io.println("       parcel fmt [source.parcel] [--check]")
     io.println("       parcel new <path> [--lib] [--entry file.parcel]")
     io.println("       parcel init [--lib] [--entry file.parcel]")
@@ -209,8 +209,11 @@ declare cli():Result<int,string> {
     const all = arguments()?
     var args = List<string>.new()
     var release = false
+    var cache = 1
     for i in 0..all.len() {
         const arg = all.get(i)
+        if arg == "--no-incremental" { cache = 0; continue }
+        if arg == "-v" || arg == "--verbose" { if cache != 0 { cache = 2 }; continue }
         if arg == "--release" { release = true }
         else { args.push(arg) }
     }
@@ -249,7 +252,7 @@ declare cli():Result<int,string> {
         }
         i += 2
     }
-    if source == "" { return package_command(ref command, ref output, ref flags, release) }
+    if source == "" { return package_command(ref command, ref output, ref flags, release, cache) }
     var packages = List<modules.Package>.new()
     const real = fs.canonical(ref source)
     if real != "" {
@@ -260,7 +263,7 @@ declare cli():Result<int,string> {
             packages = project.packages.clone()
         }
     }
-    return execute(ref command, ref source, ref output, ref flags, ref packages, release)
+    return execute(ref command, ref source, ref output, ref flags, ref packages, release, cache)
 }
 
 declare main() {

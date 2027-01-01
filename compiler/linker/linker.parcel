@@ -1,3 +1,5 @@
+@bake("../backend/clif.parcel")
+@bake("../syntax/parser.parcel")
 @bake(diagnostics)
 @bake(std.fs)
 @bake(std.path)
@@ -40,23 +42,41 @@ declare generate(m:ref semantic.Module, graph:ref List<mir.Op>, object:ref strin
         if node.kind == "Foreign" && path.file_name(ref node.file) == "net.parcel" { network = true; break }
     }
     link(object.clone(), binary.clone(), ref flags, network)?
+    clif.cache_save(ref binary)
     return fs.move_file(ref binary, ref output)
 }
 
 pub declare build(source:ref string, output:ref string, flags:ref List<string>):Result<boolean,string> {
     const packages = List<modules.Package>.new()
-    return build_package(ref source, ref output, ref flags, ref packages, false)
+    return build_package(ref source, ref output, ref flags, ref packages, false, 0)
 }
 
-pub declare build_package(source:ref string, output:ref string, flags:ref List<string>, packages:ref List<modules.Package>, optimize:boolean):Result<boolean,string> {
+pub declare build_package(source:ref string, output:ref string, flags:ref List<string>, packages:ref List<modules.Package>, optimize:boolean, cache:int):Result<boolean,string> {
     if output == "" || path.extension(ref output) == "parcel" || fs.kind(ref output) == 2 { return Err("unsafe output path {output}") }
     if fs.exists(ref output) && fs.canonical(ref output) == fs.canonical(ref source) { return Err("output would overwrite source") }
-    const m = checked(ref source, ref packages)?
-    return compile(m, ref output, ref flags, -1, optimize)
+    const active = cache != 0 && flags.len() == 0 && clif.cache_start(ref output, optimize, cache == 2)
+    match modules.load_tracked(ref source, ref packages, active) {
+        case Err(e) { return Err(diagnostics.render(ref source, ref e)) }
+        case Ok(loaded) {
+            if active {
+                for i in 0..loaded.inputs.len() {
+                    const item = loaded.inputs.borrow(i)
+                    clif.cache_input(ref item)
+                }
+                if clif.cache_fresh() { return Ok(true) }
+            }
+            const m = verify(ref source, semantic.check_nodes(loaded.nodes))?
+            return compile(m, ref output, ref flags, -1, optimize)
+        }
+    }
 }
 
 pub declare checked(source:ref string, packages:ref List<modules.Package>):Result<semantic.Module,string> {
-    match semantic.check_package(ref source, ref packages) {
+    return verify(ref source, semantic.check_package(ref source, ref packages))
+}
+
+declare verify(source:ref string, outcome:Result<semantic.Module,parser.Diagnostic>):Result<semantic.Module,string> {
+    match outcome {
         case Err(e) { return Err(diagnostics.render(ref source, ref e)) }
         case Ok(m) {
             const graph = mir.lower(ref m)

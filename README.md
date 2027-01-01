@@ -62,6 +62,10 @@ The package includes the Cranelift bridge, standard library and runtime
 sources. Set `PARCEL_CC` to select a different host C compiler. The
 Linux installer does not support macOS, Windows or ARM yet.
 
+`parcel build` and package `parcel run` reuse unchanged work by default.
+Run `parcel build -v` to see how many functions were reused or whether the
+executable is fresh. Use `--no-incremental` to bypass the cache.
+
 ## Packages
 
 ```bash
@@ -116,7 +120,7 @@ The Rust seed uses Logos and Chumsky. The Parcel compiler has its own frontend, 
 ### Build with a released compiler
 
 On x86-64 Linux with glibc 2.35 or newer, run this from the repository root
-with Bash, curl, GNU coreutils, tar, gzip, patchelf and a C toolchain.
+with Bash, curl, GNU coreutils, tar, gzip, patchelf, Cargo, Rust and a C toolchain.
 
 ```sh
 bash tools/bootstrap/from-release.sh
@@ -125,7 +129,8 @@ target/bootstrap/parcel check examples/mvp.parcel
 
 The [bootstrap script](tools/bootstrap/from-release.sh) verifies the downloaded
 archive against a pinned SHA-256 digest before extraction. It compiles the
-checkout with the released Parcel compiler and its Cranelift bridge, then
+checkout with the released Parcel compiler, builds the current Cranelift
+bridge with Cargo and links it into the new compiler. It then
 checks that the new compiler runs the MVP and prints `35`. Keep the resulting
 compiler and bridge together in `target/bootstrap/`. Run it from the checkout
 so it finds the standard library and C runtime. For offline builds set
@@ -133,7 +138,7 @@ so it finds the standard library and C runtime. For offline builds set
 
 ### Verify self-hosting from Rust
 
-Use the Rust seed when changing the bridge ABI or introducing syntax the
+Use the Rust seed when introducing syntax the
 pinned compiler cannot parse. On x86-64 Linux, run the following from the
 repository root with a fresh output directory.
 
@@ -150,11 +155,8 @@ Nix store. Use the Ubuntu-built GitHub artifact for distribution.
 For the same build used by routine Linux packaging CI, run
 `bash tools/distribution/build.sh --from-release` followed by
 `bash tools/distribution/test.sh`. On relevant pull requests and pushes to
-`main`, CI uses the pinned compiler when the bridge, workspace manifest and
-lockfile match the release. Other inputs, version tags and manual runs use
-the Rust seed. When updating the pin, refresh the digest in
-[package.yml](.github/workflows/package.yml) from the release checkout with
-`git ls-tree HEAD Cargo.lock Cargo.toml compiler/backend/bridge | sha256sum`.
+`main`, CI uses the pinned compiler and builds only the bridge with Rust.
+Version tags and manual runs build from the Rust seed.
 
 Maintainers can publish a persistent release by pushing a version tag
 such as `v0.1.0`. GitHub Actions runs the same installation tests before

@@ -740,11 +740,14 @@ name = "parcel-clif"
 version = "0.1.0"
 dependencies = [
  "anyhow",
+ "blake3",
  "cranelift-codegen",
  "cranelift-module",
  "cranelift-native",
  "cranelift-object",
  "cranelift-reader",
+ "libc",
+ "tempfile",
 ]
 
 [[package]]

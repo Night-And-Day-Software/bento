@@ -2264,7 +2264,7 @@ declare pub check(source:ref string):Result<Module,parser.Diagnostic> {
     return check_nodes(nodes)
 }
 
-declare check_nodes(nodes:List<ast.Node>):Result<Module,parser.Diagnostic> {
+pub declare check_nodes(nodes:List<ast.Node>):Result<Module,parser.Diagnostic> {
     const claims = traits.collect(ref nodes)?
     var c = Checker {
         dispatch:List<Target>.new()
