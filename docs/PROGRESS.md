@@ -756,6 +756,10 @@
   workspace tests, the CLI build and checksums, CLI isolation, 122 tests
   across 17 individual Parcel suites, 522 ownership traces, 207 rejected
   sequences, cleanup traces, documentation links and whitespace checks.
+- Passed the installed-package and upgrade checks, all 40 compiler source
+  checks and a fresh isolated bootstrap. Generations B, C and D matched
+  byte for byte. B and C passed independent comparisons including DWARF
+  output, and the GDB breakpoint and backtrace also passed with B.
 - Local variable inspection remains open. An additional build of
   `examples/stdlib.parcel` rejected the print type `number` with and
-  without debug information. Source and isolated bootstrap audits are running.
+  without debug information.
