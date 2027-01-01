@@ -140,6 +140,15 @@ To build an installer locally, run `bash tools/distribution/build.sh` and
 and checksum appear in `target/dist/`. Local Nix builds reference the
 Nix store. Use the Ubuntu-built GitHub artifact for distribution.
 
+For the same build used by routine Linux packaging CI, run
+`bash tools/distribution/build.sh --from-release` followed by
+`bash tools/distribution/test.sh`. On relevant pull requests and pushes to
+`main`, CI uses the pinned compiler when the bridge, workspace manifest and
+lockfile match the release. Other inputs, version tags and manual runs use
+the Rust seed. When updating the pin, refresh the digest in
+[package.yml](.github/workflows/package.yml) from the release checkout with
+`git ls-tree HEAD Cargo.lock Cargo.toml compiler/backend/bridge | sha256sum`.
+
 Maintainers can publish a persistent release by pushing a version tag
 such as `v0.1.0`. GitHub Actions runs the same installation tests before
 uploading the archive and checksum to GitHub Releases.
