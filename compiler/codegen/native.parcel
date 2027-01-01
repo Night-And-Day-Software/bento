@@ -187,6 +187,34 @@ impl Body {
         self.nodes.push(node)
         return (self.nodes.len() - 1) * 8
     }
+    declare pub float_text(ref mut self, value:int, input:ref string, digits:int, mode:int):int {
+        var precision = digits
+        var style = mode
+        if precision < 0 {
+            precision = 6
+            if style == 0 { precision = 15; if input == "f32" { precision = 7 } }
+        } else { if style == 0 { style = 102 } }
+        if style == 0 { style = 103 }
+        const pattern = "%.{precision}"
+        const raw = bytes.from_utf8(ref pattern)
+        const format = self.storage(1)
+        const zero = self.value("iconst.i64 0")
+        self.line(" store v{zero}, v{format}")
+        for j in 0..raw.len() + 1 {
+            var c = style
+            if j < raw.len() { c = raw.get(j) as int }
+            const code = self.value("iconst.i64 {c}")
+            self.line(" istore8 v{code}, v{format}+{j}")
+        }
+        var real = self.unpack(value, ref input)
+        if input == "f32" { real = self.value("fpromote.f64 v{real}") }
+        const formatted = self.storage(50)
+        const cap = self.value("iconst.i64 400")
+        const count = self.value("call fn25(v{formatted}, v{cap}, v{format}, v{real})")
+        const bad = self.value("icmp_imm uge v{count}, 400")
+        self.line(" trapnz v{bad}, user1")
+        return formatted
+    }
     declare pub load(ref mut self, node:int):int {
         const offset = self.offset(node)
         return self.value("stack_load.i64 ss0+{offset}")
@@ -1511,31 +1539,7 @@ declare lower(debug_handle:int, m:ref semantic.Module, graph:ref List<mir.Op>, e
                 body.line(" call fn24(v{value}, v{formatted})")
             }
             if floating(ref input) {
-                var precision = spec.precision
-                var style = spec.style
-                if precision < 0 {
-                    precision = 6
-                    if style == 0 { precision = 15; if input == "f32" { precision = 7 } }
-                } else { if style == 0 { style = 102 } }
-                if style == 0 { style = 103 }
-                const pattern = "%.{precision}"
-                const raw = bytes.from_utf8(ref pattern)
-                const format = body.storage(1)
-                const zero = body.value("iconst.i64 0")
-                body.line(" store v{zero}, v{format}")
-                for j in 0..raw.len() + 1 {
-                    var c = style
-                    if j < raw.len() { c = raw.get(j) as int }
-                    const code = body.value("iconst.i64 {c}")
-                    body.line(" istore8 v{code}, v{format}+{j}")
-                }
-                var real = body.unpack(value, ref input)
-                if input == "f32" { real = body.value("fpromote.f64 v{real}") }
-                formatted = body.storage(50)
-                const cap = body.value("iconst.i64 400")
-                const count = body.value("call fn25(v{formatted}, v{cap}, v{format}, v{real})")
-                const bad = body.value("icmp_imm uge v{count}, 400")
-                body.line(" trapnz v{bad}, user1")
+                formatted = body.float_text(value, ref input, spec.precision, spec.style)
             }
             if (integral(ref input) && input != "char") || input == "u128" || input == "i128" {
                 var signed = 1
@@ -1946,9 +1950,14 @@ declare lower(debug_handle:int, m:ref semantic.Module, graph:ref List<mir.Op>, e
                         } else { body.line(" call fn2(v{v})") }
                     }
                     else {
-                        if input != "string" { return Err("unsupported print type {input}") }
-                        body.value("call fn5(v{v})")
-                        if value.kind == "Text" || value.kind == "Call" { body.line(" call fn4(v{v})") }
+                        if floating(ref input) {
+                            const text = body.float_text(v, ref input, -1, 0)
+                            body.value("call fn5(v{text})")
+                        } else {
+                            if input != "string" { return Err("unsupported print type {input}") }
+                            body.value("call fn5(v{v})")
+                            if value.kind == "Text" || value.kind == "Call" { body.line(" call fn4(v{v})") }
+                        }
                     } }
                 }
             } else {
@@ -1993,6 +2002,16 @@ declare lower(debug_handle:int, m:ref semantic.Module, graph:ref List<mir.Op>, e
         if addr < 0 { return Err("missing constant in {f.text}") }
         const id = j + 4
         symbols = "{symbols} gv{id} = symbol u1:{addr}\n"
+    }
+    if debug_handle >= 0 {
+        for j in 0..body.nodes.len() {
+            const node = body.nodes.get(j)
+            const binding = m.nodes.borrow(node)
+            if binding.kind != "Parameter" && binding.kind != "Const" && binding.kind != "Var" { continue }
+            if m.modes.get(node) != "" { continue }
+            const kind = m.types.get(node)
+            if clif.debug_local(debug_handle, ref binding.text, ref kind, j * 8) < 0 { return Err(clif.error()) }
+        }
     }
     const size = (body.nodes.len() + 1) * 8
     return Ok("function %body{sig} {{\n ss0 = explicit_slot {size}\n{body.slots}{imports}{symbols}{body.finish()}")

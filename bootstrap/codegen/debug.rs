@@ -5,7 +5,14 @@ use gimli::{
 };
 use object::{RelocationEncoding, RelocationFlags, RelocationKind, SectionKind};
 
+pub(super) struct Local {
+    pub name: String,
+    pub ty: String,
+    pub offset: u32,
+}
+
 pub(super) struct Function<T> {
+    pub locals: Vec<Local>,
     pub id: cranelift_module::FuncId,
     pub name: String,
     pub size: u64,
@@ -55,6 +62,7 @@ pub(super) fn write<'a, T>(
         .set(DW_AT_stmt_list, AttributeValue::LineProgramRef);
     let mut symbols = vec![];
     let mut files = std::collections::HashMap::new();
+    let mut types = std::collections::HashMap::new();
     for f in functions {
         let address = Address::Symbol {
             symbol: symbols.len(),
@@ -66,6 +74,47 @@ pub(super) fn write<'a, T>(
         entry.set(DW_AT_name, AttributeValue::String(f.name.into_bytes()));
         entry.set(DW_AT_low_pc, AttributeValue::Address(address));
         entry.set(DW_AT_high_pc, AttributeValue::Udata(f.size));
+        // Cranelift gives explicit slot offsets relative to the post-prologue RSP.
+        if cfg!(target_arch = "x86_64") {
+            let mut seen = std::collections::HashSet::new();
+            for local in f.locals {
+                if local.name.is_empty()
+                    || !local.name.chars().all(|c| c == '_' || c.is_alphanumeric())
+                    || !seen.insert(local.name.clone())
+                {
+                    continue;
+                }
+                let (encoding, size) = match local.ty.as_str() {
+                    "int" | "isize" => (gimli::DW_ATE_signed, 8),
+                    "i8" => (gimli::DW_ATE_signed, 1),
+                    "i16" => (gimli::DW_ATE_signed, 2),
+                    "i32" => (gimli::DW_ATE_signed, 4),
+                    "u64" | "usize" => (gimli::DW_ATE_unsigned, 8),
+                    "u8" => (gimli::DW_ATE_unsigned, 1),
+                    "u16" => (gimli::DW_ATE_unsigned, 2),
+                    "u32" | "char" => (gimli::DW_ATE_unsigned, 4),
+                    "boolean" => (gimli::DW_ATE_boolean, 1),
+                    "number" | "f64" => (gimli::DW_ATE_float, 8),
+                    "f32" => (gimli::DW_ATE_float, 4),
+                    _ => continue,
+                };
+                let ty = *types.entry(local.ty.clone()).or_insert_with(|| {
+                    let ty = unit.add(root, gimli::DW_TAG_base_type);
+                    let base = unit.get_mut(ty);
+                    base.set(DW_AT_name, AttributeValue::String(local.ty.into_bytes()));
+                    base.set(gimli::DW_AT_encoding, AttributeValue::Encoding(encoding));
+                    base.set(gimli::DW_AT_byte_size, AttributeValue::Udata(size));
+                    ty
+                });
+                let var = unit.add(id, gimli::DW_TAG_variable);
+                let var = unit.get_mut(var);
+                var.set(DW_AT_name, AttributeValue::String(local.name.into_bytes()));
+                var.set(gimli::DW_AT_type, AttributeValue::UnitRef(ty));
+                let mut location = Expression::new();
+                location.op_breg(gimli::Register(7), local.offset.into());
+                var.set(gimli::DW_AT_location, AttributeValue::Exprloc(location));
+            }
+        }
         let lines = &mut unit.line_program;
         lines.begin_sequence(Some(address));
         let mut prev = None;

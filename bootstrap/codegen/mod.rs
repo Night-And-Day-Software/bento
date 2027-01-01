@@ -215,6 +215,7 @@ fn emit(
         // hold the caller's slot address, so reborrows preserve identity.
         let zero = b.ins().iconst(types::I64, 0);
         let blocks: Vec<_> = f.labels.iter().map(|_| b.create_block()).collect();
+        let mut debug_slots = Vec::new();
         let mut slots = Vec::new();
         for (i, slot) in f.slots.iter().enumerate() {
             let address = if slot.mode == Mode::Owned || i >= f.params {
@@ -223,6 +224,9 @@ fn emit(
                     abi(slot.ty, slot.mode).bytes(),
                     3,
                 ));
+                if lines.is_some() && slot.mode == Mode::Owned {
+                    debug_slots.push((stack, slot));
+                }
                 let addr = b.ins().stack_addr(types::I64, stack, 0);
                 if i < f.params {
                     let arg = b.block_params(entry)[i];
@@ -718,7 +722,16 @@ fn emit(
                         ))
                     })
                     .collect();
+                let locals = debug_slots
+                    .into_iter()
+                    .map(|(stack, slot)| debug::Local {
+                        name: slot.name.clone(),
+                        ty: slot.ty.name().into(),
+                        offset: ctx.compiled_code().unwrap().sized_stackslot_offsets[stack],
+                    })
+                    .collect();
                 lines.push(debug::Function {
+                    locals,
                     id: *id,
                     name: f.name.clone(),
                     size: buf.data().len() as u64,

@@ -9,6 +9,7 @@ pub(super) struct Locations {
     current: Option<(usize, String)>,
     blocks: HashMap<u32, usize>,
     offsets: Vec<usize>,
+    locals: Vec<debug::Local>,
     functions: Vec<debug::Function<(usize, usize)>>,
 }
 
@@ -72,6 +73,25 @@ pub extern "C" fn kc_debug_block(h: i64, block: i64, start: i64) -> i64 {
     })
 }
 
+/// # Safety
+/// Name and type must be readable UTF-8 C strings.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn kc_debug_local(
+    h: i64,
+    name: *const c_char,
+    ty: *const c_char,
+    offset: i64,
+) -> i64 {
+    invoke(|s| {
+        s.unit(h)?.locations.locals.push(debug::Local {
+            name: unsafe { text(name) }?,
+            ty: unsafe { text(ty) }?,
+            offset: offset.try_into()?,
+        });
+        Ok(0)
+    })
+}
+
 impl Locations {
     pub(super) fn annotate(&mut self, func: &mut ir::Function) {
         if self.current.is_none() {
@@ -108,7 +128,14 @@ impl Locations {
                 .ok_or_else(|| anyhow!("invalid debug location"))?;
             rows.push((r.start, (file, *offset)));
         }
+        let mut locals = std::mem::take(&mut self.locals);
+        // Parcel packs all source bindings into explicit stack slot zero.
+        for local in &mut locals {
+            local.offset +=
+                ctx.compiled_code().unwrap().sized_stackslot_offsets[ir::StackSlot::from_u32(0)];
+        }
         self.functions.push(debug::Function {
+            locals,
             id,
             name,
             size: buf.data().len() as u64,

@@ -1143,7 +1143,7 @@ Use `-v` or `--verbose` for reuse counts or a fresh build message on stderr. Use
 
 ### Native debugging
 
-In the dev profile, both compilers emit DWARF 4 function names and source lines by default for package builds and runs. Set `debug = true` or `false` in either profile to override its default. Explicit source builds and release builds default to no debug information. Use `-g` or `--debug` to enable it for an invocation. Optimizations may combine lines. Local variable inspection is still open.
+In the dev profile, both compilers emit DWARF 4 function names and source lines by default for package builds and runs. Set `debug = true` or `false` in either profile to override its default. Explicit source builds and release builds default to no debug information. Use `-g` or `--debug` to enable it for an invocation. Optimizations may combine lines. On x86-64 Linux, use GDB’s `info locals` after initialization to inspect owned scalar parameters and local variables (integers up to 64 bits, characters as code points, booleans and floats). Locations are function-wide. Values outside a binding’s lifetime, during function entry or exit, and for shadowed names are unreliable. References, strings and aggregates have no debugger representation yet.
 
 For example, from the repository root, run `parcel build -g examples/mvp.parcel -o mvp`, then `gdb ./mvp`. In GDB, use `break mvp.parcel:3`, `run`, `bt` and `continue` to stop in `add`, inspect the call stack and finish with output `35`.
 
@@ -1468,8 +1468,9 @@ The output helper encodes a valid scalar as one to four UTF-8 bytes.
 The standalone emitter stores IEEE binary32 and binary64 bit patterns in
 integer slots. Arithmetic and comparisons unpack them into floating-point
 registers. Float literals currently use the host C library's strtof and
-strtod under the default C locale. Floating-point formatting, remainder
-and some wide operations remain outside this native subset. Wide integers
+strtod under the default C locale. The self-hosted Linux compiler uses strfromd for
+interpolation and `io.println`, with up to 7 significant digits for `f32`
+and 15 for `number` by default. Floating-point remainder and some wide operations remain outside this native subset. Wide integers
 use two words. Unsigned multiplication checks each addition and doubling.
 Wide division, signed wide multiplication and wide float conversions are
 currently rejected.

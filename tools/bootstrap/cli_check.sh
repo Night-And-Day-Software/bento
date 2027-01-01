@@ -16,6 +16,19 @@ export PARCEL_CC
 "$compiler" --help | grep -q 'check|build|run|test'
 "$compiler" --version | grep -qx 'parcel 0.1.0'
 "$compiler" check examples/mvp.parcel
+"$compiler" run examples/stdlib.parcel >"$work/out"
+printf 'Hello, Parcel\n42\n7\n10\n1.41421356237309\n' | cmp - "$work/out"
+cat >"$work/float.parcel" <<'SOURCE'
+@bake(std.io)
+declare main() {
+    const small:f32 = 1.23456789
+    io.println(small)
+    io.println(-2.5)
+    io.println("{small}")
+}
+SOURCE
+"$compiler" run "$work/float.parcel" >"$work/out"
+printf '1.234568\n-2.5\n1.234568\n' | cmp - "$work/out"
 root=$PWD
 (
     export PARCEL_RUNTIME="$root/std/runtime/host.c" PARCEL_STDLIB="$root/std"

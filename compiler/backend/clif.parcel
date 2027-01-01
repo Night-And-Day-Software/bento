@@ -11,6 +11,7 @@ extern "C" {
     declare kc_declare(handle:int, name:cstr, signature:cstr, imported:i32):int
     declare kc_debug_file(handle:int, path:cstr, source:cstr):int
     declare kc_debug_function(handle:int, path:cstr, name:cstr):int
+    declare kc_debug_local(handle:int, name:cstr, ty:cstr, offset:int):int
     declare kc_debug_block(handle:int, block:int, start:int):int
     declare kc_define(handle:int, index:int, source:cstr):int
     declare kc_data(handle:int, name:cstr, data:cstr, size:usize):int
@@ -138,6 +139,16 @@ pub declare debug_function(h:int, file:ref string, name:ref string):int {
     }
 }
 
+pub declare debug_local(h:int, name:ref string, ty:ref string, offset:int):int {
+    const n = copy(ref name)
+    const t = copy(ref ty)
+    unsafe {
+        const status = kc_debug_local(h, n as cstr, t as cstr, offset)
+        free(n)
+        free(t)
+        return status
+    }
+}
 pub declare debug_block(h:int, block:int, start:int):int {
     unsafe { return kc_debug_block(h, block, start) }
 }

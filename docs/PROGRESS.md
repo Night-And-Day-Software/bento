@@ -763,3 +763,20 @@
 - Local variable inspection remains open. An additional build of
   `examples/stdlib.parcel` rejected the print type `number` with and
   without debug information.
+
+## Floating-point output and scalar debugger inspection
+
+- Shared the self-hosted interpolation formatter with `io.println` for
+  `number` and `f32`. Added CLI checks for both precisions and the exact
+  output of `examples/stdlib.parcel`, including `1.41421356237309`.
+- Both compilers now emit DWARF types and stack locations for owned scalar
+  locals and parameters on x86-64 Linux. Added readelf coverage. In GDB
+  both MVP builds showed x = 10 and y = 25 on line 9 and a = 10 and b = 25
+  on line 3. The MVP printed 35.
+- Passed bootstrap lint, 146 workspace tests, CLI build, checksums, CLI
+  checks and 122 Parcel tests across 17 suites. The sequence model matched
+  522 native traces and rejected 207 invalid sequences. Cleanup paths,
+  spec file links and git diff whitespace checks passed.
+- Locations cover whole functions. Precise scope ranges, shadowing,
+  references, aggregates, strings, wide integers and other architectures
+  remain open. The isolated multi-generation bootstrap was not rerun.

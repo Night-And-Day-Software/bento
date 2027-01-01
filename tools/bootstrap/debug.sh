@@ -25,6 +25,8 @@ readelf --debug-dump=decodedline app >lines
 grep -E 'mvp.parcel +3 ' lines
 readelf --debug-dump=info app >info
 grep -E "DW_AT_name +: add$" info
+grep -E "DW_AT_name +: y$" info
+grep -F 'DW_OP_breg7' info
 printf '35\n' | cmp - <(./app)
 "$compiler" build mvp.parcel -o app
 if has_debug app; then exit 1; fi
