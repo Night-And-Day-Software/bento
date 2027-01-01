@@ -667,3 +667,14 @@
 - Import resolution and parsing still run on each invocation. Explicit
   native library options bypass reuse. Use `--no-incremental` after
   replacing a system library or linker in place.
+
+## Parcel coding skill
+
+- Expanded the [Parcel skill](../skills/parcel/SKILL.md) with a runnable
+  counter, ownership diagnostics, package commands and native build guidance.
+- Validated the skill metadata, links, section references and whitespace.
+  The Rust seed and self-hosted compiler both passed the counter test and
+  printed `35`. The seed rejected a mutable borrow of an immutable counter.
+- Cargo formatting and all 146 workspace tests passed. The Parcel suites,
+  native MVP, ownership model and cleanup traces passed. Full compiler
+  source checks and a fresh isolated bootstrap are running.
