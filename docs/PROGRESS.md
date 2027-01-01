@@ -544,3 +544,14 @@
   traces and `git diff --check` passed.
 - At push time, workspace tests, bootstrap verification and a fresh bootstrap
   were running. Windows confirmation remains with native CI.
+
+## Windows package debug linking (§24)
+
+- Windows CI reached the package link after the root fix. MinGW reported
+  overflowing absolute 32-bit references to DWARF abbreviation and line
+  sections. The seed now uses COFF section offsets for these references
+  and keeps function addresses absolute. Debug emission is seed-only.
+- The previous workspace run passed. Formatting, the build and all five
+  project tests passed after this change on Linux. Workspace retest and
+  bootstrap checks are in progress. The Windows package smoke test exercises
+  the affected linker path in CI.

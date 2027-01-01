@@ -130,9 +130,17 @@ pub(super) fn write(
     })?;
     sections.for_each(|kind, s| -> anyhow::Result<()> {
         for r in &s.1 {
-            let symbol = match r.target {
-                RelocationTarget::Symbol(i) => symbols[i],
-                RelocationTarget::Section(k) => obj.section_symbol(ids[&k]),
+            let (symbol, relocation) = match r.target {
+                RelocationTarget::Symbol(i) => (symbols[i], RelocationKind::Absolute),
+                RelocationTarget::Section(k) => {
+                    // DWARF section offsets must exclude the PE image base.
+                    let relocation = if obj.format() == object::BinaryFormat::Coff {
+                        RelocationKind::SectionOffset
+                    } else {
+                        RelocationKind::Absolute
+                    };
+                    (obj.section_symbol(ids[&k]), relocation)
+                }
             };
             obj.add_relocation(
                 ids[&kind],
@@ -141,7 +149,7 @@ pub(super) fn write(
                     symbol,
                     addend: r.addend,
                     flags: RelocationFlags::Generic {
-                        kind: RelocationKind::Absolute,
+                        kind: relocation,
                         encoding: RelocationEncoding::Generic,
                         size: r.size * 8,
                     },
