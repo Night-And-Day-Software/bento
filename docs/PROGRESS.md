@@ -555,3 +555,15 @@
   project tests passed after this change on Linux. Workspace retest and
   bootstrap checks are in progress. The Windows package smoke test exercises
   the affected linker path in CI.
+
+## Rust dependency caching in CI
+
+- Added Swatinem/rust-cache v2.9.3, pinned to its commit, before the native
+  matrix and Linux distribution builds. Default job keys keep packaging
+  separate. Parcel still builds from the checkout.
+- Both workflows passed actionlint. Formatting, the locked seed build and
+  `git diff --check` passed. Workspace tests and all three native jobs passed
+  on the preceding compiler revision. Bootstrap source verification passed
+  and the fresh bootstrap reached stage D with identical B and C binaries.
+- Confirm cache reuse on subsequent GitHub Actions runs. Packaging runs on
+  main, version tags or manual dispatch.

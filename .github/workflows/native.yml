@@ -21,6 +21,8 @@ jobs:
       - name: Select MinGW on Windows
         if: runner.os == 'Windows'
         run: echo "CC=gcc" >> "$GITHUB_ENV"
+      - name: Cache Rust dependencies
+        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
       - run: cargo build --locked
       - name: Check the native MVP
         run: test "$(target/debug/parcel run examples/mvp.parcel | tr -d '\r')" = 35
