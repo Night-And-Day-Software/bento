@@ -834,3 +834,8 @@
 - Workspace semantic comparison exposed private method calls from
   `load_tracked`. Made `kind` and `resolve` callable on the private
   `Loader` type, matching `load`.
+- After the visibility fix, bootstrap lint and all 147 workspace tests
+  passed with two Cargo jobs, including semantic comparison and native
+  relocation rebinding. Verified seed checksums, both bridge exports,
+  branch ancestry and whitespace. The remaining release checks are the
+  self-hosted build, output checksums, native MVP, CLI and Parcel suites.
