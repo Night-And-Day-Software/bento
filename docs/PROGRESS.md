@@ -581,3 +581,16 @@
   Rust bootstrap were started separately.
 - Only x86-64 Linux is covered. CI still uses the Rust seed. Rebuild from
   Rust when changes require a new parser or incompatible bridge ABI.
+
+## Linux packaging CI with the pinned compiler
+
+- Relevant PRs and main builds use the verified bootstrap release when
+  the bridge and workspace Cargo inputs match. Changes to those inputs,
+  version tags and manual builds use the Rust seed. PR packages run the
+  installer tests without publishing artifacts. Native checks are unchanged.
+- Passed actionlint, ShellCheck, formatting, locked seed build, workspace
+  tests, git diff checks and selection tests for matching and changed trees.
+  The online release build and distribution tests passed, including the MVP,
+  upgrades, dependency removal and uninstall. Independent multi-generation
+  bootstrap and source verification were not rerun for this CI change.
+- Confirm the selected job in Actions. Timing improvements remain unmeasured.
