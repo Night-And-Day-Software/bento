@@ -714,6 +714,8 @@
   and 698 ms after. Median semantic analysis went from 31,971 to 30,204 ms.
   In three interleaved checks per CLI on the updated compiler source,
   median wall time fell from 17.343 s to 8.129 s.
+  One uncached self-build each took 321.821 s before and 203.349 s after.
+  Both resulting compilers ran the MVP and printed 35.
   Other checks were running concurrently, so small differences are uncertain.
 - Passed lint, 146 workspace tests, bootstrap source verification, the §27
   output check, 522 native ownership traces, 207 rejected sequences, cleanup
