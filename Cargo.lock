@@ -746,7 +746,9 @@ dependencies = [
  "cranelift-native",
  "cranelift-object",
  "cranelift-reader",
+ "gimli",
  "libc",
+ "object",
  "tempfile",
 ]
 

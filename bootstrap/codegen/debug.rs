@@ -5,11 +5,11 @@ use gimli::{
 };
 use object::{RelocationEncoding, RelocationFlags, RelocationKind, SectionKind};
 
-pub(super) struct Function {
+pub(super) struct Function<T> {
     pub id: cranelift_module::FuncId,
     pub name: String,
     pub size: u64,
-    pub rows: Vec<(u32, crate::ast::Span)>,
+    pub rows: Vec<(u32, T)>,
 }
 
 #[derive(Clone)]
@@ -27,10 +27,11 @@ impl RelocateWriter for Section {
     }
 }
 
-pub(super) fn write(
+pub(super) fn write<'a, T>(
     product: &mut ObjectProduct,
-    sources: &crate::driver::Sources,
-    functions: Vec<Function>,
+    path: &std::path::Path,
+    functions: Vec<Function<T>>,
+    locate: impl Fn(T) -> (&'a std::path::Path, &'a str, usize),
 ) -> anyhow::Result<()> {
     let encoding = Encoding {
         format: Format::Dwarf32,
@@ -39,13 +40,7 @@ pub(super) fn write(
     };
     let mut dwarf = DwarfUnit::new(encoding);
     let unit = &mut dwarf.unit;
-    let path = sources
-        .paths()
-        .next()
-        .unwrap()
-        .to_string_lossy()
-        .as_bytes()
-        .to_vec();
+    let path = path.to_string_lossy().as_bytes().to_vec();
     unit.line_program = LineProgram::new(
         encoding,
         Default::default(),
@@ -68,32 +63,26 @@ pub(super) fn write(
         symbols.push(product.function_symbol(f.id));
         let id = unit.add(root, DW_TAG_subprogram);
         let entry = unit.get_mut(id);
-        entry.set(
-            DW_AT_name,
-            AttributeValue::String(sources.diagnostic(f.name).into_bytes()),
-        );
+        entry.set(DW_AT_name, AttributeValue::String(f.name.into_bytes()));
         entry.set(DW_AT_low_pc, AttributeValue::Address(address));
         entry.set(DW_AT_high_pc, AttributeValue::Udata(f.size));
         let lines = &mut unit.line_program;
         lines.begin_sequence(Some(address));
         let mut prev = None;
         for (offset, span) in f.rows {
-            let (file, local) = sources.locate(span);
-            let (id, breaks) = files.entry(&file.path).or_insert_with(|| {
+            let (file, text, start) = locate(span);
+            let (id, breaks) = files.entry(file).or_insert_with(|| {
                 let id = lines.add_file(
-                    LineString::String(file.path.to_string_lossy().as_bytes().to_vec()),
+                    LineString::String(file.to_string_lossy().as_bytes().to_vec()),
                     lines.default_directory(),
                     None,
                 );
                 (
                     id,
-                    file.text
-                        .match_indices('\n')
-                        .map(|(i, _)| i)
-                        .collect::<Vec<_>>(),
+                    text.match_indices('\n').map(|(i, _)| i).collect::<Vec<_>>(),
                 )
             });
-            let line = breaks.partition_point(|&i| i < local.start) as u64 + 1;
+            let line = breaks.partition_point(|&i| i < start) as u64 + 1;
             if prev == Some((*id, line)) {
                 continue;
             }

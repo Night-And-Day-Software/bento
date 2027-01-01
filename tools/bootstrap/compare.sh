@@ -62,12 +62,15 @@ verify_stage() (
     printf '35\n' | cmp - "$out/mvp.parcel.stdout"
     printf '3\n1\n2\n2\n5\n6\n1\n4\n' | cmp - "$out/destructors.parcel.stdout"
     echo "$stage built and ran 33 programs"
+    run_cli build -g examples/mvp.parcel -o /out/mvp-debug
+    readelf --debug-dump=decodedline "$out/mvp-debug" >"$out/mvp.lines"
+    grep -Eq "mvp.parcel +3 " "$out/mvp.lines"
     for file in examples/{*_tests,tests}.parcel compiler/tests/*.parcel; do
         echo "$stage testing $file"
         run_cli test "$file" >"$out/${file##*/}.suite" 2>&1
         grep -Eq '^[1-9][0-9]* passed, 0 failed$' "$out/${file##*/}.suite"
     done
-    awk '/passed, 0 failed$/ {n+=$1; suites++} END {exit !(n==120 && suites==17)}'  "$out"/*.suite
+    awk '/passed, 0 failed$/ {n+=$1; suites++} END {exit !(n==122 && suites==17)}'  "$out"/*.suite
 )
 verify_stage B &
 pid=$!

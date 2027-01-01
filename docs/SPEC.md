@@ -1131,23 +1131,25 @@ Use `parcel add mathkit --path ../mathkit` for a local dependency. The saved pat
 
 For `parcel add http --version 1.0`, set `PARCEL_REGISTRY` to a local directory containing unpacked packages such as `http/1.2.0/package.parcel`. Version strings use Cargo-style SemVer requirements. Each dependency keeps its compatible locked version or initially selects the highest matching version. A missing pinned version is an error. Local paths track live sources. No network registry, publishing or content verification is defined.
 
-The installed, self-hosted `parcel` provides `new`, `init`, `add`, `remove`, `clean`, `fmt`, `check`, `build`, `run` and `test`, with `--release`, `-o`, `-L` and `-l`. It locates its standard library through `PARCEL_STDLIB`, which the installer's launcher sets.
+The installed, self-hosted `parcel` provides `new`, `init`, `add`, `remove`, `clean`, `fmt`, `check`, `build`, `run` and `test`, with `--release`, `-g`, `-o`, `-L` and `-l`. It locates its standard library through `PARCEL_STDLIB`, which the installer's launcher sets.
 
 `parcel fmt [source.parcel] [--check]` normalizes brace indentation, selected operator and delimiter spacing, and trailing whitespace. It preserves line breaks between statements, comments and string contents. Package mode visits the entry and sources under `src/` and `tests/` without updating the lockfile. Check mode reports differences without writing and exits unsuccessfully if any file needs formatting. Both compilers parse the source before formatting and verify changed output before writing.
 
 ### Incremental compilation
 
-Both compilers cache persistent builds beside the executable in `.parcel-cache/`. Each invocation resolves and parses imports. When the source paths and contents, compiler, target, options, linker environment and executable digest match, the compiler skips semantic checks, code generation and linking. The self-hosted Linux compiler also fingerprints the loaded bridge and runtime sources. After an edit, the compiler checks the full program, reuses unchanged Cranelift functions and rebuilds relocations. The Rust seed also rebuilds debug locations when enabled. Explicit native library options (`-L` or `-l`) disable reuse.
+Both compilers cache persistent builds beside the executable in `.parcel-cache/`. Each invocation resolves and parses imports. When the source paths and contents, compiler, target, options, linker environment and executable digest match, the compiler skips semantic checks, code generation and linking. The self-hosted Linux compiler also fingerprints the loaded bridge and runtime sources. After an edit, the compiler checks the full program, reuses unchanged Cranelift functions and rebuilds relocations. Both compilers rebuild debug locations from the current sources even when they reuse machine code. Explicit native library options (`-L` or `-l`) disable reuse.
 
 Use `-v` or `--verbose` for reuse counts or a fresh build message on stderr. Use `--no-incremental` to bypass the cache, for example after replacing a system linker or library in place. Remove the adjacent cache directory to clear standalone or custom output caches.
 
-### Rust seed tooling
+### Native debugging
 
-The following features are available only in the Rust seed. Its package builds and runs emit DWARF 4 function names and source lines by default in dev builds. Set `debug = true` or `false` in either profile to override its default. Explicit source builds and release builds default to no debug information. Use `-g` or `--debug` to enable it for an invocation. Optimizations may combine lines. Local variable inspection is still open.
+In the dev profile, both compilers emit DWARF 4 function names and source lines by default for package builds and runs. Set `debug = true` or `false` in either profile to override its default. Explicit source builds and release builds default to no debug information. Use `-g` or `--debug` to enable it for an invocation. Optimizations may combine lines. Local variable inspection is still open.
 
 For example, from the repository root, run `parcel build -g examples/mvp.parcel -o mvp`, then `gdb ./mvp`. In GDB, use `break mvp.parcel:3`, `run`, `bt` and `continue` to stop in `add`, inspect the call stack and finish with output `35`.
 
-These tools accept a source path or use the nearest package.
+### Rust seed tooling
+
+These seed-only tools accept a source path or use the nearest package.
 
 - `parcel doc [source.parcel] [-o api.html]` writes HTML beside the source by default. It lists exported declarations, their public methods and the entry point. Place `---` comment lines immediately above a declaration to document it. Package mode documents the entry file.
 - `parcel emit [source.parcel] --kind ast|hir|mir|clif` prints the loaded syntax tree, resolved functions, checked MIR (default), or verified Cranelift IR before machine code generation. These diagnostic formats are unstable.

@@ -1,3 +1,4 @@
+@bake("../semantic/modules.parcel")
 @bake("../syntax/parser.parcel")
 @bake(std.process)
 @bake(std.io)
@@ -25,7 +26,8 @@ declare main() {
                 case None {}
             }
             mir.cleanup(ref m, ref mut graph)
-            match native.emit(ref m, ref graph, path, false) {
+            const inputs = List<modules.Input>.new()
+            match native.emit(ref m, ref graph, path, false, ref inputs) {
                 case Err(e) { io.println(e); process.exit_with(1) }
                 case Ok(_) {}
             }

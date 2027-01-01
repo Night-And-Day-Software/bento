@@ -110,9 +110,9 @@ Parcel implements a subset of the [proposed v0.1 specification](docs/SPEC.md).
 
 - [x] Lexer, parser, name resolution, type checking and ownership analysis
 - [x] Native code generation and [reproducible self-hosting on x86-64 Linux](docs/SELF_HOSTING.md#isolated-bootstrap)
+- [x] [DWARF function names and source lines](docs/SPEC.md#native-debugging) for GDB
 - [x] [Standard library](std/) modules for collections, files, JSON and networking
 - [ ] Full coverage of the [proposed standard library](docs/SPEC.md#19-standard-library)
 - [ ] Formal grammar, finalized lifetime rules and a stable contract ABI
-- [ ] Self-hosted CLI support for the Rust seed’s DWARF debugging options
 
 See the [progress log](docs/PROGRESS.md) for recent changes and test results.

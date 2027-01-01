@@ -13,6 +13,9 @@ int64_t kc_cache_fresh(void);
 int64_t kc_cache_save(const char *binary);
 int64_t kc_new(int32_t optimize);
 int64_t kc_declare(int64_t handle, const char *name, const char *signature, int32_t imported);
+int64_t kc_debug_file(int64_t handle, const char *path, const char *source);
+int64_t kc_debug_function(int64_t handle, const char *path, const char *name);
+int64_t kc_debug_block(int64_t handle, int64_t block, int64_t start);
 int64_t kc_define(int64_t handle, int64_t function, const char *clif);
 int64_t kc_data(int64_t handle, const char *name, const uint8_t *bytes, size_t size);
 /* Both operations consume the handle, including on output errors. */

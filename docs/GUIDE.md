@@ -45,6 +45,14 @@ Linux installer does not support macOS, Windows or ARM yet.
 Run `parcel build -v` to see how many functions were reused or whether the
 executable is fresh. Use `--no-incremental` to bypass the cache.
 
+## Debugging with GDB
+
+Package builds in the dev profile include function names and source lines.
+For a standalone file, use `parcel build -g hello.parcel -o hello`, then
+run `gdb ./hello`. In GDB, use `break main`, `run`, `next` and `bt` to step
+through the source and inspect the call stack. See [native debugging](SPEC.md#native-debugging)
+for profile settings and a breakpoint example.
+
 ## Packages
 
 ```bash

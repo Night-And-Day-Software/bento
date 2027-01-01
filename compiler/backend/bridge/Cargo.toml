@@ -7,6 +7,8 @@ edition = "2024"
 crate-type = ["cdylib"]
 
 [dependencies]
+gimli = { version = "0.31", features = ["write"] }
+object = { version = "0.36", features = ["write"] }
 anyhow = "1"
 cranelift-codegen = { version = "0.121", features = ["incremental-cache"] }
 blake3 = "1"

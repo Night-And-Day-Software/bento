@@ -1,7 +1,10 @@
 //! Thread-local object modules. The caller supplies complete Cranelift IR.
 #[path = "../../../../bootstrap/codegen/cache.rs"]
 mod cache;
+#[path = "../../../../bootstrap/codegen/debug.rs"]
+mod debug;
 mod incremental;
+mod locations;
 use anyhow::{Result, anyhow, ensure};
 use cranelift_codegen::{
     ir,
@@ -20,6 +23,7 @@ struct Unit {
     module: ObjectModule,
     functions: Vec<(FuncId, bool)>,
     data: usize,
+    locations: locations::Locations,
 }
 #[derive(Default)]
 struct State {
@@ -121,6 +125,7 @@ pub extern "C" fn kc_new(optimize: i32) -> i64 {
                 module,
                 functions: vec![],
                 data: 0,
+                locations: Default::default(),
             },
         );
         Ok(s.next)
@@ -214,6 +219,7 @@ pub unsafe extern "C" fn kc_define(h: i64, index: i64, src: *const c_char) -> i6
                 "unknown relocation target"
             );
         }
+        u.locations.annotate(&mut ctx.func);
         cranelift_codegen::verify_function(&ctx.func, u.module.isa())
             .map_err(|e| anyhow!("{e}"))?;
         if let Some(build) = build {
@@ -237,6 +243,7 @@ pub unsafe extern "C" fn kc_define(h: i64, index: i64, src: *const c_char) -> i6
         } else {
             u.module.define_function(id, &mut ctx)?;
         }
+        u.locations.record(id, &ctx)?;
         u.functions[index as usize].1 = true;
         Ok(0)
     })
@@ -275,7 +282,9 @@ pub unsafe extern "C" fn kc_emit(h: i64, path: *const c_char) -> i64 {
             "missing definition"
         );
         let path = unsafe { text(path) }?;
-        let bytes = u.module.finish().emit()?;
+        let mut product = u.module.finish();
+        u.locations.write(&mut product)?;
+        let bytes = product.emit()?;
         let mut out = std::fs::File::create_new(&path)?;
         if let Err(e) = out.write_all(&bytes) {
             drop(out);

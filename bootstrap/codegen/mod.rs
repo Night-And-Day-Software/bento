@@ -115,7 +115,13 @@ fn emit_object(
     emit(&mut module, &runtime, true, None, None, cache)?;
     let mut product = module.finish();
     if let Some(s) = sources {
-        debug::write(&mut product, s, lines)?;
+        for f in &mut lines {
+            f.name = s.diagnostic(std::mem::take(&mut f.name));
+        }
+        debug::write(&mut product, s.paths().next().unwrap(), lines, |span| {
+            let (file, local) = s.locate(span);
+            (&file.path, &file.text, local.start)
+        })?;
     }
     Ok(product.emit()?)
 }
@@ -125,7 +131,7 @@ fn emit(
     program: &mir::Program,
     runtime: bool,
     mut dump: Option<&mut String>,
-    mut lines: Option<&mut Vec<debug::Function>>,
+    mut lines: Option<&mut Vec<debug::Function<crate::ast::Span>>>,
     mut cache: Option<&mut cache::Cache>,
 ) -> Result<()> {
     let functions = program.bodies();

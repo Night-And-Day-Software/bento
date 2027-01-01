@@ -34,8 +34,8 @@ declare link(object:string, binary:string, flags:ref List<string>, network:boole
     return Ok(true)
 }
 
-declare generate(m:ref semantic.Module, graph:ref List<mir.Op>, object:ref string, binary:ref string, output:ref string, flags:ref List<string>, optimize:boolean):Result<boolean,string> {
-    native.emit(ref m, ref graph, object.clone(), optimize)?
+declare generate(m:ref semantic.Module, graph:ref List<mir.Op>, object:ref string, binary:ref string, output:ref string, flags:ref List<string>, optimize:boolean, inputs:ref List<modules.Input>):Result<boolean,string> {
+    native.emit(ref m, ref graph, object.clone(), optimize, ref inputs)?
     var network = false
     for i in 0..m.nodes.len() {
         const node = m.nodes.borrow(i)
@@ -48,24 +48,28 @@ declare generate(m:ref semantic.Module, graph:ref List<mir.Op>, object:ref strin
 
 pub declare build(source:ref string, output:ref string, flags:ref List<string>):Result<boolean,string> {
     const packages = List<modules.Package>.new()
-    return build_package(ref source, ref output, ref flags, ref packages, false, 0)
+    return build_package(ref source, ref output, ref flags, ref packages, false, 0, false)
 }
 
-pub declare build_package(source:ref string, output:ref string, flags:ref List<string>, packages:ref List<modules.Package>, optimize:boolean, cache:int):Result<boolean,string> {
+pub declare build_package(source:ref string, output:ref string, flags:ref List<string>, packages:ref List<modules.Package>, optimize:boolean, cache:int, debug:boolean):Result<boolean,string> {
     if output == "" || path.extension(ref output) == "parcel" || fs.kind(ref output) == 2 { return Err("unsafe output path {output}") }
     if fs.exists(ref output) && fs.canonical(ref output) == fs.canonical(ref source) { return Err("output would overwrite source") }
     const active = cache != 0 && flags.len() == 0 && clif.cache_start(ref output, optimize, cache == 2)
-    match modules.load_tracked(ref source, ref packages, active) {
+    match modules.load_tracked(ref source, ref packages, active || debug) {
         case Err(e) { return Err(diagnostics.render(ref source, ref e)) }
         case Ok(loaded) {
             if active {
+                const mode = "debug={debug}"
+                clif.cache_input(ref mode)
                 for i in 0..loaded.inputs.len() {
                     const item = loaded.inputs.borrow(i)
-                    clif.cache_input(ref item)
+                    clif.cache_input(ref item.identity)
+                    if item.file != "" { clif.cache_input(ref item.source) }
                 }
                 if clif.cache_fresh() { return Ok(true) }
             }
-            const m = verify(ref source, semantic.check_nodes(loaded.nodes))?
+            var m = verify(ref source, semantic.check_nodes(loaded.nodes))?
+            if debug { m.inputs = loaded.inputs }
             return compile(m, ref output, ref flags, false, optimize)
         }
     }
@@ -74,6 +78,7 @@ pub declare build_package(source:ref string, output:ref string, flags:ref List<s
 pub struct Verified {
     pub module:semantic.Module
     pub graph:List<mir.Op>
+    pub inputs:List<modules.Input>
 }
 
 pub declare checked(source:ref string, packages:ref List<modules.Package>):Result<Verified,string> {
@@ -87,7 +92,7 @@ declare verify(source:ref string, outcome:Result<semantic.Module,parser.Diagnost
             const graph = mir.lower(ref m)
             match ownership.verify(ref m, ref graph) {
                 case Some(e) { return Err(diagnostics.render(ref source, ref e)) }
-                case None { return Ok(Verified { module:m; graph:graph }) }
+                case None { return Ok(Verified { module:m; graph:graph; inputs:List<modules.Input>.new() }) }
             }
         }
     }
@@ -117,7 +122,7 @@ pub declare compile(input:Verified, output:ref string, flags:ref List<string>, t
     fs.create_dir(ref dir)?
     const object = "{dir}/program.o"
     const binary = "{dir}/program"
-    const outcome = generate(ref m, ref graph, ref object, ref binary, ref output, ref flags, optimize)
+    const outcome = generate(ref m, ref graph, ref object, ref binary, ref output, ref flags, optimize, ref input.inputs)
     if fs.exists(ref object) { fs.remove_file(ref object)? }
     if fs.exists(ref binary) { fs.remove_file(ref binary)? }
     fs.remove_dir(ref dir)?

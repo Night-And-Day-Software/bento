@@ -1,3 +1,4 @@
+@bake("../semantic/modules.parcel")
 @bake(layout)
 @bake(heap)
 @bake(tags)
@@ -704,7 +705,7 @@ declare copy_value(m:ref semantic.Module, body:ref mut Body, src:int, ty:string,
     return Ok(dst)
 }
 
-declare lower(m:ref semantic.Module, graph:ref List<mir.Op>, entry:int, imports:ref string, ids:ref List<int>, data_ids:ref List<int>, recursive:ref List<Recursive>):Result<string,string> {
+declare lower(debug_handle:int, m:ref semantic.Module, graph:ref List<mir.Op>, entry:int, imports:ref string, ids:ref List<int>, data_ids:ref List<int>, recursive:ref List<Recursive>):Result<string,string> {
     const start = graph.borrow(entry)
     const f = m.nodes.borrow(start.site)
     const sig = signature(ref m, start.site)?
@@ -727,6 +728,7 @@ declare lower(m:ref semantic.Module, graph:ref List<mir.Op>, entry:int, imports:
         body.serial += 1
     }
     if params != "" { params = "({params})" }
+    if debug_handle >= 0 && clif.debug_block(debug_handle, entry, f.start) < 0 { return Err(clif.error()) }
     body.line("block{entry}{params}:")
     var index = 0
     if aggregate { index = 1 }
@@ -797,6 +799,7 @@ declare lower(m:ref semantic.Module, graph:ref List<mir.Op>, entry:int, imports:
         const n = m.nodes.borrow(i)
         const ty = m.types.get(i)
         const k = op.kind.clone()
+        if debug_handle >= 0 && clif.debug_block(debug_handle, pc, n.start) < 0 { return Err(clif.error()) }
         body.line("block{pc}:")
         if k == "Case" {
             const context = tags.context(ref m, i)
@@ -2045,7 +2048,14 @@ declare char_writer(buffered:boolean):string {
     return writer.finish()
 }
 
-declare populate(m:ref semantic.Module, graph:ref List<mir.Op>, h:int):Result<boolean,string> {
+declare populate(m:ref semantic.Module, graph:ref List<mir.Op>, h:int, inputs:ref List<modules.Input>):Result<boolean,string> {
+    var debug_handle = -1
+    for j in 0..inputs.len() {
+        const item = inputs.borrow(j)
+        if item.file == "" { continue }
+        if clif.debug_file(h, ref item.file, ref item.source) < 0 { return Err(clif.error()) }
+        debug_handle = h
+    }
     if clif.symbol(h, "putchar", "(i32) -> i32", 1) != 0 { return Err(clif.error()) }
     if clif.symbol(h, "kd_digits", "(i64)", 0) != 1 { return Err(clif.error()) }
     if clif.symbol(h, "kd_print", "(i64)", 0) != 2 { return Err(clif.error()) }
@@ -2243,7 +2253,8 @@ declare populate(m:ref semantic.Module, graph:ref List<mir.Op>, h:int):Result<bo
         const op = graph.borrow(pc)
         if op.kind != "Entry" { continue }
         const decl = m.nodes.borrow(op.site)
-        match lower(ref m, ref graph, pc, ref imports, ref ids, ref data_ids, ref recursive) {
+        if debug_handle >= 0 && clif.debug_function(h, ref decl.file, ref decl.text) < 0 { return Err(clif.error()) }
+        match lower(debug_handle, ref m, ref graph, pc, ref imports, ref ids, ref data_ids, ref recursive) {
             case Err(e) { return Err("{decl.file}:{decl.start} {decl.text}: {e}") }
             case Ok(source) {
                 if clif.define(h, ids.get(op.site), source) < 0 {
@@ -2256,12 +2267,12 @@ declare populate(m:ref semantic.Module, graph:ref List<mir.Op>, h:int):Result<bo
     return Ok(true)
 }
 
-pub declare emit(m:ref semantic.Module, graph:ref List<mir.Op>, path:string, optimize:boolean):Result<boolean,string> {
+pub declare emit(m:ref semantic.Module, graph:ref List<mir.Op>, path:string, optimize:boolean, inputs:ref List<modules.Input>):Result<boolean,string> {
     var h = -1
     if optimize { h = clif.create_optimized() }
     else { h = clif.create() }
     if h < 0 { return Err(clif.error()) }
-    match populate(ref m, ref graph, h) {
+    match populate(ref m, ref graph, h, ref inputs) {
         case Err(e) { clif.release(h); return Err(e) }
         case Ok(_) {}
     }

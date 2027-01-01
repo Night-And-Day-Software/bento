@@ -740,3 +740,22 @@
   `PARCEL_CC` set to the Nix shell compiler. The default /usr/bin/cc was absent.
 - The build reused a local compiler. A fresh clone build and an isolated
   reproducibility audit were outside this documentation check.
+
+## §24 Native debugging in the self-hosted compiler
+
+- Added [DWARF 4 function names and source lines](SPEC.md#native-debugging)
+  for package builds and runs in dev mode, profile overrides and explicit
+  `-g` or `--debug`. The bridge shares the seed's writer and maps cached
+  machine code to current MIR source locations.
+- Added [debug checks](../tools/bootstrap/debug.sh) for both compilers and
+  the package workflow. Moving an imported function down one line reused
+  all 14 self-hosted functions and updated the line table. The isolated
+  comparison now checks debug output and expects the current 122 tests.
+- GDB stopped in `add` at `mvp.parcel:3`, showed `main` at line 9 and
+  continued to print `35`. Passed lint, Cargo formatting, 146
+  workspace tests, the CLI build and checksums, CLI isolation, 122 tests
+  across 17 individual Parcel suites, 522 ownership traces, 207 rejected
+  sequences, cleanup traces, documentation links and whitespace checks.
+- Local variable inspection remains open. An additional build of
+  `examples/stdlib.parcel` rejected the print type `number` with and
+  without debug information. Source and isolated bootstrap audits are running.
