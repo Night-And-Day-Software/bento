@@ -45,7 +45,7 @@ declare outlives(m:ref semantic.Module, owner:int, from:string, to:string):boole
 }
 declare error_at(m:ref semantic.Module, i:int, msg:string):parser.Diagnostic {
     const n = m.nodes.borrow(i)
-    return parser.Diagnostic { start:n.start; end:n.end; message:msg }
+    return parser.diagnostic(n.file.clone(), n.start, n.end, msg)
 }
 
 -- A cycle behind a heap container can be entirely owned. Check the

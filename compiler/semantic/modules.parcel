@@ -49,7 +49,7 @@ declare words(text:ref string):List<string> {
 }
 
 declare problem(site:ref ast.Node, message:string):parser.Diagnostic {
-    return parser.Diagnostic { start:site.start; end:site.end; message:"{site.file}: {message}" }
+    return parser.diagnostic(site.file.clone(), site.start, site.end, message)
 }
 
 struct Unit { pub file:string; pub done:boolean; pub exports:List<Binding> }
@@ -84,7 +84,7 @@ declare append_helper(nodes:ref mut List<ast.Node>, file:string, site:ref ast.No
     var parts = List<ast.Node>.new()
     match ast.executable(ref source) {
         case Ok(tree) { parts = tree }
-        case Err(e) { return Err(parser.Diagnostic { start:e.start; end:e.end; message:"{file}: {e.message}" }) }
+        case Err(e) { return Err(parser.diagnostic(file.clone(), e.start, e.end, e.message)) }
     }
     const offset = nodes.len() - 1
     var root = nodes.get(offset)
@@ -256,7 +256,7 @@ impl Loader {
         var nodes = List<ast.Node>.new()
         match ast.executable(ref source) {
             case Ok(tree) { nodes = tree }
-            case Err(e) { return Err(parser.Diagnostic { start:e.start; end:e.end; message:"{file}: {e.message}" }) }
+            case Err(e) { return Err(parser.diagnostic(file.clone(), e.start, e.end, e.message)) }
         }
         for n in 0..nodes.len() {
             var item = nodes.get(n)

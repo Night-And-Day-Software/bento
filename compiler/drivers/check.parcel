@@ -18,7 +18,7 @@ declare dump_ast(source:ref string) {
                 io.println("{i} {item.kind} {item.start} {item.end} {item.children.len()}")
             }
         }
-        case Err(problem) { io.println("Error {problem.start} {problem.end} {problem.message}") }
+        case Err(problem) { const detail = parser.describe(ref problem); io.println("Error {problem.start} {problem.end} {detail}") }
     }
 }
 
@@ -117,7 +117,7 @@ declare main() {
             match env.get(ref mir_key) {
                 case Some(_) {
                     match check_mir(ref path) {
-                        case Err(e) { io.println("Error {e.start} {e.end} {e.message}") }
+                        case Err(e) { const detail = parser.describe(ref e); io.println("Error {e.start} {e.end} {detail}") }
                         case Ok(graph) {
                             for pc in 0..graph.len() {
                                 const op = graph.borrow(pc)
@@ -153,7 +153,7 @@ declare main() {
                         emit(ref item, i, items.types.get(i), items.targets.get(i))
                     }
                 }
-                case Err(problem) { io.println("Error {problem.start} {problem.end} {problem.message}") }
+                case Err(problem) { const detail = parser.describe(ref problem); io.println("Error {problem.start} {problem.end} {detail}") }
             }
         }
         case None { panic("set PARCEL_SOURCE to a source path") }

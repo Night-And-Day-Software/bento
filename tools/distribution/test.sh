@@ -21,6 +21,7 @@ export PATH="$PARCEL_PREFIX/bin:$PATH"
 cp "$workspace/examples/mvp.parcel" .
 bash "$workspace/tools/bootstrap/formatter.sh" "$(command -v parcel)"
 parcel check mvp.parcel
+bash "$workspace/tools/bootstrap/diagnostics.sh" "$(command -v parcel)"
 parcel run mvp.parcel >actual
 printf '35\n' | cmp - actual
 parcel build mvp.parcel -o demo

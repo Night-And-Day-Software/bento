@@ -1195,3 +1195,25 @@ fn first_class_functions_and_nested_closures() {
         );
     }
 }
+
+#[test]
+fn diagnostic_codes_and_help() {
+    for (body, code, help) in [
+        ("const x:int = false", "E0301", "expected type"),
+        (
+            "const s = \"abc\"; const t = s; const u = s",
+            "E0382",
+            "keep ownership",
+        ),
+        (
+            "var n = 1; const p = ref n; n = 2; const y = p",
+            "E0502",
+            "earlier reference",
+        ),
+    ] {
+        let out = invoke("check", &format!("declare main() {{ {body} }}"));
+        assert!(!out.status.success());
+        let report = String::from_utf8_lossy(&out.stderr);
+        assert!(report.contains(code) && report.contains(help), "{report}");
+    }
+}

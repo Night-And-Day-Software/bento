@@ -68,6 +68,7 @@ struct Checker {
     pub in_contract:boolean
     pub problem:int
     pub message:string
+    pub code:string
 }
 
 pub declare closure_type(name:ref string):boolean {
@@ -1199,6 +1200,7 @@ impl Checker {
         if expected != "" && actual != expected && actual != "never" {
             const want = ffi.display(expected)
             const got = ffi.display(actual.clone())
+            if self.problem < 0 { self.code = "E0301" }
             self.fail(i, "expected {want}, found {got}")
         }
         return actual
@@ -2290,12 +2292,14 @@ declare check_nodes(nodes:List<ast.Node>):Result<Module,parser.Diagnostic> {
         in_contract:false
         problem:-1
         message:""
+        code:""
     }
     c.run()
     if c.problem >= 0 {
         const site = c.nodes.borrow(c.problem)
-        if site.file != "" { return Err(parser.Diagnostic { message:"{site.file}: {c.message}"; start:site.start; end:site.end }) }
-        return Err(parser.Diagnostic { message:c.message; start:site.start; end:site.end })
+        var e = parser.diagnostic(site.file.clone(), site.start, site.end, c.message)
+        e.code = c.code
+        return Err(e)
     }
     var destructors = List<int>.new()
     for j in 0..c.nodes.len() {

@@ -1,0 +1,71 @@
+@bake("../syntax/parser.parcel")
+@bake("../syntax/ast.parcel")
+@bake(std.bytes)
+@bake(std.fs)
+
+-- Spans are byte offsets. Count UTF-8 leading bytes for source columns.
+declare excerpt(data:ref List<u8>, start:int, end:int, label:ref string):string {
+    var line = 1
+    var first = 0
+    for i in 0..start {
+        if data.get(i) == 10 { line += 1; first = i + 1 }
+    }
+    var last = first
+    while last < data.len() && data.get(last) != 10 && data.get(last) != 13 { last += 1 }
+    const text = ast.slice(ref data, first, last)
+    var column = 1
+    var marker = List<u8>.new()
+    for i in first..last {
+        const c = data.get(i)
+        if (c & 192) == 128 { continue }
+        if i < start {
+            column += 1
+            if c == 9 { marker.push(9) } else { marker.push(32) }
+        } else {
+            if i >= end { break }
+            marker.push(94)
+        }
+    }
+    if marker.len() == 0 || marker.get(marker.len() - 1) != 94 { marker.push(94) }
+    const number = "{line}"
+    const digits = bytes.from_utf8(ref number)
+    var pad = ""
+    for i in 0..digits.len() { pad = "{pad} " }
+    match bytes.to_utf8(ref marker) {
+        case Ok(mark) { return "{line}:{column} {label}\n {line} | {text}\n {pad} | {mark}" }
+        case Err(_) { return "{line}:{column} {label}" }
+    }
+}
+
+declare guidance(code:ref string):string {
+    if code == "E0382" { return "\nhelp: borrow the value at the earlier use if you need to keep ownership" }
+    if code == "E0502" { return "\nhelp: finish using the earlier reference before this access" }
+    if code == "E0301" { return "\nhelp: make the expression match the expected type" }
+    return ""
+}
+
+pub declare render(source:ref string, e:ref parser.Diagnostic):string {
+    var file = source.clone()
+    if e.file != "" && e.file != fs.canonical(ref source) { file = e.file.clone() }
+    var severity = "error"
+    if e.code != "" { severity = "error[{e.code}]" }
+    const detail = guidance(ref e.code)
+    const label = "bytes {e.start}..{e.end} {severity}: {e.message}"
+    match fs.read_bytes(ref file) {
+        case Ok(data) {
+            if e.start >= 0 && e.start <= data.len() {
+                const primary = excerpt(ref data, e.start, e.end, ref label)
+                var report = "{file}:{primary}"
+                if e.origin_start >= 0 && e.origin_start <= data.len() {
+                    var note = "borrow begins here"
+                    if e.code == "E0382" { note = "value moved here" }
+                    const origin = excerpt(ref data, e.origin_start, e.origin_end, ref note)
+                    report = "{report}\n{file}:{origin}"
+                }
+                return "{report}{detail}"
+            }
+        }
+        case Err(_) {}
+    }
+    return "{file}:1:1 {label}"
+}
