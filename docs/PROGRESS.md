@@ -605,3 +605,13 @@
   passed. Locally the original took 65.39 seconds and the final test took
   27.23 seconds. The original overlapped an intermediate run, so use CI
   for platform comparisons. Workspace and bootstrap checks started locally.
+
+## Windows Rust seed build cache
+
+- The Windows build on PR #4 took 58.23 seconds despite a dependency cache
+  hit. Added pinned sccache to the Windows native job to cache eligible
+  Rust compilations, including the seed library, across fresh runners.
+  Cargo still links executables and the full test suite runs.
+- Actionlint, formatting, locked build, workspace tests and diff checks
+  passed locally on Linux. No compiler changes or new bootstrap run.
+  Check Windows cache statistics and build time after the cache warms.
