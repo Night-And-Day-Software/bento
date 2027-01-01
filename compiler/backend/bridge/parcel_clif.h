@@ -7,6 +7,10 @@ extern "C" {
 #endif
 /* Handles belong to the calling thread. Negative results indicate failure.
    Pass UTF-8 C strings. All inputs are borrowed for the duration of the call. */
+int64_t kc_cache_start(const char *output, int32_t optimize, int32_t verbose);
+int64_t kc_cache_input(const uint8_t *data, size_t len);
+int64_t kc_cache_fresh(void);
+int64_t kc_cache_save(const char *binary);
 int64_t kc_new(int32_t optimize);
 int64_t kc_declare(int64_t handle, const char *name, const char *signature, int32_t imported);
 int64_t kc_define(int64_t handle, int64_t function, const char *clif);

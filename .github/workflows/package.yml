@@ -8,6 +8,8 @@ on:
       - 'tools/bootstrap/from-release.sh'
       - 'tools/bootstrap/formatter.sh'
       - 'tools/bootstrap/diagnostics.sh'
+      - 'tools/bootstrap/incremental.sh'
+      - 'bootstrap/codegen/cache.rs'
       - 'tools/distribution/**'
       - 'Cargo.*'
   push:
@@ -26,23 +28,12 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - run: sudo apt-get update && sudo apt-get install -y patchelf
-      - name: Check compatibility with the pinned bridge
-        id: bootstrap
-        if: github.event_name == 'pull_request' || (github.event_name == 'push' && github.ref == 'refs/heads/main')
-        run: |
-          # Git tree entries from bootstrap-0.1.0. Refresh with the release pin.
-          inputs=$(git ls-tree HEAD Cargo.lock Cargo.toml compiler/backend/bridge | sha256sum)
-          if [[ ${inputs%% *} == 8dc3e81b5bb9bfb3c757f7fcb4c579f25a0e30efdd69533491a1b43af70b8fd7 ]]; then
-            echo 'compatible=true' >> "$GITHUB_OUTPUT"
-          fi
-      - name: Cache Rust dependencies
-        if: steps.bootstrap.outputs.compatible != 'true'
-        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
       - name: Build with the pinned Parcel compiler
-        if: steps.bootstrap.outputs.compatible == 'true'
+        if: github.event_name == 'pull_request' || (github.event_name == 'push' && github.ref == 'refs/heads/main')
         run: bash tools/distribution/build.sh --from-release
       - name: Build from the Rust seed
-        if: steps.bootstrap.outputs.compatible != 'true'
+        if: github.event_name == 'workflow_dispatch' || startsWith(github.ref, 'refs/tags/')
         run: bash tools/distribution/build.sh
       - name: Test installation and upgrade outside the checkout
         run: bash tools/distribution/test.sh
