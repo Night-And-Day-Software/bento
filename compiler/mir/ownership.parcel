@@ -48,16 +48,15 @@ declare related(m:ref semantic.Module, bad:int, origin:int, code:string, message
     return e
 }
 
-declare moved(g:ref List<mir.Op>, origin:ref mir.Op):int {
-    var seen = flags(g.len())
+declare moved(g:ref List<mir.Op>, origin:ref mir.Op, seen:ref mut mir.Visits):int {
+    mir.begin_walk(ref mut seen)
     var queue = List<int>.new()
     enqueue(ref mut queue, ref origin)
     var pos = 0
     while pos < queue.len() {
         const pc = queue.get(pos)
         pos += 1
-        if seen.get(pc) { continue }
-        seen.set(pc, true)
+        if !mir.first_visit(ref mut seen, pc) { continue }
         const op = g.borrow(pc)
         if overlaps(ref origin, ref op) {
             if op.kind == "Dead" || op.kind == "Init" || op.kind == "Reserve" { continue }
@@ -229,6 +228,7 @@ pub declare verify(m:ref semantic.Module, g:ref List<mir.Op>):Option<parser.Diag
 }
 declare analyze(m:ref semantic.Module, g:ref List<mir.Op>, leaves:ref List<lifetime.Leaf>):Option<parser.Diagnostic> {
     var seen = flags(g.len())
+    var moves = mir.visits(g.len())
     var queue = List<int>.new()
     for i in 0..g.len() {
         const entry = g.borrow(i)
@@ -265,7 +265,7 @@ declare analyze(m:ref semantic.Module, g:ref List<mir.Op>, leaves:ref List<lifet
             for j in 0..op.path.len() {
                 if op.path.get(j) == "*" { return Some(problem(ref m, op.site, "cannot move through a runtime index")) }
             }
-            const bad = moved(ref g, ref op)
+            const bad = moved(ref g, ref op, ref mut moves)
             if bad >= 0 { return Some(related(ref m, bad, op.site, "E0382", "use of moved value")) }
         }
         if loan(ref op) {

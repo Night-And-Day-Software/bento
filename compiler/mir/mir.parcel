@@ -14,6 +14,30 @@ pub struct Op {
     pub other:int
 }
 
+-- Reuse vertex marks across independent walks of the same graph.
+-- Generation zero is reserved for unvisited vertices.
+pub struct Visits {
+    pub marks:List<int>
+    pub generation:int
+}
+pub declare visits(size:int):Visits {
+    var marks = List<int>.new()
+    for i in 0..size { marks.push(0) }
+    return Visits { marks:marks; generation:0 }
+}
+pub declare begin_walk(seen:ref mut Visits) {
+    if seen.generation == 9223372036854775807 {
+        for i in 0..seen.marks.len() { seen.marks.set(i, 0) }
+        seen.generation = 0
+    }
+    seen.generation += 1
+}
+pub declare first_visit(seen:ref mut Visits, pc:int):boolean {
+    if seen.marks.get(pc) == seen.generation { return false }
+    seen.marks.set(pc, seen.generation)
+    return true
+}
+
 declare kind(m:ref semantic.Module, i:int):string {
     if i < 0 { return "" }
     const n = m.nodes.borrow(i)

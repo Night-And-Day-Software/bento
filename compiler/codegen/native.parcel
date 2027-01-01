@@ -733,7 +733,7 @@ declare copy_value(m:ref semantic.Module, body:ref mut Body, src:int, ty:string,
     return Ok(dst)
 }
 
-declare lower(debug_handle:int, m:ref semantic.Module, graph:ref List<mir.Op>, entry:int, imports:ref string, ids:ref List<int>, data_ids:ref List<int>, recursive:ref List<Recursive>):Result<string,string> {
+declare lower(debug_handle:int, m:ref semantic.Module, graph:ref List<mir.Op>, entry:int, seen:ref mut mir.Visits, imports:ref string, ids:ref List<int>, data_ids:ref List<int>, recursive:ref List<Recursive>):Result<string,string> {
     const start = graph.borrow(entry)
     const f = m.nodes.borrow(start.site)
     const sig = signature(ref m, start.site)?
@@ -812,16 +812,14 @@ declare lower(debug_handle:int, m:ref semantic.Module, graph:ref List<mir.Op>, e
     }
     body.line(" jump block{start.next}")
     var pending = List<int>.new()
-    var seen = List<boolean>.new()
-    for j in 0..graph.len() { seen.push(false) }
+    mir.begin_walk(ref mut seen)
     pending.push(start.next)
     var fresh = graph.len()
     var cursor = 0
     while cursor < pending.len() {
         const pc = pending.get(cursor)
         cursor += 1
-        if seen.get(pc) { continue }
-        seen.set(pc, true)
+        if !mir.first_visit(ref mut seen, pc) { continue }
         const op = graph.borrow(pc)
         const i = op.site
         const n = m.nodes.borrow(i)
@@ -2268,12 +2266,13 @@ declare populate(m:ref semantic.Module, graph:ref List<mir.Op>, h:int, inputs:re
         const copy_ir = "function %copy(i64, i64) {{{writer.slots}{imports}{writer.finish()} return\n}}"
         if clif.define(h, helper.copy, copy_ir) < 0 { return Err(clif.error()) }
     }
+    var seen = mir.visits(graph.len())
     for pc in 0..graph.len() {
         const op = graph.borrow(pc)
         if op.kind != "Entry" { continue }
         const decl = m.nodes.borrow(op.site)
         if debug_handle >= 0 && clif.debug_function(h, ref decl.file, ref decl.text) < 0 { return Err(clif.error()) }
-        match lower(debug_handle, ref m, ref graph, pc, ref imports, ref ids, ref data_ids, ref recursive) {
+        match lower(debug_handle, ref m, ref graph, pc, ref mut seen, ref imports, ref ids, ref data_ids, ref recursive) {
             case Err(e) { return Err("{decl.file}:{decl.start} {decl.text}: {e}") }
             case Ok(source) {
                 if clif.define(h, ids.get(op.site), source) < 0 {

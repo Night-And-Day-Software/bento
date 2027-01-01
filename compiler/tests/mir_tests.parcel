@@ -365,3 +365,25 @@ declare test "postcondition failure discards the candidate before fallback" {
     assert_eq(candidates, 1)
     assert_eq(discarded, 1)
 }
+
+declare test "walks revisit vertices after generation rollover" {
+    var seen = mir.visits(3)
+    mir.begin_walk(ref mut seen)
+    assert(mir.first_visit(ref mut seen, 0))
+    assert(mir.first_visit(ref mut seen, 2))
+    assert(!mir.first_visit(ref mut seen, 0))
+    seen.generation = 9223372036854775807
+    mir.begin_walk(ref mut seen)
+    assert_eq(seen.generation, 1)
+    assert(mir.first_visit(ref mut seen, 0))
+    assert(mir.first_visit(ref mut seen, 2))
+    assert(!mir.first_visit(ref mut seen, 2))
+}
+
+declare test "a second move checks the suffix already visited by the first" {
+    const source = "declare main() {{ const x = \"x\"; const y = \"y\"; const a = x; const b = y; const c = y }}"
+    match ownership.check(ref source) {
+        case Ok(_) { panic("missed second move") }
+        case Err(e) { assert_eq(e.message, "use of moved value") }
+    }
+}

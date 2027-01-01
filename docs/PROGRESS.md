@@ -780,3 +780,9 @@
 - Locations cover whole functions. Precise scope ranges, shadowing,
   references, aggregates, strings, wide integers and other architectures
   remain open. The isolated multi-generation bootstrap was not rerun.
+
+## Reuse MIR traversal marks
+
+- Reuse one generation-stamped vertex table per move analysis and one per native emission. Clear all marks before reusing generation one at the signed integer limit. Keep the outer ownership walk independent.
+- Added rollover and overlapping move-walk regressions. Lint, Cargo workspace tests, all 33 MIR tests with the self-hosted seed, and `git diff --check` passed.
+- A synthetic benchmark of 2,000 walks visiting 100 of 10,000 vertices measured median times of 239 ms with fresh flags and 9 ms with reusable marks over three trials on a busy host. End-to-end speedup remains unmeasured. The rebuilt compiler checks are pending.
