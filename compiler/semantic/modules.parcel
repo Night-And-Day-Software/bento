@@ -55,8 +55,8 @@ declare problem(site:ref ast.Node, message:string):parser.Diagnostic {
 struct Unit { pub file:string; pub done:boolean; pub exports:List<Binding> }
 -- A resolved dependency. An entry with an empty name only marks a package root.
 pub struct Package { pub root:string; pub name:string; pub entry:string }
--- Repeated imports contribute their identity to the cache without another source copy.
-pub struct Input { pub identity:string; pub file:string; pub source:string }
+-- Replay filesystem probes on warm builds. Only source reads have a debug file.
+pub struct Input { pub probe:string; pub file:string; pub source:string }
 struct Loader {
     pub track:boolean
     pub inputs:List<Input>
@@ -85,7 +85,7 @@ declare append_helper(track:boolean, inputs:ref mut List<Input>, nodes:ref mut L
         case Ok(text) { source = text }
         case Err(message) { return Err(problem(ref site, "{file}: {message}")) }
     }
-    if track { inputs.push(Input { identity:file.clone(); file:file.clone(); source:source.clone() }) }
+    if track { inputs.push(Input { probe:"F{file}"; file:file.clone(); source:source.clone() }) }
     var parts = List<ast.Node>.new()
     match ast.executable(ref source) {
         case Ok(tree) { parts = tree }
@@ -108,6 +108,19 @@ declare append_helper(track:boolean, inputs:ref mut List<Input>, nodes:ref mut L
 }
 
 impl Loader {
+    -- Track the answers used by resolution, including absent shadow candidates.
+    declare kind(ref mut self, file:ref string):int {
+        const value = fs.kind(ref file)
+        if self.track { self.inputs.push(Input { probe:"K{file}"; file:""; source:"{value}" }) }
+        return value
+    }
+
+    declare resolve(ref mut self, file:ref string):string {
+        const value = fs.canonical(ref file)
+        if self.track { self.inputs.push(Input { probe:"C{file}"; file:""; source:value.clone() }) }
+        return value
+    }
+
     declare bundled(ref mut self, name:string, site:ref ast.Node):Result<List<Binding>,parser.Diagnostic> {
         var items = List<Binding>.new()
         if name == "fmt" { items.push(pair("format", "$format")); items.push(pair("to_string", "$to_string")); return Ok(items) }
@@ -116,8 +129,9 @@ impl Loader {
         if !supported(ref name) { return Err(problem(ref site, "unsupported standard module '{name}'")) }
         const leaf = "{name}.parcel"
         const file = path.join(ref self.library, ref leaf)
-        if fs.kind(ref file) != 1 { return Err(problem(ref site, "missing bundled module {file}")) }
-        return self.load(fs.canonical(ref file), ref site, name)
+        if self.kind(ref file) != 1 { return Err(problem(ref site, "missing bundled module {file}")) }
+        const canonical = self.resolve(ref file)
+        return self.load(canonical, ref site, name)
     }
 
     declare exports(ref mut self, from:ref string, name:string, quoted:boolean, site:ref ast.Node):Result<List<Binding>,parser.Diagnostic> {
@@ -125,29 +139,32 @@ impl Loader {
         var file = path.join(ref dir, ref name)
         const source = "{file}.parcel"
         if name == "" { return Err(problem(ref site, "empty import path")) }
-        if (!quoted || (fs.kind(ref file) == 0 && path.extension(ref file) == "")) && fs.kind(ref source) == 1 {
-            if fs.kind(ref file) == 2 { return Err(problem(ref site, "ambiguous module '{name}'")) }
+        if (!quoted || (self.kind(ref file) == 0 && path.extension(ref file) == "")) && self.kind(ref source) == 1 {
+            if self.kind(ref file) == 2 { return Err(problem(ref site, "ambiguous module '{name}'")) }
             file = source
         } else {
-            if fs.kind(ref file) != 2 && (!quoted || fs.kind(ref file) != 1) {
+            if self.kind(ref file) != 2 && (!quoted || self.kind(ref file) != 1) {
                 if !quoted && name == "math" { return self.bundled("math", ref site) }
                 return Err(problem(ref site, "module not found '{name}'"))
             }
         }
-        if fs.kind(ref file) == 1 {
+        if self.kind(ref file) == 1 {
             if path.extension(ref file) != "parcel" { return Err(problem(ref site, "expected a Parcel .parcel file")) }
             if path.file_name(ref file) == "package.parcel" { return Err(problem(ref site, "package.parcel is a manifest, not a module")) }
-            return self.load(fs.canonical(ref file), ref site, "")
+            const canonical = self.resolve(ref file)
+            return self.load(canonical, ref site, "")
         }
         const members = fs.entries(ref file)
         var out = List<Binding>.new()
+        var listing = ""
         var loaded = false
         for i in 0..members.len() {
             const leaf = members.get(i)
             if path.extension(ref leaf) != "parcel" || leaf == "package.parcel" { continue }
+            if self.track { listing = "{listing}/{leaf}" }
             const member = path.join(ref file, ref leaf)
-            if fs.kind(ref member) != 1 { continue }
-            const full = fs.canonical(ref member)
+            if self.kind(ref member) != 1 { continue }
+            const full = self.resolve(ref member)
             if full == from { continue }
             loaded = true
             const prefix = stem(ref member)
@@ -167,6 +184,7 @@ impl Loader {
                 if unique { out.push(items.get(j)) }
             }
         }
+        if self.track { self.inputs.push(Input { probe:"D{file}"; file:""; source:listing }) }
         if !loaded { return Err(problem(ref site, "empty module folder '{name}'")) }
         return Ok(out)
     }
@@ -247,7 +265,6 @@ impl Loader {
         for n in 0..self.units.len() {
             const unit = self.units.borrow(n)
             if unit.file == identity {
-                if self.track { self.inputs.push(Input { identity:identity.clone(); file:""; source:"" }) }
                 if !unit.done { return Err(problem(ref site, "import cycle through {file}")) }
                 return Ok(unit.exports.clone())
             }
@@ -259,7 +276,7 @@ impl Loader {
             case Ok(text) { source = text }
             case Err(message) { return Err(problem(ref site, message)) }
         }
-        if self.track { self.inputs.push(Input { identity:identity.clone(); file:file.clone(); source:source.clone() }) }
+        if self.track { self.inputs.push(Input { probe:"F{file}"; file:file.clone(); source:source.clone() }) }
         var nodes = List<ast.Node>.new()
         match ast.executable(ref source) {
             case Ok(tree) { nodes = tree }
@@ -445,7 +462,8 @@ pub declare load_tracked(file:ref string, packages:ref List<Package>, track:bool
     }
     var loader = Loader { track:track; inputs:List<Input>.new(); library:library; units:List<Unit>.new(); nodes:List<ast.Node>.new(); roots:List<int>.new(); packages:packages.clone() }
     const site = ast.Node { global_name:""; file:file.clone(); kind:"Module"; text:""; mode:""; start:0; end:0; children:List<int>.new() }
-    if fs.kind(ref file) != 1 { return Err(problem(ref site, "source file not found")) }
-    loader.load(fs.canonical(ref file), ref site, "")?
+    if loader.kind(ref file) != 1 { return Err(problem(ref site, "source file not found")) }
+    const entry = loader.resolve(ref file)
+    loader.load(entry, ref site, "")?
     return Ok(Loaded { nodes:loader.nodes; inputs:loader.inputs })
 }

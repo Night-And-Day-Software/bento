@@ -9,6 +9,8 @@ use std::{
 pub struct Build {
     pub functions: Cache,
     hash: blake3::Hasher,
+    probes: Vec<u8>,
+    observations: blake3::Hasher,
     output: PathBuf,
     stamp: PathBuf,
     verbose: bool,
@@ -101,6 +103,8 @@ impl Build {
         Some(Self {
             functions: Cache::new(dir),
             hash,
+            probes: Vec::new(),
+            observations: blake3::Hasher::new(),
             output,
             stamp: root.join(format!("{name}.stamp")),
             verbose,
@@ -111,20 +115,40 @@ impl Build {
         field(&mut self.hash, bytes);
     }
 
-    fn signature(&self, binary: &Path) -> Option<String> {
+    pub fn watch(&mut self, key: &str, value: &[u8]) {
+        self.probes.extend_from_slice(key.as_bytes());
+        self.probes.push(0);
+        field(&mut self.observations, value);
+    }
+
+    // Bind the probe list and its expected digest to the build configuration
+    // and executable. Reject damaged stamps before following any paths.
+    fn signature(&self, binary: &Path, manifest: &[u8]) -> Option<blake3::Hash> {
         if !binary.is_file() || binary.is_symlink() {
             return None;
         }
-        Some(format!(
-            "{} {}",
-            self.hash.finalize(),
-            blake3::hash(&fs::read(binary).ok()?)
-        ))
+        let mut hash = self.hash.clone();
+        field(&mut hash, manifest);
+        hash.update(blake3::hash(&fs::read(binary).ok()?).as_bytes());
+        Some(hash.finalize())
+    }
+
+    fn validate(&self) -> Option<bool> {
+        let stamp = fs::read(&self.stamp).ok()?;
+        let (signature, manifest) = stamp.split_at_checked(32)?;
+        if self.signature(&self.output, manifest)?.as_bytes() != signature {
+            return None;
+        }
+        let (expected, probes) = manifest.split_at_checked(32)?;
+        let mut observed = blake3::Hasher::new();
+        for key in std::str::from_utf8(probes).ok()?.split_terminator('\0') {
+            field(&mut observed, &observe(key)?);
+        }
+        Some(observed.finalize().as_bytes() == expected)
     }
 
     pub fn fresh(&self) -> bool {
-        let hit = fs::read_to_string(&self.stamp)
-            .is_ok_and(|old| self.signature(&self.output).is_some_and(|new| old == new));
+        let hit = self.validate() == Some(true);
         if hit && self.verbose {
             eprintln!("fresh {}", self.output.display());
         }
@@ -132,8 +156,12 @@ impl Build {
     }
 
     pub fn save(&self, binary: &Path) {
-        if let Some(sig) = self.signature(binary) {
-            let _ = publish(&self.stamp, sig.as_bytes());
+        let mut stamp = vec![0; 32];
+        stamp.extend_from_slice(self.observations.finalize().as_bytes());
+        stamp.extend_from_slice(&self.probes);
+        if let Some(sig) = self.signature(binary, &stamp[32..]) {
+            stamp[..32].copy_from_slice(sig.as_bytes());
+            let _ = publish(&self.stamp, &stamp);
         }
         if self.verbose {
             eprintln!(
@@ -141,5 +169,35 @@ impl Build {
                 self.functions.compiled, self.functions.reused
             );
         }
+    }
+}
+
+// Mirror semantic/modules.parcel and std.fs. A slash cannot occur in a leaf,
+// so the sorted directory snapshot remains unambiguous even for newlines.
+fn observe(key: &str) -> Option<Vec<u8>> {
+    let (op, name) = key.split_at_checked(1)?;
+    let path = Path::new(name);
+    match op {
+        "F" if path.is_file() => fs::read(path).ok(),
+        "C" => Some(path.canonicalize().ok()?.to_str()?.as_bytes().to_vec()),
+        "K" => Some(vec![match fs::metadata(path) {
+            Ok(m) if m.is_file() => b'1',
+            Ok(m) if m.is_dir() => b'2',
+            Ok(_) => b'0',
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => b'0',
+            Err(_) => return None,
+        }]),
+        "D" => {
+            let mut names = Vec::new();
+            for entry in path.read_dir().ok()? {
+                let leaf = entry.ok()?.file_name().into_string().ok()?;
+                if leaf.ends_with(".parcel") && leaf != ".parcel" && leaf != "package.parcel" {
+                    names.push(leaf);
+                }
+            }
+            names.sort_unstable();
+            Some(format!("/{}", names.join("/")).into_bytes())
+        }
+        _ => None,
     }
 }

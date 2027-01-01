@@ -92,6 +92,24 @@ pub unsafe extern "C" fn kc_cache_input(data: *const u8, len: usize) -> i64 {
     })
 }
 
+/// # Safety
+/// Key is NUL-terminated UTF-8 and data points to len readable bytes.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn kc_cache_watch(key: *const c_char, data: *const u8, len: usize) -> i64 {
+    invoke(|s| {
+        if let Some(b) = &mut s.build {
+            ensure!(
+                !data.is_null() && len <= isize::MAX as usize,
+                "invalid observation"
+            );
+            b.watch(&unsafe { text(key) }?, unsafe {
+                std::slice::from_raw_parts(data, len)
+            });
+        }
+        Ok(0)
+    })
+}
+
 #[unsafe(no_mangle)]
 pub extern "C" fn kc_cache_fresh() -> i64 {
     invoke(|s| {

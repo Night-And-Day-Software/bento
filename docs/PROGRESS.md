@@ -780,3 +780,11 @@
 - Locations cover whole functions. Precise scope ranges, shadowing,
   references, aggregates, strings, wide integers and other architectures
   remain open. The isolated multi-generation bootstrap was not rerun.
+
+## §24 Validate incremental inputs before parsing
+
+- The self-hosted linker checks the entry, package mappings and debug mode before loading modules. The bridge replays the loader's file reads, path kinds, canonical paths and folder listings. The atomic stamp binds the manifest to the configuration and executable digest. A miss uses the existing parser, checker and function cache.
+- Added regression cases for local math shadowing, symlink retargeting, ambiguous paths, new folder members, corrupted stamps and package entry changes.
+- Passed bootstrap lint, ShellCheck for the incremental script, a self-hosted compiler source check and both portable bridge tests. Interrupted the workspace test run when switching to a self-hosted seed. The Rust seed retains its existing post-parse cache.
+- Built with the existing Parcel seed at 4dfd9a4. Passed the MVP output check (35), CLI checks including incremental regressions, all 122 Parcel tests, bootstrap checksum verification and `git diff --check`.
+- Median fresh build time for a synthetic file with 500 functions plus main fell from 76.0 ms to 47.7 ms across 11 alternating runs per compiler on a shared machine. Both binaries printed 35.

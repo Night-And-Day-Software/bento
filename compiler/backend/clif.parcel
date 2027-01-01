@@ -3,6 +3,7 @@
 extern "C" {
     declare kc_cache_start(output:cstr, optimize:i32, verbose:i32):int
     declare kc_cache_input(data:cstr, size:usize):int
+    declare kc_cache_watch(key:cstr, data:cstr, size:usize):int
     declare kc_cache_fresh():int
     declare kc_cache_save(binary:cstr):int
     declare kc_new(optimize:i32):int
@@ -103,6 +104,17 @@ pub declare cache_input(text:ref string) {
     const p = copy(ref text)
     unsafe {
         kc_cache_input(p as cstr, data.len() as usize)
+        free(p)
+    }
+}
+
+pub declare cache_watch(key:ref string, value:ref string) {
+    const name = copy(ref key)
+    const data = bytes.from_utf8(ref value)
+    const p = copy(ref value)
+    unsafe {
+        kc_cache_watch(name as cstr, p as cstr, data.len() as usize)
+        free(name)
         free(p)
     }
 }
