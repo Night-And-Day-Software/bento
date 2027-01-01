@@ -726,3 +726,17 @@
 - Open work includes profiling native code generation and excluding unused
   test literals from the data section. Both the previous and current CLI
   retain those strings even though production skips test execution.
+
+## README and source build instructions
+
+- Reorganized the [README](../README.md) around a borrowing example, source
+  build, quickstart, self-hosted commands and implementation status. Moved
+  installation, package and distribution details to the [guide](GUIDE.md).
+- Passed lint, 146 workspace tests, the local bootstrap build, artifact
+  checksums, CLI checks and 122 Parcel tests across 17 individual suites.
+  Verified local links, section anchors and whitespace with git diff --check.
+- The MVP printed `35`. The ownership excerpt printed `Hello` three times.
+  Both running and building the quickstart produced `Hello, Parcel!` with
+  `PARCEL_CC` set to the Nix shell compiler. The default /usr/bin/cc was absent.
+- The build reused a local compiler. A fresh clone build and an isolated
+  reproducibility audit were outside this documentation check.

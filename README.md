@@ -1,178 +1,118 @@
 # Parcel
 
-Parcel is an experimental systems programming language with ownership and
-borrowing. Its compiler is self-hosting: the compiler written in Parcel
-rebuilds itself byte for byte on x86-64 Linux. Source files use `.parcel`.
+Parcel is a statically typed, imperative systems language that compiles ahead of time to native code and uses ownership to manage memory without a garbage collector.
 
-## Install on Linux x86-64
+## Signature Example
 
-The GitHub package targets Ubuntu 22.04 and newer compatible glibc
-systems. You need Bash and a C compiler with development headers. On
-Ubuntu or Debian, install the toolchain with `sudo apt install build-essential`.
-You can use Parcel without Rust, Cargo or Nix.
+```parcel
+@bake(std.io)
 
-This repository is private. Sign in with a GitHub account that has access.
-If you have the GitHub CLI, run `gh auth login` first, then run
+declare inspect(value:ref string) {
+    io.println(value)
+}
 
-```bash
-gh api -H 'Accept: application/vnd.github.raw+json' \
-  repos/Night-And-Day-Software/bento/contents/install.sh > install-parcel.sh &&
-  bash install-parcel.sh
+declare main() {
+    const message = string.new("Hello")
+    inspect(ref message)
+    const copy = message.clone()
+    const second = move message
+    io.println(copy)
+    io.println(second)
+}
 ```
 
-Alternatively, open [Package Parcel](https://github.com/Night-And-Day-Software/bento/actions/workflows/package.yml),
-choose a successful main run and download the **parcel-linux-x86_64**
-artifact. Unzip it and run these commands in the extracted directory.
-Tagged [releases](https://github.com/Night-And-Day-Software/bento/releases)
-provide the same archive and checksum directly.
+In this excerpt from [ownership.parcel](examples/ownership.parcel), `inspect`
+borrows the string. The caller can still clone it afterwards. Once the
+caller moves the original into `second`, using `message` again is a compile error.
+
+## Key Features
+
+- Parcel infers local types. Use `const` for immutable bindings and `var` for mutable ones.
+- The compiler checks moves, shared borrows (`ref`) and exclusive borrows (`ref mut`).
+- [Contracts](examples/contracts.parcel) use `proof` for conditions and `incorrect` to handle failures.
+- Cranelift emits native objects. The host C toolchain links them with Parcel’s [runtime](std/runtime/).
+
+## Prerequisites & Build
+
+### Build and test on x86-64 Linux
+
+Use Git and Nix with flakes enabled. The [locked development shell](nix/flake.lock)
+supplies the build tools. Versions checked with Nix 2.35.6+1 were Rust 1.100.1
+(edition 2024), Cargo 1.100.0, GCC 16.2.0, Bash 5.3.20, GNU Binutils 2.46.1
+and patchelf 0.19.3. These are tested versions. The repository specifies no
+minimum Rust version.
+
+With GitHub access to the repository, run the following commands. Stay in
+the development shell for the quickstart.
 
 ```bash
-sha256sum -c parcel-linux-x86_64.tar.gz.sha256 &&
-  tar -xzf parcel-linux-x86_64.tar.gz &&
-  bash parcel-linux-x86_64/install.sh
+git clone https://github.com/Night-And-Day-Software/bento.git
+cd bento
+nix develop ./nix
+bash tools/bootstrap/cli.sh
+export PATH="$PWD/target/bootstrap:$PATH"
+export PARCEL_CC="$(command -v cc)"
+parcel run examples/mvp.parcel
 ```
 
-The installer puts `parcel` in `~/.local/bin`. If needed, add
-`export PATH="$HOME/.local/bin:$PATH"` to your shell profile and reopen
-the terminal. Run the installer again to upgrade. Override the installation
-prefix with `PARCEL_PREFIX`. To remove the default installation, run
-`bash ~/.local/lib/parcel/current/install.sh --uninstall`.
+The last command prints `35`. On a fresh checkout the script builds the
+[Rust seed](bootstrap/) and uses it to compile the [Parcel compiler](compiler/).
+Later builds reuse the local compiler. Keep the binary, Cranelift bridge,
+`BUILD` and `SHA256SUMS` together in `target/bootstrap/`.
 
-The [Parcel web bundler](https://parceljs.org) also installs a `parcel`
-command. If you have both, check which one your `PATH` finds first.
+See the [guide](docs/GUIDE.md) for prebuilt Linux packages and compiler tests.
 
-## Run your first program
+## Quickstart
 
-```bash
-parcel --version
-cat > hello.parcel <<'PARCEL'
+Create `hello.parcel` in the repository root.
+
+```parcel
 @bake(std.io)
 declare main() {
     io.println("Hello, Parcel!")
 }
-PARCEL
-parcel fmt hello.parcel
-parcel check hello.parcel
-parcel run hello.parcel
-parcel build hello.parcel -o hello
-./hello
 ```
 
-The package includes the Cranelift bridge, standard library and runtime
-sources. Set `PARCEL_CC` to select a different host C compiler. The
-Linux installer does not support macOS, Windows or ARM yet.
-
-`parcel build` and package `parcel run` reuse unchanged work by default.
-Run `parcel build -v` to see how many functions were reused or whether the
-executable is fresh. Use `--no-incremental` to bypass the cache.
-
-## Packages
+Compile and run it in one step.
 
 ```bash
-parcel new mathkit --lib
-parcel new hello --entry app/start.parcel
-cd hello
-parcel add mathkit --path ../mathkit
-parcel fmt
-parcel fmt --check
-parcel run
+parcel run hello.parcel
 ```
 
-Use `parcel fmt` to format the entry and sources under `src/` and `tests/`.
-Use `parcel fmt --check` in CI to report files that need formatting without
-writing to them. Both commands accept a single source path.
-
-Each package has a `package.parcel` manifest. The entry point can be any
-`.parcel` file inside the package.
+Expected output
 
 ```text
-package "hello" {
-    version = "0.1.0"
-    entry = "app/start.parcel"
-    dependencies {
-        mathkit = { path = "../mathkit" }
-    }
-}
+Hello, Parcel!
 ```
 
-Import a dependency with `@bake(pkg.mathkit)`. See
-[packages and CLI](docs/SPEC.md#24-packages-and-cli) for registries,
-version requirements and profiles.
+## CLI Usage
 
-## Repository layout
+The [self-hosted CLI](compiler/cli/main.parcel) accepts a source file or
+uses the nearest package when the file is omitted.
 
-| Path | Contents |
+| Command | Action |
 | --- | --- |
-| [compiler/](compiler/) | The self-hosted compiler, written in Parcel |
-| [bootstrap/](bootstrap/) | The Rust seed compiler that builds the first generation |
-| [std/](std/) | Standard library and C runtime |
-| [examples/](examples/) | Example programs and language test suites |
-| [tests/](tests/) | Rust test harness for both compilers |
-| [docs/](docs/) | Specification, self-hosting notes and progress log |
-| [editors/](editors/) | VS Code extension and language servers |
-| [tools/](tools/) | Bootstrap and distribution scripts |
-| [skills/](skills/) | Coding-agent skill for writing Parcel |
+| `parcel check hello.parcel` | Check types and ownership without linking. |
+| `parcel build hello.parcel -o hello` | Write a native executable named `hello`. |
+| `parcel run hello.parcel` | Compile and execute the program. |
+| `parcel test examples/tests.parcel` | Run each `declare test` in the file in a separate process. |
+| `parcel fmt hello.parcel --check` | Check formatting. Omit `--check` to rewrite the file. |
+| `parcel new hello` or `parcel init` | Create a package in a new directory or the current one. |
+| `parcel add mathkit --path ../mathkit` or `parcel remove mathkit` | Edit [package dependencies](docs/GUIDE.md#packages). |
+| `parcel clean` | Remove generated package outputs and caches. |
 
-## Building the compiler
+Use `parcel build --release` for an optimized package build, `-v` for
+incremental build statistics, or `--no-incremental` to bypass the cache.
 
-The Rust seed uses Logos and Chumsky. The Parcel compiler has its own frontend, ownership checker, MIR, native lowering, linker driver and package manager. Both use Cranelift. See the [language specification](docs/SPEC.md) and [isolated bootstrap procedure](docs/SELF_HOSTING.md#isolated-bootstrap).
+## Project Status
 
-### Build and test on x86-64 Linux
+Parcel implements a subset of the [proposed v0.1 specification](docs/SPEC.md).
 
-Run from the repository root. Keep the shell open for the test commands.
+- [x] Lexer, parser, name resolution, type checking and ownership analysis
+- [x] Native code generation and [reproducible self-hosting on x86-64 Linux](docs/SELF_HOSTING.md#isolated-bootstrap)
+- [x] [Standard library](std/) modules for collections, files, JSON and networking
+- [ ] Full coverage of the [proposed standard library](docs/SPEC.md#19-standard-library)
+- [ ] Formal grammar, finalized lifetime rules and a stable contract ABI
+- [ ] Self-hosted CLI support for the Rust seed’s DWARF debugging options
 
-```sh
-nix develop ./nix
-bash tools/bootstrap/lint.sh
-bash tools/bootstrap/cli.sh
-cat target/bootstrap/BUILD
-export PARCEL_CC="$(command -v cc)"
-bash tools/bootstrap/cli_check.sh
-bash tools/bootstrap/suites.sh target/bootstrap/parcel
-```
-
-The [build script](tools/bootstrap/cli.sh) uses the last local
-`target/bootstrap/parcel` or builds the Rust seed on a cold start. It builds
-the current Cranelift bridge with Cargo, compiles the new Parcel compiler
-once and checks that the new compiler runs the MVP and prints `35` before
-replacing the previous build. Both test commands reuse that executable.
-
-Keep the compiler, bridge, `BUILD` and `SHA256SUMS` together. The build
-record lists the compiler and seed versions, source revision and seed
-digest. Check the recorded files with
-`(cd target/bootstrap && sha256sum -c SHA256SUMS)`. A revision ending in
-`-dirty` indicates local compiler, library or Rust source changes.
-
-Use `--from-rust` if the previous compiler cannot parse new syntax.
-Use `--from-release` to select the [pinned release](tools/bootstrap/from-release.sh)
-instead. The download requires curl and is verified against a pinned SHA-256
-digest. For offline use, set `PARCEL_BOOTSTRAP_ARCHIVE` to the archive path.
-
-### Verify self-hosting from Rust
-
-Run the isolated reproducibility audit on x86-64 Linux from the repository
-root with a fresh output directory.
-
-```sh
-nix develop ./nix
-bash tools/bootstrap/bootstrap.sh target/abc-01
-```
-
-### Package the compiler
-
-To build an installer locally, run `bash tools/distribution/build.sh` and
-`bash tools/distribution/test.sh` in the Nix shell. The archive
-and checksum appear in `target/dist/`. Local Nix builds reference the
-Nix store. Use the Ubuntu-built GitHub artifact for distribution.
-
-For a package build, run the distribution build in place of the CLI build
-above. It accepts the same seed options. The installed build record is in
-`~/.local/lib/parcel/current/lib/BUILD` with the default prefix.
-
-Both CI workflows run Rust formatting and ShellCheck first. Linux packaging
-restores the latest available tested compiler from the main branch cache.
-A cache miss uses Rust. Only successful main branch tests populate the cache.
-
-Maintainers can publish a persistent release by pushing a version tag
-such as `v0.1.0`. GitHub Actions runs the same installation tests before
-uploading the archive and checksum to GitHub Releases.
+See the [progress log](docs/PROGRESS.md) for recent changes and test results.
