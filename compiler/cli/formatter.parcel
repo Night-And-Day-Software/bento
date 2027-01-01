@@ -81,14 +81,22 @@ declare unchanged(data:ref List<u8>, before:ref List<lexer.Token>, text:ref stri
     while i < before.len() && i < after.len() {
         const a = before.borrow(i)
         const b = after.borrow(i)
-        if a.kind != b.kind || a.end - a.start != b.end - b.start { break }
+        if a.kind != b.kind || a.end - a.start != b.end - b.start { return Ok(false) }
         for j in 0..(a.end - a.start) {
             if data.get(a.start + j) != output.get(b.start + j) { return Ok(false) }
         }
         i += 1
     }
-    for j in i..before.len() { if data.get(before.borrow(j).start) != 10 { return Ok(false) } }
-    for j in i..after.len() { if output.get(after.borrow(j).start) != 10 { return Ok(false) } }
+    while i < before.len() {
+        const token = before.borrow(i)
+        if data.get(token.start) != 10 { return Ok(false) }
+        i += 1
+    }
+    while i < after.len() {
+        const token = after.borrow(i)
+        if output.get(token.start) != 10 { return Ok(false) }
+        i += 1
+    }
     return Ok(true)
 }
 

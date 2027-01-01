@@ -630,3 +630,6 @@
 - Workspace tests, bootstrap source checks and a fresh multi-generation
   bootstrap were launched separately. The installed package is tested by CI.
   The earlier bootstrap prerelease predates this command.
+- Reproduced the installer failure on compiler B when adding a final
+  newline. Explicitly bind each trailing token before reading its span.
+  A B-built formatter probe passed both missing-newline fixtures.
