@@ -302,7 +302,8 @@ impl Project {
             active: vec![],
             packages: HashMap::new(),
         };
-        let (name, _, entry) = resolver.visit(root, doc, "root")?;
+        // Match canonical entries and dependency keys, including Windows verbatim prefixes.
+        let (name, _, entry) = resolver.visit(&root.canonicalize()?, doc, "root")?;
         let debug = |name: &str, default| -> Result<bool> {
             match doc
                 .get("profile")
@@ -391,4 +392,24 @@ pub fn clean(root: &Path) -> Result<()> {
         }
     }
     Ok(())
+}
+
+#[test]
+fn resolve_checks_entry_against_canonical_root() {
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path().join("app");
+    init(&root, true, false, None).unwrap();
+    let alias = root.join("src").join("..");
+    let project = Project::inspect(&alias).unwrap();
+    assert!(project.packages.contains_key(&root.canonicalize().unwrap()));
+
+    fs::write(temp.path().join("outside.parcel"), "").unwrap();
+    let manifest = root.join(MANIFEST);
+    let text = fs::read_to_string(&manifest).unwrap();
+    fs::write(
+        manifest,
+        text.replace("src/main.parcel", "../outside.parcel"),
+    )
+    .unwrap();
+    assert!(Project::inspect(&alias).is_err());
 }

@@ -532,3 +532,15 @@
   self-hosted compiler. The self-hosted test runner still quotes test labels
   and error text differs in places. Neither parser accepts the `else if` shown
   in §14. The [name collides](NAME.md) with the Parcel web bundler.
+
+## Windows package resolution (§24)
+
+- Canonicalized the Rust seed's package root before resolving entries and
+  dependencies so Windows verbatim prefixes match. The Linux self-hosted
+  compiler needs no change.
+- Reproduced the failure with a noncanonical root. The regression test now
+  accepts the in-package entry and rejects an existing file outside the root.
+  Formatting, the seed build, the Linux package smoke test (`42`), ownership
+  traces and `git diff --check` passed.
+- At push time, workspace tests, bootstrap verification and a fresh bootstrap
+  were running. Windows confirmation remains with native CI.
