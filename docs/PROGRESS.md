@@ -615,3 +615,21 @@
 - Actionlint, formatting, locked build, workspace tests and diff checks
   passed locally on Linux. No compiler changes or new bootstrap run.
   Check Windows cache statistics and build time after the cache warms.
+
+## Self-hosted formatter (§24)
+
+- Implemented single-file and package `fmt` and `fmt --check` in Parcel.
+  The formatter preserves token spelling and comment gaps, verifies output
+  before writing and uses read-only package resolution. The Rust seed
+  already implements these commands and remains the reference.
+- Added [shared formatter checks](../tools/bootstrap/formatter.sh) to seed,
+  CLI and installer verification. Both compilers passed the checks. Formatted
+  copies of 96 example, library and compiler files matched byte for byte
+  and passed a second check. CLI isolation, Cargo formatting, workflow and
+  shell lint, ownership traces and diff checks passed.
+- Workspace tests, bootstrap source checks and a fresh multi-generation
+  bootstrap were launched separately. The installed package is tested by CI.
+  The earlier bootstrap prerelease predates this command.
+- Reproduced the installer failure on compiler B when adding a final
+  newline. Explicitly bind each trailing token before reading its span.
+  A B-built formatter probe passed both missing-newline fixtures.

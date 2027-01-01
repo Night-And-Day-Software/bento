@@ -19,6 +19,7 @@ bash "$installer"
 bash "$installer"
 export PATH="$PARCEL_PREFIX/bin:$PATH"
 cp "$workspace/examples/mvp.parcel" .
+bash "$workspace/tools/bootstrap/formatter.sh" "$(command -v parcel)"
 parcel check mvp.parcel
 parcel run mvp.parcel >actual
 printf '35\n' | cmp - actual

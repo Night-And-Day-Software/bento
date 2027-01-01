@@ -3,6 +3,7 @@ set -euo pipefail
 ulimit -c 0
 compiler=${1:-target/bootstrap/parcel}
 compiler=$(realpath "$compiler")
+bash tools/bootstrap/formatter.sh "$compiler"
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
 env -i "$compiler" --version | grep -qx "parcel 0.1.0"
