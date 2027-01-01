@@ -780,3 +780,14 @@
 - Locations cover whole functions. Precise scope ranges, shadowing,
   references, aggregates, strings, wide integers and other architectures
   remain open. The isolated multi-generation bootstrap was not rerun.
+
+## Reuse MIR traversal marks
+
+- Reuse one generation-stamped vertex table per move analysis and one per native emission. Clear all marks before reusing generation one at the signed integer limit. Keep the outer ownership walk independent.
+- Added rollover and overlapping move-walk regressions. Lint, Cargo workspace tests, all 33 MIR tests with the self-hosted seed, and `git diff --check` passed.
+- A synthetic benchmark of 2,000 walks visiting 100 of 10,000 vertices measured median times of 239 ms with fresh flags and 9 ms with reusable marks over three trials on a busy host. End-to-end speedup remains unmeasured. The rebuilt compiler passed the checks below.
+
+## Self-hosted build instructions
+
+- Documented local and read-only cross-worktree compiler selection, isolated output and Rust fallback in `AGENTS.md`. Verified the example with a checksummed external Parcel seed at revision `4dfd9a43` and the current worktree bridge.
+- The rebuilt compiler passed the MVP smoke test, all 33 MIR tests, CLI checks and every Parcel suite. Both seed and output checksums passed. Checked the example with `bash -n` and ran `git diff --check`. No build issues remain open.

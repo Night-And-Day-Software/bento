@@ -27,5 +27,21 @@ Read [the Parcel v0.1 specification](docs/SPEC.md) before making changes. It des
 - For documentation changes, check links, section references, and examples against the specification. Run `git diff --check` and review new files separately.
 - Run `bash tools/bootstrap/lint.sh` first, then `cargo test --workspace` from the repository root. Add focused tests for accepted programs and diagnostics for rejected programs.
 - Use `parcel test <source.parcel>` for Parcel's own `declare test` blocks. Run each test file separately. Report which checks ran and any that were unavailable.
-- On x86-64 Linux, build once with `bash tools/bootstrap/cli.sh` and test that binary with `bash tools/bootstrap/cli_check.sh` and `PARCEL_CC="$(command -v cc)" bash tools/bootstrap/suites.sh target/bootstrap/parcel`. Keep `target/bootstrap/BUILD` and `SHA256SUMS` with the compiler and bridge for the next build.
+- On x86-64 Linux, build current Parcel sources once with a compatible self-hosted compiler. Check `target/bootstrap/parcel` first. If needed, use a known-good compiler from another worktree read-only. Run the build from the current worktree so `cli.sh` stages a separate compiler and current Cranelift bridge here. Test the newly built binary and keep its `BUILD` and `SHA256SUMS` alongside it. Use the Rust seed (`bash tools/bootstrap/cli.sh --from-rust`) only if no compatible compiler is available or Rust bootstrap testing was explicitly requested.
+
+  From the repository root inside `nix develop ./nix`, set `PARCEL_SEED` to an absolute compiler path if using another worktree. Otherwise the example uses the local compiler.
+
+  ```bash
+  (
+    set -e
+    export PARCEL_SEED="${PARCEL_SEED:-$PWD/target/bootstrap/parcel}"
+    seed_dir="$(dirname "$PARCEL_SEED")"
+    (cd "$seed_dir" && sha256sum -c SHA256SUMS)
+    export PARCEL_SEED_REVISION="$(sed -n 's/^revision=//p' "$seed_dir/BUILD")"
+    bash tools/bootstrap/cli.sh
+    bash tools/bootstrap/cli_check.sh target/bootstrap/parcel
+    PARCEL_CC="$(command -v cc)" bash tools/bootstrap/suites.sh target/bootstrap/parcel
+  )
+  ```
+
 - For explicit source and reproducibility audits, run `bash tools/bootstrap/verify.sh` after building the Rust seed and `bash tools/bootstrap/bootstrap.sh <fresh dir>`.
