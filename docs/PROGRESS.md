@@ -676,5 +676,6 @@
   The Rust seed and self-hosted compiler both passed the counter test and
   printed `35`. The seed rejected a mutable borrow of an immutable counter.
 - Cargo formatting and all 146 workspace tests passed. The Parcel suites,
-  native MVP, ownership model and cleanup traces passed. Full compiler
-  source checks and a fresh isolated bootstrap are running.
+  native MVP, ownership model, cleanup traces and compiler source checks
+  passed. A fresh bootstrap produced identical B, C and D binaries and
+  matching B/C test results. No skill work remains open.
