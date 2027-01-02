@@ -1001,5 +1001,12 @@ and program argument forwarding. The self-hosted CLI accepts UTF-8 arguments.
   the LLVM checks and all 128 Parcel tests in 18 LLVM suites. Compared output
   from 34 native programs against the seed in normal and optimized LLVM builds.
   The standalone MVP printed 35 without a shared library dependency.
-- The initial LLVM compiler rebuilt itself and ran the MVP. Further generation
-  comparisons and source checks are running. Other LLVM targets remain open.
+- The LLVM compiler rebuilt itself without Cargo or the Rust bridge. Two
+  successive LLVM builds and the installed target/llvm/parcel matched byte
+  for byte. Its dynamic dependencies were libLLVM, libm and libc. Artifact
+  checksums, LLVM smoke checks and 128 tests passed after the rebuild.
+  It matched 522 ownership traces and rejected 207 invalid moves.
+- The source audit passed all 41 compiler files, including the LLVM backend.
+  The default compiler passed all 128 tests. GitHub lint, Linux packaging
+  and native jobs on Linux, Windows and macOS passed. LLVM verification
+  was local on x86-64 Linux. Other LLVM targets remain untested.
