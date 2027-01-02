@@ -200,7 +200,7 @@ impl Body {
         const formatted = self.storage(150)
         const kind = self.value("iconst.i64 {style}")
         const places = self.value("iconst.i64 {precision}")
-        self.line(" call fn25(v{formatted}, v{bits}, v{kind}, v{places})")
+        self.line(" call fn23(v{formatted}, v{bits}, v{kind}, v{places})")
         return formatted
     }
     declare pub load(ref mut self, node:int):int {
@@ -415,11 +415,8 @@ declare wrapper(m:ref semantic.Module, site:int, callee:int):Result<string,strin
 
 declare runtime_import(name:string, sig:string):int {
     if name == "bt_heap_strdup" && sig == "(i64) -> i64" { return 3 }
-    if name == "free" && sig == "(i64)" { return 26 }
     if name == "bt_heap_free" && sig == "(i64)" { return 4 }
     if name == "strcmp" && sig == "(i64, i64) -> i32" { return 6 }
-    if name == "strtod" && sig == "(i64, i64) -> f64" { return 7 }
-    if name == "strtof" && sig == "(i64, i64) -> f32" { return 8 }
     if name == "abort" && sig == "()" { return 11 }
     if name == "bt_heap_realloc" && sig == "(i64, i64) -> i64" { return 16 }
     if name == "bt_heap_malloc" && sig == "(i64) -> i64" { return 13 }
@@ -1520,7 +1517,7 @@ declare lower(debug_handle:int, m:ref semantic.Module, graph:ref List<mir.Op>, e
             const spec = text.spec(ref n.text)
             if input == "char" {
                 formatted = body.storage(1)
-                body.line(" call fn24(v{value}, v{formatted})")
+                body.line(" call fn8(v{value}, v{formatted})")
             }
             if floating(ref input) {
                 formatted = body.float_text(value, ref input, spec.precision, spec.style)
@@ -1554,7 +1551,7 @@ declare lower(debug_handle:int, m:ref semantic.Module, graph:ref List<mir.Op>, e
             if formatted < 0 { return Err("unsupported interpolation of {input}") }
             if spec.width != 0 {
                 const width = body.value("iconst.i64 {spec.width}")
-                const padded = body.value("call fn23(v{formatted}, v{width})")
+                const padded = body.value("call fn7(v{formatted}, v{width})")
                 if input == "string" { body.line(" call fn4(v{formatted})") }
                 formatted = padded
             }
@@ -1676,13 +1673,8 @@ declare lower(debug_handle:int, m:ref semantic.Module, graph:ref List<mir.Op>, e
             }
             if n.kind == "Number" && !floating(ref ty) { v = body.value("iconst.i64 {n.text}") }
             if (n.kind == "Decimal" || n.kind == "Number") && floating(ref ty) {
-                const global_id = data_ids.get(i)
-                const addr = body.value("global_value.i64 gv{global_id}")
-                const null = body.value("iconst.i64 0")
-                var fn_id = 7
-                if ty == "f32" { fn_id = 8 }
-                const x = body.value("call fn{fn_id}(v{addr}, v{null})")
-                v = body.pack(x, ref ty)
+                const bits = data_ids.get(i)
+                v = body.value("iconst.i64 {bits}")
             }
             if n.kind == "Char" {
                 const point = codepoint(ref n.text)
@@ -1811,9 +1803,8 @@ declare lower(debug_handle:int, m:ref semantic.Module, graph:ref List<mir.Op>, e
                     const arg = body.load(operand(ref m, n.children.get(1)))
                     var value = arg
                     if method == "$take_utf8" {
-                        -- The source belongs to a C adapter, not the Parcel heap.
                         value = body.value("call fn3(v{arg})")
-                        body.line(" call fn26(v{arg})")
+                        body.line(" call fn4(v{arg})")
                     } else { value = body.value("load.i64 v{arg}") }
                     if method == "$byte_count" { value = body.value("call fn12(v{value})") }
                     if method == "$join_strings" {
@@ -2077,7 +2068,7 @@ declare decimal_runtime(h:int):Result<boolean,string> {
                 const op = graph.borrow(pc)
                 if op.kind != "Entry" { continue }
                 const f = m.nodes.borrow(op.site)
-                var id = 25
+                var id = 23
                 if f.text != "render_decimal" {
                     const sig = signature(ref m, op.site)?
                     id = clif.symbol(h, "kd_decimal_{f.text}", sig, 0)
@@ -2112,8 +2103,8 @@ declare populate(m:ref semantic.Module, graph:ref List<mir.Op>, h:int, inputs:re
     if clif.symbol(h, "bt_heap_free", "(i64)", 1) != 4 { return Err(clif.error()) }
     if clif.symbol(h, "kd_line", "(i64) -> i32", 0) != 5 { return Err(clif.error()) }
     if clif.symbol(h, "strcmp", "(i64, i64) -> i32", 1) != 6 { return Err(clif.error()) }
-    if clif.symbol(h, "strtod", "(i64, i64) -> f64", 1) != 7 { return Err(clif.error()) }
-    if clif.symbol(h, "strtof", "(i64, i64) -> f32", 1) != 8 { return Err(clif.error()) }
+    if clif.symbol(h, "kd_pad", "(i64,i64) -> i64", 0) != 7 { return Err(clif.error()) }
+    if clif.symbol(h, "kd_encode", "(i64,i64)", 0) != 8 { return Err(clif.error()) }
     if clif.symbol(h, "kd_char", "(i64)", 0) != 9 { return Err(clif.error()) }
     if clif.define(h, 9, char_writer(false)) < 0 { return Err(clif.error()) }
     if clif.data(h, "kd_true", "true") != 0 || clif.data(h, "kd_false", "false") != 1 { return Err(clif.error()) }
@@ -2141,27 +2132,26 @@ declare populate(m:ref semantic.Module, graph:ref List<mir.Op>, h:int, inputs:re
     if clif.define(h, 21, hash_text) < 0 { return Err(clif.error()) }
     if clif.symbol(h, "kd_radix", "(i64,i64,i64,i64,i64,i64) -> i64", 0) != 22 { return Err(clif.error()) }
     if clif.define(h, 22, text.radix()) < 0 { return Err(clif.error()) }
-    if clif.symbol(h, "kd_pad", "(i64,i64) -> i64", 0) != 23 { return Err(clif.error()) }
-    if clif.define(h, 23, text.padding()) < 0 { return Err(clif.error()) }
-    if clif.symbol(h, "kd_encode", "(i64,i64)", 0) != 24 { return Err(clif.error()) }
-    if clif.define(h, 24, char_writer(true)) < 0 { return Err(clif.error()) }
+    if clif.define(h, 7, text.padding()) < 0 { return Err(clif.error()) }
+    if clif.define(h, 8, char_writer(true)) < 0 { return Err(clif.error()) }
     -- Reserve the runtime slot even for programs with no floating point.
     var imported:i32 = 1
     for i in 0..m.nodes.len() {
         const ty = m.types.get(i)
         if floating(ref ty) { imported = 0; break }
     }
-    if clif.symbol(h, "kd_render_decimal", "(i64,i64,i64,i64)", imported) != 25 { return Err(clif.error()) }
-    if clif.symbol(h, "free", "(i64)", 1) != 26 { return Err(clif.error()) }
+    if clif.symbol(h, "kd_render_decimal", "(i64,i64,i64,i64)", imported) != 23 { return Err(clif.error()) }
     var data_ids = List<int>.new()
     for j in 0..m.nodes.len() { data_ids.push(-1) }
     for j in 0..m.nodes.len() {
         const literal = m.nodes.borrow(j)
         const ty = m.types.get(j)
         if (literal.kind == "Decimal" || literal.kind == "Number") && floating(ref ty) {
-            const addr = clif.data(h, "float_{j}", literal.text.clone())
-            if addr < 0 { return Err(clif.error()) }
-            data_ids.set(j, addr)
+            var single:i32 = 0
+            if ty == "f32" { single = 1 }
+            const bits = clif.float_bits(ref literal.text, single)
+            if bits < 0 { return Err("{literal.file}:{literal.start}: out-of-range decimal") }
+            data_ids.set(j, bits)
             continue
         }
         if literal.kind != "Text" { continue }

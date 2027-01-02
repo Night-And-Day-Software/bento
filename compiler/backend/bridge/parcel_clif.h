@@ -21,6 +21,7 @@ int64_t kc_debug_block(int64_t handle, int64_t block, int64_t start);
 /* Generated bodies omit imports and use module IDs for fnN and gvN. */
 int64_t kc_define_native(int64_t handle, int64_t function, const char *clif);
 int64_t kc_define(int64_t handle, int64_t function, const char *clif);
+int64_t kc_float_bits(const char *input, int32_t single);
 int64_t kc_data(int64_t handle, const char *name, const uint8_t *bytes, size_t size);
 /* Both operations consume the handle, including on output errors. */
 int64_t kc_emit(int64_t handle, const char *path);

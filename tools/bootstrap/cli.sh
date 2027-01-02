@@ -33,6 +33,27 @@ cp target/debug/libparcel_clif.so "$work/"
 seed_version=$("$seed" --version)
 seed_hash=$(sha256sum "$seed" | cut -d' ' -f1)
 echo "Building with $seed_version ($origin, $seed_hash)"
+# Older seeds emit libc free for buffers consumed by take_utf8. Use the
+# fallback allocator only in a temporary compiler, then rebuild normally.
+if [[ $seed != target/debug/parcel ]]; then
+    nm -D "$seed" >"$work/imports"
+    if ! grep -q ' U kc_float_bits$' "$work/imports"; then
+        printf '#define BT_LEGACY_SEED\n#include "%s/std/runtime/host.c"\n' "$PWD" >"$work/legacy.c"
+        # Pre-heap seeds only deduplicate allocator declarations named malloc,
+        # realloc and free. Adapt a private copy of the library for that pass.
+        if ! grep -q " U kc_define_native$" "$work/imports"; then
+            mkdir "$work/std"
+            cp std/*.parcel "$work/std/"
+            sed -i -E "s/bt_heap_(malloc|realloc|free)\\(/\\1(/g" "$work/std/"*.parcel
+            export PARCEL_STDLIB="$work/std"
+        fi
+        PARCEL_RUNTIME="$work/legacy.c" "$seed" build compiler/cli/main.parcel \
+            -L "$work" -l parcel_clif -o "$work/intermediate"
+        patchelf --set-rpath '$ORIGIN' "$work/intermediate"
+        seed="$work/intermediate"
+        unset PARCEL_STDLIB
+    fi
+fi
 "$seed" build compiler/cli/main.parcel -L "$work" -l parcel_clif -o "$work/parcel"
 patchelf --set-rpath '$ORIGIN' "$work/parcel"
 strip --strip-debug "$work/parcel" "$work/libparcel_clif.so"

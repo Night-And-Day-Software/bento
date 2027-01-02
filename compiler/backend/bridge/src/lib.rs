@@ -21,6 +21,34 @@ use std::{
     io::Write,
 };
 
+/// Convert unsigned literal magnitudes at the target precision, as in the seed.
+/// Negative results are reserved for errors. Unary minus is lowered separately.
+///
+/// # Safety
+/// The caller supplies a live, NUL-terminated string.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn kc_float_bits(input: *const c_char, single: i32) -> i64 {
+    invoke(|_| {
+        let literal = unsafe { text(input)? };
+        let bits = if single != 0 {
+            let x = literal.parse::<f32>()?;
+            ensure!(
+                x.is_finite() && !x.is_sign_negative(),
+                "out-of-range decimal"
+            );
+            i64::from(x.to_bits())
+        } else {
+            let x = literal.parse::<f64>()?;
+            ensure!(
+                x.is_finite() && !x.is_sign_negative(),
+                "out-of-range decimal"
+            );
+            x.to_bits() as i64
+        };
+        Ok(bits)
+    })
+}
+
 struct Unit {
     module: ObjectModule,
     prototypes: HashMap<String, ir::Signature>,
@@ -417,6 +445,18 @@ pub unsafe extern "C" fn kc_emit(h: i64, path: *const c_char) -> i64 {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn literal_rounding_and_range() {
+        unsafe {
+            // Just above the f32 midpoint, even though f64 rounds it to the midpoint.
+            let text = c"1.00000005960464477539062501".as_ptr();
+            assert_eq!(kc_float_bits(text, 1), 0x3f800001);
+            assert_eq!(kc_float_bits(c"5e-324".as_ptr(), 0), 1);
+            assert_eq!(kc_float_bits(c"3.5e38".as_ptr(), 1), -1);
+            assert_eq!(kc_float_bits(c"1e309".as_ptr(), 0), -1);
+        }
+    }
+
     #[test]
     fn native_cache_rebinds_function_and_data_relocations() {
         use cranelift_module::{ModuleReloc, ModuleRelocTarget};

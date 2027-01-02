@@ -957,3 +957,27 @@ and program argument forwarding. The self-hosted CLI accepts UTF-8 arguments.
 - Tested on x86-64 Linux. Canonicalization, C-owned buffers, float literal
   parsing and programs requiring platform startup retain host dependencies.
   Other platforms and the isolated multi-generation audit were not tested.
+
+## Standalone runtime on x86-64 GNU/Linux
+
+- Both linkers now build static PIE executables without a dynamic loader or
+  system libraries when there are no foreign declarations or library flags.
+  The entry assembly supplies the byte, string, test dispatch and remainder
+  helpers. Foreign programs retain platform initialization and shutdown.
+- Moved literal conversion to compile time through the Cranelift bridge,
+  rounding at the requested precision. Standard library adapter buffers now
+  use the Parcel heap. Older seeds use a temporary compiler for the allocator
+  transition. Linux canonicalization uses O_PATH and procfs.
+- Bootstrap lint and CLI checks passed. The ownership model matched 522
+  native traces and rejected 207 invalid cases. Native cleanup paths matched.
+  Updated the isolated comparison to expect the current 128 tests in 18 suites.
+- Passed 152 workspace tests, all 128 Parcel tests in 18 separate suites
+  and the source audit of 40 compiler files. Both compilers printed 35
+  with no unresolved symbols or shared library dependencies in the MVP.
+  The native filesystem checks passed with both compilers. GitHub native
+  jobs passed on Linux, macOS and Windows for the runtime change.
+- An older packaged seed rejected repeated heap imports. For seeds preceding
+  the native bridge, the temporary compiler now builds against a private
+  standard library copy using the original allocator names. Upgrade and
+  isolated generation checks are running. The compiler bridge, build tools,
+  host services and explicit foreign calls remain external dependencies.

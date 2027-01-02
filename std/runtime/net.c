@@ -3,6 +3,9 @@
 #include <stdlib.h>
 #include <string.h>
 #include <stdio.h>
+
+extern void *bt_heap_malloc(size_t);
+extern void bt_heap_free(void *);
 #ifdef _WIN32
 #include <winsock2.h>
 #include <ws2tcpip.h>
@@ -205,10 +208,10 @@ int64_t bt_net_recv_from(int64_t fd, char *data, char *host, int64_t *port) {
 char *bt_net_resolve(const char *host) {
     struct addrinfo *list = bt_addresses(host, 0, SOCK_STREAM, AF_UNSPEC);
     if (!list) return NULL;
-    char *text = malloc(NI_MAXHOST);
+    char *text = bt_heap_malloc(NI_MAXHOST);
     if (text && getnameinfo(list->ai_addr, list->ai_addrlen, text, NI_MAXHOST,
                             NULL, 0, NI_NUMERICHOST)) {
-        free(text);
+        bt_heap_free(text);
         text = NULL;
     }
     freeaddrinfo(list);

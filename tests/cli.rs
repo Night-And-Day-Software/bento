@@ -37,10 +37,8 @@ fn linked_mvp_runs_without_source() {
         let bytes = fs::read(&exe).unwrap();
         let file = object::File::parse(&bytes[..]).unwrap();
         assert!(file.symbol_by_name("_start").is_some());
-        assert!(
-            file.dynamic_symbols()
-                .all(|s| s.name().ok() != Some("__libc_start_main"))
-        );
+        assert!(file.dynamic_symbols().all(|s| !s.is_undefined()));
+        assert!(file.imports().unwrap().is_empty());
     }
     let result = Command::new(exe).output().unwrap();
     assert!(result.status.success());

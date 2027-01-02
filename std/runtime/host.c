@@ -213,11 +213,13 @@ int32_t bt_host_rmdir(const char *name) { return path_op(name, _wrmdir); }
 int32_t bt_host_windows(void) { return 1; }
 #else
 #include <sys/stat.h>
+#if !defined(__linux__) || !defined(__x86_64__) || defined(__ILP32__)
+char *bt_host_cwd(void) { return getcwd(NULL, 0); }
+#endif
 char *bt_host_env(const char *name) {
     const char *value = getenv(name);
-    return value ? strdup(value) : NULL;
+    return value ? bt_heap_strdup(value) : NULL;
 }
-char *bt_host_cwd(void) { return getcwd(NULL, 0); }
 #if defined(__linux__) && defined(__x86_64__) && !defined(__ILP32__)
 #define BT_NATIVE_FILES
 #include <fcntl.h>
@@ -233,6 +235,12 @@ static long file_call(long op, long a, long b, long c) {
                          : "rcx", "r11", "memory", "cc");
     } while (result == -EINTR && op != SYS_close);
     return result;
+}
+
+char *bt_host_cwd(void) {
+    char path[4096];
+    long n = file_call(SYS_getcwd, (long)path, sizeof path, 0);
+    return n > 0 && path[0] == '/' ? bt_heap_strdup(path) : NULL;
 }
 
 // Offset descriptors by one so opening fd 0 cannot look like failure.
@@ -291,7 +299,7 @@ int32_t bt_host_write(uintptr_t file, const char *data, uintptr_t size) {
 
 char *bt_host_part(const char *data, uintptr_t size) {
     if (size == UINTPTR_MAX) return NULL;
-    char *out = malloc(size + 1);
+    char *out = bt_heap_malloc(size + 1);
     if (out) {
         memcpy(out, data, size);
         out[size] = 0;
@@ -311,9 +319,33 @@ char *bt_host_canonical(const char *name) {
     wchar_t *input = wide(name);
     wchar_t *full = input ? _wfullpath(NULL, input, 0) : NULL;
     char *out = utf8(full);
-    free(input);
-    free(full);
+    bt_heap_free(input);
+    bt_heap_free(full);
     return out;
+#elif defined(BT_NATIVE_FILES)
+    // O_PATH follows symlinks without reading the target or blocking on FIFOs.
+    // Resolve the pinned descriptor, then reject deleted or unreachable names.
+    long fd = file_call(SYS_open, (long)name, 010000000 /* O_PATH */ | O_CLOEXEC, 0);
+    if (fd < 0) return NULL;
+    char link[40];
+    char *p = link + sizeof link;
+    *--p = 0;
+    long number = fd;
+    do { *--p = '0' + number % 10; } while ((number /= 10));
+    p -= sizeof("/proc/self/fd/") - 1;
+    memcpy(p, "/proc/self/fd/", sizeof("/proc/self/fd/") - 1);
+    char path[4096];
+    long n = file_call(SYS_readlink, (long)p, (long)path, sizeof path);
+    int ok = n > 0 && n < (long)sizeof path && path[0] == '/';
+    if (ok) {
+        path[n] = 0;
+        struct stat original, resolved;
+        ok = !file_call(SYS_fstat, fd, (long)&original, 0) &&
+             !file_call(SYS_stat, (long)path, (long)&resolved, 0) &&
+             original.st_dev == resolved.st_dev && original.st_ino == resolved.st_ino;
+    }
+    file_call(SYS_close, fd, 0, 0);
+    return ok ? bt_heap_strdup(path) : NULL;
 #else
     return realpath(name, NULL);
 #endif
@@ -323,7 +355,7 @@ int32_t bt_host_link(const char *name) {
 #ifdef _WIN32
     wchar_t *input = wide(name);
     DWORD attr = input ? GetFileAttributesW(input) : INVALID_FILE_ATTRIBUTES;
-    free(input);
+    bt_heap_free(input);
     return attr != INVALID_FILE_ATTRIBUTES && (attr & FILE_ATTRIBUTE_REPARSE_POINT) != 0;
 #else
     struct stat info;
@@ -339,7 +371,7 @@ int32_t bt_host_kind(const char *name) {
 #ifdef _WIN32
     wchar_t *input = wide(name);
     DWORD attr = input ? GetFileAttributesW(input) : INVALID_FILE_ATTRIBUTES;
-    free(input);
+    bt_heap_free(input);
     if (attr == INVALID_FILE_ATTRIBUTES) return 0;
     return (attr & FILE_ATTRIBUTE_DIRECTORY) ? 2 : 1;
 #else
@@ -355,15 +387,15 @@ int32_t bt_host_kind(const char *name) {
 
 struct entries { size_t count; char **names; };
 void bt_host_release(struct entries *list) {
-    for (size_t i = 0; i < list->count; ++i) free(list->names[i]);
-    free(list->names);
-    free(list);
+    for (size_t i = 0; i < list->count; ++i) bt_heap_free(list->names[i]);
+    bt_heap_free(list->names);
+    bt_heap_free(list);
 }
 
 static int append_name(struct entries *list, char *name) {
     if (!name) return 0;
-    char **names = realloc(list->names, (list->count + 1) * sizeof(char *));
-    if (!names) { free(name); return 0; }
+    char **names = bt_heap_realloc(list->names, (list->count + 1) * sizeof(char *));
+    if (!names) { bt_heap_free(name); return 0; }
     list->names = names;
     names[list->count++] = name;
     return 1;
@@ -386,7 +418,7 @@ static int read_entries(long fd, struct entries *list) {
             const char *record = buffer + offset;
             unsigned short length;
             memcpy(&length, record + offsetof(struct dirent, d_reclen), sizeof length);
-            if (!append_name(list, strdup(record + offsetof(struct dirent, d_name)))) return 0;
+            if (!append_name(list, bt_heap_strdup(record + offsetof(struct dirent, d_name)))) return 0;
             offset += length;
         }
     }
@@ -394,19 +426,20 @@ static int read_entries(long fd, struct entries *list) {
 #endif
 
 struct entries *bt_host_entries(const char *name) {
-    struct entries *list = calloc(1, sizeof(*list));
+    struct entries *list = bt_heap_malloc(sizeof(*list));
     if (!list) return NULL;
+    *list = (struct entries){0};
     int ok = 0;
 #ifdef _WIN32
     wchar_t *dir = wide(name);
     if (dir) {
         size_t n = wcslen(dir);
-        wchar_t *pattern = realloc(dir, (n + 3) * sizeof(wchar_t));
-        if (!pattern) { free(dir); free(list); return NULL; }
+        wchar_t *pattern = bt_heap_realloc(dir, (n + 3) * sizeof(wchar_t));
+        if (!pattern) { bt_heap_free(dir); bt_heap_free(list); return NULL; }
         wcscpy(pattern + n, L"\\*");
         WIN32_FIND_DATAW entry;
         HANDLE handle = FindFirstFileW(pattern, &entry);
-        free(pattern);
+        bt_heap_free(pattern);
         if (handle != INVALID_HANDLE_VALUE) {
             do {
                 ok = append_name(list, utf8(entry.cFileName));
@@ -427,7 +460,7 @@ struct entries *bt_host_entries(const char *name) {
         struct dirent *entry;
         ok = 1;
         while (ok && (entry = readdir(dir))) {
-            ok = append_name(list, strdup(entry->d_name));
+            ok = append_name(list, bt_heap_strdup(entry->d_name));
         }
         closedir(dir);
     }
@@ -438,7 +471,7 @@ struct entries *bt_host_entries(const char *name) {
 }
 
 char *bt_host_entry(struct entries *list, uintptr_t index) {
-    return index < list->count ? strdup(list->names[index]) : NULL;
+    return index < list->count ? bt_heap_strdup(list->names[index]) : NULL;
 }
 
 // Capture argv while the platform startup code still owns it. The pointers

@@ -854,7 +854,7 @@ declare load(dir:ref string, name:ref string):Result<string,string> {
 }
 ```
 
-On x86-64 Linux, both compilers use the [shared runtime](../std/runtime/host.c) to call the kernel directly for text and binary file I/O, existence checks, file and directory changes, metadata and directory enumeration. Reads continue through short transfers until EOF. Writes loop until complete or an error occurs. Interrupted transfers retry, and a close failure also produces an error. Canonical paths still use `realpath`. Other targets retain host file operations.
+On x86-64 Linux, both compilers use the [shared runtime](../std/runtime/host.c) to call the kernel directly for text and binary file I/O, existence checks, file and directory changes, metadata and directory enumeration. Reads continue through short transfers until EOF. Writes loop until complete or an error occurs. Interrupted transfers retry, and a close failure also produces an error. Canonicalization opens the target with `O_PATH`, reads its absolute name through `/proc/self/fd` and verifies its device and inode before closing the descriptor. It requires procfs and returns an empty string for missing targets, symlink loops or paths that exceed the 4096-byte kernel buffer. Other targets retain host file operations.
 
 The standalone module loader uses three filesystem helpers. `fs.kind(ref name)` returns 1 for a file, 2 for a directory and 0 otherwise. `fs.canonical(ref name)` returns an absolute path or an empty string on failure. Windows normalizes the full path lexically and does not resolve junctions. `fs.entries(ref dir)` returns sorted entry names, potentially including `.` and `..`, or an empty list when the directory cannot be opened.
 
@@ -1027,9 +1027,9 @@ declare main() {
 
 ### Runtime
 
-The Rust bootstrap compiler embeds the Parcel runtime sources and compiles them in a separate scope into each program object. [Memory and strings](../std/memory.parcel), [heap storage](../std/storage.parcel), [output](../std/io.parcel), [formatting](../std/format.parcel), [decimal conversion](../std/decimal.parcel) and [wide arithmetic](../std/wide.parcel) share the same parser, type checks and MIR verification as user functions. See [filesystem operations](#files-and-paths) for target-specific file handling. The runtime still uses C functions for byte copies and string lengths. Floating-point remainder uses libm. The [Rust allocation observer](../tests/fixtures/trace.rs) is linked only in cleanup tests.
+The Rust bootstrap compiler embeds the Parcel runtime sources and compiles them in a separate scope into each program object. [Memory and strings](../std/memory.parcel), [heap storage](../std/storage.parcel), [output](../std/io.parcel), [formatting](../std/format.parcel), [decimal conversion](../std/decimal.parcel) and [wide arithmetic](../std/wide.parcel) share the same parser, type checks and MIR verification as user functions. See [filesystem operations](#files-and-paths) for target-specific file handling. Freestanding x86-64 Linux programs use the [entry assembly](../std/runtime/start.S) for byte copies, string operations, test index parsing and floating-point remainder. Hosted programs use the platform libraries. The [Rust allocation observer](../tests/fixtures/trace.rs) is linked only in cleanup tests.
 
-Both compilers use the same private [allocator](../std/runtime/heap.c) for owned strings, boxes and lists. On x86-64 Linux it maps memory directly with `mmap`, pools small blocks in 64 KiB slabs and returns empty slabs and freed large mappings with `munmap`. Other targets use the host allocator. Explicit C allocation calls and buffers from C adapters retain their C ownership rules. When the standard library turns an owned C buffer into a Parcel string, it copies the text into the Parcel heap and frees the original once.
+Both compilers use the same private [allocator](../std/runtime/heap.c) for owned strings, boxes and lists. On x86-64 Linux it maps memory directly with `mmap`, pools small blocks in 64 KiB slabs and returns empty slabs and freed large mappings with `munmap`. Other targets use the host allocator. Standard library adapters allocate their transferable buffers on the Parcel heap. The private `take_utf8` operation copies the text into a traced string and releases the adapter buffer once. Explicit C allocations still require the matching C deallocator.
 
 On x86-64 Linux, both compilers emit a private [output primitive](../bootstrap/codegen/output.rs) that calls the kernel directly for `io.println` and runtime diagnostic writes. It retries interrupted and short writes. Output is unbuffered and `println` does not report write errors. When mixing C stdio with Parcel output, flush buffered C output before calling `println` to preserve order. Other targets use the host `write` function. Explicit C imports still resolve through the platform ABI.
 
@@ -1460,7 +1460,7 @@ before another failing call. C pointers must be valid for the specified
 length. The interface assumes trusted compiler-generated IR.
 
 The [Parcel bindings](../compiler/backend/clif.parcel) copy strings to temporary
-C buffers and release them after use. The [smoke driver](../compiler/drivers/bridge.parcel)
+NUL-terminated Parcel heap buffers and release them after use. The [smoke driver](../compiler/drivers/bridge.parcel)
 targets Linux x86-64. Its object calls puts and returns 35. Run
 `bash tools/bootstrap/bridge.sh` in the workspace under the Nix shell.
 
@@ -1489,8 +1489,11 @@ The output helper encodes a valid scalar as one to four UTF-8 bytes.
 
 The standalone emitter stores IEEE binary32 and binary64 bit patterns in
 integer slots. Arithmetic and comparisons unpack them into floating-point
-registers. Float literals currently use the host C library's strtof and
-strtod under the default C locale. Both compilers use the same [exact decimal conversion](../std/decimal.parcel)
+registers. Both compilers convert decimal literals at compile time. The self-hosted
+compiler calls `kc_float_bits` in the Cranelift bridge to parse the magnitude
+directly at the target precision, using the same Rust conversion as the seed.
+Code generation rejects nonfinite magnitudes and emits the IEEE bits as an
+integer constant. Unary negation preserves negative zero. Both compilers use the same [exact decimal conversion](../std/decimal.parcel)
 for interpolation and `io.println`, with up to 7 significant digits for `f32`
 and 15 for `number` by default. Floating-point remainder and some wide operations remain outside this native subset. Wide integers
 use two words. Unsigned multiplication checks each addition and doubling.
@@ -1516,11 +1519,12 @@ exit status and inherits linker diagnostics.
 
 On GNU/Linux x86-64, executables without foreign declarations or native
 linker flags use a shared [process entry point](../std/runtime/start.S).
-It passes the kernel argument vector to the test dispatcher and exits
+These programs link as static position-independent executables with
+`-nostdlib -static-pie`. No ELF interpreter or shared library is required.
+The entry point passes the kernel argument vector to the test dispatcher and exits
 with the status returned by main via `exit_group`. Programs with C imports
 or native libraries retain platform startup and shutdown so constructors,
-buffered stdio and exit handlers work. Other C library calls may still be
-present. The self-hosted linker looks for `start.S` beside `host.c`.
+buffered stdio and exit handlers work. This includes standard modules that declare host functions. The self-hosted linker looks for `start.S` and `heap.c` beside `host.c`.
 
 ### Standalone CLI on Linux
 

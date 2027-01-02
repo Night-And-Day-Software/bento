@@ -9,15 +9,15 @@ declare pub parent_id():int { unsafe { return bt_host_parent() as int } }
 declare pub exit_with(status:i32) { unsafe { exit(status) } }
 
 extern "C" {
-    declare malloc(size:usize):ptr<mut cstr>
-    declare free(data:ptr<mut cstr>)
+    declare bt_heap_malloc(size:usize):ptr<mut cstr>
+    declare bt_heap_free(data:ptr<mut cstr>)
     declare bt_host_run(path:cstr, argv:ptr<mut cstr>):int
 }
 
 declare pub run(path:ref string, args:ref List<string>):Result<int,string> {
     unsafe {
         const size = args.len() as usize
-        const argv = malloc((size + 2) * 8)
+        const argv = bt_heap_malloc((size + 2) * 8)
         if argv as usize == 0 { return Err("argument allocation failed") }
         const program = string_data(ref path)
         *argv = program
@@ -29,7 +29,7 @@ declare pub run(path:ref string, args:ref List<string>):Result<int,string> {
         }
         *ptr_offset(argv, size + 1) = 0 as usize as cstr
         const code = bt_host_run(program, argv)
-        free(argv)
+        bt_heap_free(argv)
         if code < 0 { return Err("cannot run process or child terminated by signal") }
         return Ok(code)
     }

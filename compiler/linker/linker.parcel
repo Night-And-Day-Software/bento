@@ -28,13 +28,15 @@ declare link(object:string, binary:string, flags:ref List<string>, network:boole
     if native_entry {
         const dir = path.parent(ref runtime)
         const entry = "start.S"
-        args.push("-nostartfiles")
+        args.push("-nostdlib")
+        args.push("-static-pie")
         args.push(path.join(ref dir, ref entry))
-    }
-    args.push(runtime)
+        const heap = "heap.c"
+        args.push(path.join(ref dir, ref heap))
+    } else { args.push(runtime) }
     if network { args.push(setting("PARCEL_NET_RUNTIME", "std/runtime/net.c")) }
     for j in 0..flags.len() { args.push(flags.get(j)) }
-    args.push("-lm")
+    if !native_entry { args.push("-lm") }
     args.push("-o")
     args.push(binary)
     const status = process.run(ref cc, ref args)?

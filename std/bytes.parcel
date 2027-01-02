@@ -1,6 +1,6 @@
 extern "C" {
-    declare malloc(size:usize):ptr<mut u8>
-    declare free(data:ptr<mut u8>)
+    declare bt_heap_malloc(size:usize):ptr<mut u8>
+    declare bt_heap_free(data:ptr<mut u8>)
 }
 
 declare pub from_utf8(text:ref string):List<u8> {
@@ -12,7 +12,7 @@ declare pub to_utf8(items:ref List<u8>):Result<string,string> {
         const data = copy_out(ref items)
         if data as usize == 0 { return Err("allocation failed") }
         if !valid_text(data as cstr, items.len() as usize) {
-            free(data)
+            bt_heap_free(data)
             return Err("expected UTF-8 text without NUL")
         }
         return Ok(take_utf8(data))

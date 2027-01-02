@@ -4,7 +4,7 @@
 #include <stdlib.h>
 #include <string.h>
 
-#if defined(__linux__) && defined(__x86_64__) && !defined(__ILP32__)
+#if defined(__linux__) && defined(__x86_64__) && !defined(__ILP32__) && !defined(BT_LEGACY_SEED)
 #include <stdatomic.h>
 
 // Linux x86-64 syscall ABI. Anonymous mappings are zero-initialized.

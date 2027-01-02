@@ -34,8 +34,9 @@ SOURCE
 printf '\ncafé\n🦀\ntrue\nfalse\n-42\n1.25\n' | cmp - "$work/out"
 if [[ $(uname -sm) == "Linux x86_64" ]]; then
     nm -u "$work/output" >"$work/imports"
-    if grep -E '[[:space:]](puts|putchar|write|strfromd|snprintf|__libc_start_main)(@|$)' "$work/imports"; then
-        echo 'unexpected C output or startup import' >&2
+    readelf -l "$work/output" >"$work/headers"
+    if [[ -s $work/imports ]] || grep -q INTERP "$work/headers"; then
+        echo 'unexpected imports or interpreter in standalone program' >&2
         exit 1
     fi
 fi
@@ -57,6 +58,16 @@ declare main() {
 SOURCE
 "$compiler" run "$work/float.parcel" >"$work/out"
 printf '1.234568\n-2.5\n1.234568\n2 4 -0.0 1.00E+01\n' | cmp - "$work/out"
+cat >"$work/overflow.parcel" <<'SOURCE'
+declare main() {
+    const huge:f32 = 3.5e38
+}
+SOURCE
+if "$compiler" build "$work/overflow.parcel" -o "$work/overflow" >"$work/error" 2>&1; then
+    echo 'accepted overflowing f32' >&2
+    exit 1
+fi
+grep -q 'out-of-range decimal' "$work/error"
 cat >"$work/stdio.parcel" <<'SOURCE'
 declare extern "C" puts(text:cstr):i32
 declare main() { unsafe { puts(c"flushed") } }
