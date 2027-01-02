@@ -912,10 +912,17 @@
   The self-hosted compiler checks and emits the formatter in a private
   scope and tracks the source for incremental builds. Added checks for
   native entry, C stdio flushing, rounding and signed zero.
-- Bootstrap lint, ShellCheck for cli_check.sh, seed checksum verification
-  and git diff --check passed. Focused executable checks and combined
-  workspace verification are in progress. Literal parsing still uses
-  strtof and strtod. Other platforms have not been exercised.
+- Bootstrap lint, ShellCheck, git diff --check, the Rust CLI tests for
+  linked MVP and extreme decimal values, and a direct argv and exit status
+  check passed. The self-hosted CLI was built from a verified seed and
+  staged manually with the current bridge and checksums. CLI checks and
+  decimal source cache invalidation passed.
+- Both compilers passed four formatting tests, printed 35 for §27,
+  flushed C stdio, and matched the expected output for ties, signed zero,
+  64 places, extreme exponents and infinities without strfromd or
+  __libc_start_main imports in the decimal executable. Combined workspace
+  verification is tracked separately. Self-hosted literal parsing still
+  uses strtof and strtod. Other platforms have not been exercised.
 
 ## CLI parser validation
 
