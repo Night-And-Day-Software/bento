@@ -44,7 +44,7 @@ and `parcel run examples/mvp.parcel` from the checkout to check your setup.
 | Host | Compiler | Required linker toolchain |
 | --- | --- | --- |
 | Linux x86-64 | Self-hosted Cranelift | GCC or Clang |
-| Linux ARM64 | Rust seed | GCC or Clang |
+| Linux ARM64 | Rust seed | GCC or Clang with LLD (`sudo apt install lld`) |
 | macOS Intel and Apple silicon | Rust seed | Xcode Command Line Tools |
 | Windows x86-64 | Rust seed | MinGW-w64 GCC on PATH, set `CC=gcc` |
 

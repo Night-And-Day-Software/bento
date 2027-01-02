@@ -7,7 +7,7 @@ systems. You need Bash and a C compiler with development headers. On
 Ubuntu or Debian, install the toolchain with `sudo apt install build-essential`.
 You can use Parcel without Rust, Cargo or Docker.
 
-This repository is private. Sign in with a GitHub account that has access.
+For the GitHub CLI installer, sign in with a GitHub account.
 If you have the GitHub CLI, run `gh auth login` first, then run
 
 ```bash

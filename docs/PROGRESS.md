@@ -1077,3 +1077,14 @@ and program argument forwarding. The self-hosted CLI accepts UTF-8 arguments.
 - Baseline lint and 152 workspace tests passed. Updated lint, whitespace
   checks and 36 self-hosted MIR tests passed. Full integration and native
   release checks pending. Docker is unavailable on the development host.
+
+### Native verification and Linux ARM64 linking
+
+- Lint and all 153 workspace tests passed. The rebuilt x86-64 Linux compiler
+  printed 35, passed CLI checks and 133 tests across 19 suites, and matched
+  522 ownership traces with 207 invalid sequences rejected. Verified the
+  compiler manifest and ran the scoped closure example from the spec.
+- Docker LLVM bootstrap and all five package builds passed on GitHub Actions.
+  The broader Ubuntu ARM64 test exposed a GNU ld crash while linking the
+  semantic checker. Selected LLD for Linux AArch64 final links and added it
+  to the runner setup and installation requirements. Rechecking native CI.

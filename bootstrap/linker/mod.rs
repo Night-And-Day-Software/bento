@@ -43,6 +43,10 @@ fn link_object(object: Vec<u8>, output: &Path, libraries: &Libraries, native: bo
     let obj = dir.path().join("program.o");
     fs::write(&obj, object)?;
     let mut cc = Command::new(std::env::var_os("CC").unwrap_or_else(|| "cc".into()));
+    // Ubuntu 24.04's AArch64 BFD linker crashes on the semantic checker.
+    // Keep the host driver for CRT selection and use LLD for final linking.
+    #[cfg(all(target_os = "linux", target_arch = "aarch64"))]
+    cc.arg("-fuse-ld=lld");
     if native {
         let entry = dir.path().join("start.S");
         fs::write(&entry, include_bytes!("../../std/runtime/start.S"))?;
