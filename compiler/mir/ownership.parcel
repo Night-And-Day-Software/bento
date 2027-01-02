@@ -225,6 +225,11 @@ declare borrowed(m:ref semantic.Module, g:ref List<mir.Op>, origin:ref mir.Op, l
             }
         }
         if seed < 0 && overlaps(ref origin, ref op) && bad < 0 {
+            -- Rebinding a reference replaces its address without accessing
+            -- the old target. Stop checking the child against this binding.
+            -- The original owner's loan still follows the child independently.
+            -- Keep earlier conflicts and loans feeding the binding itself.
+            if op.kind == "Rebind" && op.path.len() == 0 && h != origin.root { continue }
             if origin.kind == "Exclusive" || (op.kind != "Read" && op.kind != "Shared") { bad = op.site }
         }
         if op.next >= 0 { queue.push(State { pc:op.next; holder:h; conflict:bad; path:state.path.clone(); site:state.site }) }

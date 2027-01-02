@@ -490,6 +490,22 @@ fn ownership_cases(exe: &Path, file: &Path) {
             conflict,
         ),
         ("var r = ref x; r = ref p.a; sink(x); see(ref r)", None),
+        (
+            "var r = ref mut x; const c = ref mut r; r = ref mut p.a; r = \"new\"; see(ref c)",
+            None,
+        ),
+        (
+            "var r = ref mut x; const c = ref r; r = ref mut p.a; sink(x); see(ref c)",
+            conflict,
+        ),
+        (
+            "var r = ref mut x; const c = ref r; r = \"bad\"; r = ref mut p.a; see(ref c)",
+            conflict,
+        ),
+        (
+            "var r = ref mut x; const c = ref r; if flag { r = ref mut p.a }; r = \"bad\"; see(ref c)",
+            conflict,
+        ),
     ] {
         fs::write(
             file,

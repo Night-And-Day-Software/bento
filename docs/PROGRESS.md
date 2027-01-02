@@ -1010,3 +1010,17 @@ and program argument forwarding. The self-hosted CLI accepts UTF-8 arguments.
   The default compiler passed all 128 tests. GitHub lint, Linux packaging
   and native jobs on Linux, Windows and macOS passed. LLVM verification
   was local on x86-64 Linux. Other LLVM targets remain untested.
+
+## LLVM CI and child borrows across reference rebinding
+
+- Added an x86-64 Linux LLVM job to native CI. It builds from the Rust seed,
+  compares successive LLVM self-builds, checks the manifest and runs backend
+  checks, Parcel suites and the independent ownership model.
+- Aligned the self-hosted MIR checker with §9 and the Rust seed. Rebinding a
+  parent reference leaves its child on the original target. Added cross-compiler
+  diagnostics and [native tests](../examples/ownership_tests.parcel) for
+  exclusive and shared children.
+- Reproduced the false conflict on the previous self-hosted compiler. Both new
+  native tests passed on the Rust seed. Workflow lint, shell checks, bootstrap
+  lint and the baseline 152 workspace tests passed. Post-change verification
+  is in progress. LLVM targets beyond x86-64 Linux remain untested.

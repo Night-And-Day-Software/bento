@@ -69,3 +69,31 @@ jobs:
       - run: target/debug/parcel test examples/bytes_tests.parcel
         timeout-minutes: 2
       - run: cargo test --locked --test files native_filesystem_operations
+  llvm:
+    name: LLVM self-hosting (x86-64 Linux)
+    needs: lint
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+      - uses: cachix/install-nix-action@2126ae7fc54c9df00dd18f7f18754393182c73cd # v31.9.1
+      - name: Bootstrap LLVM from the Rust seed
+        run: nix develop ./nix -c bash tools/bootstrap/cli.sh --llvm --from-rust
+      - name: Compare two successive LLVM self-builds
+        run: |
+          nix develop ./nix -c bash -euo pipefail <<'BASH'
+          bash tools/bootstrap/cli.sh --llvm
+          cp target/llvm/parcel "$RUNNER_TEMP/parcel-stage-b"
+          bash tools/bootstrap/cli.sh --llvm
+          (cd target/llvm && sha256sum -c SHA256SUMS)
+          cmp "$RUNNER_TEMP/parcel-stage-b" target/llvm/parcel
+          BASH
+      - name: Verify LLVM code generation, Parcel suites and ownership traces
+        run: |
+          nix develop ./nix -c bash -euo pipefail <<'BASH'
+          PARCEL_CC=$(command -v cc)
+          export PARCEL_CC
+          bash tools/bootstrap/llvm_check.sh
+          bash tools/bootstrap/suites.sh target/llvm/parcel
+          python3 tests/ownership_sequences.py target/llvm/parcel
+          BASH
