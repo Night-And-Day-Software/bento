@@ -506,6 +506,30 @@ fn ownership_cases(exe: &Path, file: &Path) {
             "var r = ref mut x; const c = ref r; if flag { r = ref mut p.a }; r = \"bad\"; see(ref c)",
             conflict,
         ),
+        (
+            "var r = ref mut x; const c = ref r; while flag { r = ref mut p.a }; r = \"bad\"; see(ref c)",
+            conflict,
+        ),
+        (
+            "var r = ref mut x; const c = ref r; r = ref mut x; see(ref c)",
+            conflict,
+        ),
+        (
+            "var r = ref mut x; const c = ref r; r = ref mut r; r = \"bad\"; see(ref c)",
+            conflict,
+        ),
+        (
+            "const r = ref mut x; r = exclusive(ref mut p.a)",
+            Some("immutable binding"),
+        ),
+        (
+            "var r = ref mut x; r = identity(ref p.a)",
+            Some("reference assignment mismatch"),
+        ),
+        (
+            "var r = ref x; r = identity(ref p.a); sink(x); see(ref r)",
+            None,
+        ),
     ] {
         fs::write(
             file,
@@ -514,6 +538,7 @@ fn ownership_cases(exe: &Path, file: &Path) {
 declare sink(s:string) {{}}
 declare see(s:ref string) {{}}
 declare identity(a:ref string):ref string {{ return a }}
+declare exclusive(a:ref mut string):ref mut string {{ return ref mut a }}
 declare both(a:ref string,b:ref mut string) {{}}
 declare f(flag:boolean) {{ var x = "x"; var p = Pair {{ a:"a"; b:"b" }}; {body} }}
 declare main() {{ f(true) }}"#

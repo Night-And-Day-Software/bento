@@ -1916,15 +1916,18 @@ impl Checker {
             if root >= 0 && !self.ready.get(root) { partial = root }
         } else { ty = self.expr(lhs, "") } }
         if self.problem >= 0 { return }
-        const rebinding = self.kind(lhs) == "Id" && (self.kind(rhs) == "Unary.Ref" || self.kind(rhs) == "Unary.Mut")
+        self.expect(rhs, ty.clone())
+        if self.problem >= 0 { return }
+        -- A call returning a reference rebinds just like an explicit borrow.
+        const reference = self.kind(rhs) == "Unary.Ref" || self.kind(rhs) == "Unary.Mut" || (self.kind(rhs) == "Call" && self.modes.get(rhs) != "")
+        const rebinding = self.kind(lhs) == "Id" && reference
         if rebinding && self.kind(self.targets.get(lhs)) != "Var" { self.fail(lhs, "assignment to immutable binding"); return }
         if !rebinding && !self.writable(lhs) { self.fail(lhs, "assignment to immutable binding"); return }
         if compound && !numeric(ref ty) { self.fail(lhs, "compound assignment requires numeric operands") }
-        self.expect(rhs, ty)
         if self.kind(lhs) == "Index" && container.heap(self.types.get(self.child(lhs, 0))) && self.modes.get(lhs) != self.modes.get(rhs) {
             self.fail(rhs, "container payload reference mode mismatch")
         }
-        if self.kind(rhs) == "Unary.Ref" || self.kind(rhs) == "Unary.Mut" {
+        if reference {
             if compound || self.modes.get(lhs) != self.modes.get(rhs) { self.fail(rhs, "reference assignment mismatch") }
         }
         if partial >= 0 { self.initialize_field(partial, lhs) }
