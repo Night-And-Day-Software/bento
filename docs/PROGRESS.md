@@ -1020,7 +1020,10 @@ and program argument forwarding. The self-hosted CLI accepts UTF-8 arguments.
   parent reference leaves its child on the original target. Added cross-compiler
   diagnostics and [native tests](../examples/ownership_tests.parcel) for
   exclusive and shared children.
+- Applied the same mutability and reference mode checks to calls returning
+  references as to explicit borrows. Ten new Rust and Parcel comparison cases
+  passed, including same-target conflicts, branch joins and loop back edges.
 - Reproduced the false conflict on the previous self-hosted compiler. Both new
   native tests passed on the Rust seed. Workflow lint, shell checks, bootstrap
-  lint and the baseline 152 workspace tests passed. Post-change verification
-  is in progress. LLVM targets beyond x86-64 Linux remain untested.
+  lint and all 152 workspace tests passed after the fixes. LLVM verification
+  is limited to x86-64 Linux. Other LLVM targets remain untested.
