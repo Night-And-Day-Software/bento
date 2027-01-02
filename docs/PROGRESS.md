@@ -931,3 +931,21 @@ its implementation. Fixed Rust generic expansion when a type argument's
 method instantiates the same result record during expansion. The six
 collections and system integration tests now pass, including both CLI tests
 and program argument forwarding. The self-hosted CLI accepts UTF-8 arguments.
+
+## Integrate native runtime and CLI
+
+- Combined the filesystem, allocator, decimal output, startup and CLI branches.
+  The formatting wrapper releases its temporary buffer with the Parcel
+  allocator. Bootstrap inputs include both heap.c and start.S.
+- The first combined self-hosted run exposed duplicate C imports across
+  modules after the heap split. The Cranelift bridge now shares an import
+  ID only for matching signatures. A new regression test checks ID stability,
+  incompatible prototypes and collisions with definitions.
+- Bootstrap lint, both initial 150-test workspace runs, four focused bridge
+  tests, the native file checks, ShellCheck and documentation links passed.
+  All six Rust heap tests passed. The independent ownership model matched
+  522 native traces and rejected 207 invalid sequences. Branch, projection
+  and propagation cleanup matched native destructor output.
+- The combined compiler was built with cli.sh from the verified local seed.
+  Only its dynamically loaded bridge changed after that build. Final checks
+  with the rebuilt bridge are in progress.

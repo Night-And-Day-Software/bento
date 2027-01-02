@@ -251,10 +251,25 @@ pub unsafe extern "C" fn kc_declare(
         let u = s.unit(h)?;
         let name = unsafe { text(name) }?;
         let sig = unsafe { text(sig) }?;
-        ensure!(u.module.get_name(&name).is_none(), "duplicate symbol");
         if !u.prototypes.contains_key(&sig) {
             let proto = u.parse(&format!("function %prototype{sig} {{\n}}"))?;
             u.prototypes.insert(sig.clone(), proto.signature.clone());
+        }
+        // Separate Parcel modules can import the same C function. Keep a
+        // single function ID so subsequent CLIF references stay aligned.
+        if let Some(existing) = u.module.get_name(&name) {
+            if import == 1
+                && let cranelift_module::FuncOrDataId::Func(id) = existing
+            {
+                let declaration = u.module.declarations().get_function_decl(id);
+                ensure!(
+                    declaration.linkage == Linkage::Import
+                        && declaration.signature == u.prototypes[&sig],
+                    "conflicting declaration for {name}"
+                );
+                return Ok(i64::from(id.as_u32()));
+            }
+            anyhow::bail!("duplicate symbol {name}");
         }
         let id = if import == 2 {
             ensure!(
@@ -465,6 +480,22 @@ mod tests {
             });
             assert_eq!(kc_free(h), 0);
         }
+    }
+
+    #[test]
+    fn repeated_imports_share_only_matching_prototypes() {
+        let h = kc_new(0);
+        unsafe {
+            let name = c"malloc".as_ptr();
+            let sig = c"(i64) -> i64".as_ptr();
+            assert_eq!(kc_declare(h, name, sig, 1), 0);
+            assert_eq!(kc_declare(h, name, sig, 1), 0);
+            assert!(kc_declare(h, name, c"()".as_ptr(), 1) < 0);
+            assert!(kc_declare(h, name, sig, 0) < 0);
+            assert_eq!(kc_declare(h, c"next".as_ptr(), sig, 0), 1);
+            assert!(kc_declare(h, c"next".as_ptr(), sig, 1) < 0);
+        }
+        kc_free(h);
     }
 
     #[test]
