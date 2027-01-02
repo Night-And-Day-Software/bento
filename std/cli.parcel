@@ -1,0 +1,109 @@
+extern "C" {
+    declare bt_host_argc():int
+    declare bt_host_arg(index:int):cstr
+    declare bt_host_part(data:cstr, size:usize):ptr<mut u8>
+    declare strlen(data:cstr):usize
+}
+
+declare copy_part(data:cstr, size:usize):string {
+    unsafe {
+        const p = bt_host_part(data, size)
+        if p as usize == 0 { panic("argument allocation failed") }
+        return take_utf8(p)
+    }
+}
+
+declare read_args(start:int):Result<List<string>,string> {
+    var items = List<string>.new()
+    unsafe {
+        const count = bt_host_argc()
+        if count < 0 { return Err("process arguments unavailable") }
+        for i in start..count {
+            const data = bt_host_arg(i)
+            const size = strlen(data)
+            if !valid_text(data, size) { return Err("argument {i} is not UTF-8") }
+            items.push(copy_part(data, size))
+        }
+    }
+    return Ok(items)
+}
+
+declare pub argv():Result<List<string>,string> { return read_args(0) }
+declare pub args():Result<List<string>,string> { return read_args(1) }
+
+pub struct Parsed {
+    pub positional:List<string>
+    pub flags:List<string>
+    names:List<string>
+    values:List<string>
+}
+
+declare contains(items:ref List<string>, name:ref string):boolean {
+    for i in 0..items.len() {
+        if items.get(i) == name { return true }
+    }
+    return false
+}
+
+impl Parsed {
+    declare pub has(ref self, name:string):boolean {
+        return contains(ref self.flags, ref name) || contains(ref self.names, ref name)
+    }
+    declare pub value(ref self, name:string):Option<string> {
+        var i = self.names.len()
+        while i > 0 {
+            i -= 1
+            if self.names.get(i) == name { return Some(self.values.get(i)) }
+        }
+        return None
+    }
+    declare pub all(ref self, name:string):List<string> {
+        var found = List<string>.new()
+        for i in 0..self.names.len() {
+            if self.names.get(i) == name { found.push(self.values.get(i)) }
+        }
+        return found
+    }
+}
+
+-- Match exact spellings so applications control aliases and short options.
+declare pub parse(items:ref List<string>, flags:ref List<string>, options:ref List<string>):Result<Parsed,string> {
+    var out = Parsed { positional:List<string>.new(); flags:List<string>.new(); names:List<string>.new(); values:List<string>.new() }
+    var literal = false
+    var i = 0
+    while i < items.len() {
+        const arg = items.get(i)
+        i += 1
+        const size = byte_count(ref arg) as usize
+        unsafe {
+            const data = string_data(ref arg)
+            if literal || size < 2 || *data != 45 {
+                out.positional.push(arg.clone())
+                continue
+            }
+            if arg == "--" {
+                literal = true
+            } else {
+                var end:usize = 1
+                while end < size && *ptr_offset(data, end) != 61 { end += 1 }
+                const name = copy_part(data, end)
+                if contains(ref flags, ref name) {
+                    if end < size { return Err("flag {name} takes no value") }
+                    out.flags.push(name)
+                    continue
+                }
+                if contains(ref options, ref name) {
+                    if end < size {
+                        out.values.push(copy_part(ptr_offset(data, end + 1), size - end - 1))
+                    } else {
+                        if i == items.len() || items.get(i) == "--" { return Err("missing value for {name}") }
+                        out.values.push(items.get(i))
+                        i += 1
+                    }
+                    out.names.push(name)
+                } else { return Err("unknown option {name}") }
+            }
+        }
+    }
+    return Ok(out)
+}

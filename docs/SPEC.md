@@ -667,6 +667,7 @@ The bootstrap runner discovers tests in the specified entry file in source order
 | std.sync | Mutexes, atomics, channels |
 | std.net | TCP and UDP |
 | std.process | Processes |
+| std.cli | Command-line arguments |
 | std.env | Environment |
 | std.os | OS interfaces |
 | std.random | Random numbers |
@@ -691,6 +692,7 @@ The [runnable example](../examples/stdlib.parcel) uses these bundled modules. Th
 | [std.compile](#compile-time-checks) | `prevent`, `assert` |
 | `std.io` | `println` for scalar values |
 | [std.collections](../std/collections.parcel) | `Map`, `Set` |
+| [std.cli](../std/cli.parcel) | `argv`, `args`, `parse` |
 | [std.env](../std/env.parcel) | `get`, `current_dir` |
 | [std.process](../std/process.parcel) | `id`, `parent_id`, `run`, `exit_with` |
 | [std.time](../std/time.parcel) | `unix_ms`, `monotonic_ms`, `sleep_ms` |
@@ -757,6 +759,16 @@ The [system tests](../examples/system_tests.parcel) exercise the [native adapter
 - `process.id()` and `process.parent_id()` return integer process IDs. `process.exit_with(status)` calls C exit immediately and skips Parcel cleanup.
 - `process.run(ref path, ref args)` waits for an executable at the given path and returns `Result<int,string>`. Supply a `List<string>` without the executable name. Arguments pass literally with inherited environment and standard streams. There is no shell expansion or PATH search. On POSIX, execution failure yields status 127, indistinguishable from a program returning 127. On Windows, creation failure yields `Err` and argument quoting follows Microsoft C runtime rules. Creation or wait failures and signal termination yield `Err`.
 - `time.unix_ms()` returns milliseconds since the Unix epoch. Use differences between `time.monotonic_ms()` readings for elapsed time. Clock failures panic. `time.sleep_ms(ms)` returns false for negative durations, interruption or failure. Windows rejects sleep durations of 4294967295 ms or more.
+
+### Command-line arguments
+
+Run the [greeting example](../examples/cli.parcel) with `parcel run examples/cli.parcel -- --greeting "Good morning" Ada`. The compiler passes everything after the first `--` to the program, including empty arguments and compiler flag names.
+
+`cli.argv()` returns the complete argument list and `cli.args()` skips the program name. Both return `Result<List<string>,string>` with owned strings. Invalid UTF-8 or an unavailable process argument vector yields an error. Process argument capture supports glibc and macOS. Parsing a supplied list works independently of capture.
+
+`cli.parse(ref items, ref flags, ref options)` accepts three string lists and returns `Result<cli.Parsed,string>`. Supply exact spellings such as `-v` and `--verbose`. Flags take no value. Options accept `--key=value` or the next argument, including negative numbers. A standalone `--` ends option parsing. A lone `-` is positional. Unknown names, missing values and values attached to flags return errors.
+
+Read `parsed.positional` and `parsed.flags` in input order. Use `parsed.has("-v")` to check presence, `parsed.value("--tag")` for the last value as an option and `parsed.all("--tag")` for every value in order. See the [parser tests](../examples/cli_tests.parcel).
 
 ### JSON
 
@@ -1284,7 +1296,7 @@ The [driver](../compiler/drivers/check.parcel) uses this entry point for semanti
 
 For file-based checking, the [loader](../compiler/semantic/modules.parcel) reads [bundled sources](../std/) from `std` when launched from the repository root. Set `PARCEL_STDLIB` to a trusted directory containing those files when running elsewhere. This setting selects compiler inputs independently of the file being checked.
 
-The compiler imports `std.bytes`, `std.env`, `std.fs` and `std.path` as Parcel source. As in Rust, `std.io.println` is a compiler intrinsic. The loader also checks `std.math`, `std.net`, `std.option`, `std.process`, `std.result`, `std.string`, `std.test` and `std.time` from source. Aliases and selective imports use the same public declarations as qualified calls.
+The compiler imports `std.bytes`, `std.cli`, `std.env`, `std.fs` and `std.path` as Parcel source. As in Rust, `std.io.println` is a compiler intrinsic. The loader also checks `std.math`, `std.net`, `std.option`, `std.process`, `std.result`, `std.string`, `std.test` and `std.time` from source. Aliases and selective imports use the same public declarations as qualified calls.
 
 The byte, filesystem and network modules share the private [byte copy routines](../std/byte_copy.parcel). They and the environment module use the [UTF-8 validator](../std/valid_text.parcel). Each helper is parsed with its own file and byte spans, then linked in its library's namespace. String intrinsics are available only in the designated library scopes. An ordinary local import of a file with the same name does not grant access to them.
 

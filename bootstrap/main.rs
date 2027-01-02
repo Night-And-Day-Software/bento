@@ -100,6 +100,9 @@ enum Action {
     /// Compile and execute a temporary binary.
     Run {
         source: Option<PathBuf>,
+        /// Arguments for the program after --.
+        #[arg(last = true)]
+        args: Vec<std::ffi::OsString>,
     },
 }
 
@@ -135,7 +138,7 @@ fn main() -> Result<()> {
         | Action::Check { source }
         | Action::Test { source }
         | Action::Build { source, .. }
-        | Action::Run { source } => source,
+        | Action::Run { source, .. } => source,
     };
     if let Some(path) = source {
         let project = path
@@ -237,10 +240,14 @@ fn execute(
             .eprint((file.as_str(), Source::from(&source.text)));
         anyhow::anyhow!("compilation failed")
     };
+    let run_args = match action {
+        Action::Run { args, .. } => args.as_slice(),
+        _ => &[],
+    };
     let debug = cli.debug
         || (matches!(
             action,
-            Action::Build { source: None, .. } | Action::Run { source: None }
+            Action::Build { source: None, .. } | Action::Run { source: None, .. }
         ) && project.is_some_and(|p| p.debug[cli.release as usize]));
     let artifact = match action {
         Action::Build { output, .. } => Some(
@@ -266,7 +273,7 @@ fn execute(
                     eprintln!("fresh {}", output.display());
                 }
                 if matches!(action, Action::Run { .. }) {
-                    let status = Command::new(output).status()?;
+                    let status = Command::new(output).args(run_args).status()?;
                     ensure!(status.success(), "program exited with {status}");
                 }
                 return Ok(());
@@ -360,7 +367,7 @@ fn execute(
             if let Action::Bench { iterations, .. } = action {
                 return tooling::bench(&output, *iterations);
             }
-            let status = Command::new(output).status()?;
+            let status = Command::new(output).args(run_args).status()?;
             ensure!(status.success(), "program exited with {status}");
             Ok(())
         }

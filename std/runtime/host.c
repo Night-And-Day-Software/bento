@@ -440,3 +440,28 @@ struct entries *bt_host_entries(const char *name) {
 char *bt_host_entry(struct entries *list, uintptr_t index) {
     return index < list->count ? strdup(list->names[index]) : NULL;
 }
+
+// Capture argv while the platform startup code still owns it. The pointers
+// remain valid for the lifetime of the process. Never free them in Parcel.
+#if defined(__GLIBC__)
+static int host_argc = -1;
+static char **host_argv;
+__attribute__((constructor))
+static void capture_args(int argc, char **argv, char **envp) {
+    (void)envp;
+    host_argc = argc;
+    host_argv = argv;
+}
+#elif defined(__APPLE__)
+#include <crt_externs.h>
+#define host_argc (*_NSGetArgc())
+#define host_argv (*_NSGetArgv())
+#else
+#define host_argc (-1)
+#define host_argv ((char **)0)
+#endif
+
+int64_t bt_host_argc(void) { return host_argc; }
+const char *bt_host_arg(int64_t index) {
+    return index >= 0 && index < host_argc ? host_argv[index] : NULL;
+}

@@ -70,7 +70,7 @@ struct Loader {
 -- Only bundled libraries can introduce compiler intrinsics. Ordinary
 -- imports of the same file have a separate cache entry and namespace.
 declare native_strings(name:ref string):boolean {
-    return name == "bytes" || name == "env" || name == "fs" || name == "net" || name == "path" || name == "process"
+    return name == "cli" || name == "bytes" || name == "env" || name == "fs" || name == "net" || name == "path" || name == "process"
 }
 
 declare supported(name:ref string):boolean {
@@ -291,7 +291,7 @@ impl Loader {
             const copy = "byte_copy.parcel"
             append_helper(self.track, ref mut self.inputs, ref mut nodes, path.join(ref self.library, ref copy), ref site)?
         }
-        if bundle == "net" || bundle == "bytes" || bundle == "fs" || bundle == "env" {
+        if bundle == "net" || bundle == "bytes" || bundle == "fs" || bundle == "env" || bundle == "cli" {
             const valid = "valid_text.parcel"
             append_helper(self.track, ref mut self.inputs, ref mut nodes, path.join(ref self.library, ref valid), ref site)?
         }

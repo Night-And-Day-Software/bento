@@ -889,3 +889,16 @@
 - Focused compiler checks and combined release verification are pending.
   Non-Linux fallbacks were not exercised. Valgrind sees whole mappings
   and cannot detect every invalid access within a live slab.
+
+## Standard command-line arguments
+
+- Added std.cli in both compilers, including owned argv and args, exact flags,
+  repeated values, positional arguments and the end-of-options marker.
+  Both run commands forward program arguments after --.
+- Added a greeting example, parser tests and subprocess checks for UTF-8,
+  empty strings, malformed input and compiler flags passed literally.
+- Bootstrap lint, self-hosted source checking and initial parser and native
+  example probes passed using the existing compiler with a staging library.
+  Combined validation follows in the integration branch.
+- Process argument capture currently supports glibc and macOS. Other hosts
+  return an error from capture and can still parse explicit argument lists.

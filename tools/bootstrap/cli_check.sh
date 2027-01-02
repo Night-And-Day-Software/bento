@@ -39,6 +39,10 @@ if [[ $(uname -sm) == "Linux x86_64" ]]; then
         exit 1
     fi
 fi
+if getconf GNU_LIBC_VERSION >/dev/null 2>&1; then
+    "$compiler" run examples/cli.parcel -- --greeting="Hi there" 雪 "" -- --release -v >"$work/out"
+    printf "Hi there, 雪!\nHi there, !\nHi there, --release!\nHi there, -v!\n" | cmp - "$work/out"
+fi
 "$compiler" run examples/stdlib.parcel >"$work/out"
 printf 'Hello, Parcel\n42\n7\n10\n1.41421356237309\n' | cmp - "$work/out"
 cat >"$work/float.parcel" <<'SOURCE'
