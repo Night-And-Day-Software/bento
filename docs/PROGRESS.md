@@ -947,5 +947,13 @@ and program argument forwarding. The self-hosted CLI accepts UTF-8 arguments.
   522 native traces and rejected 207 invalid sequences. Branch, projection
   and propagation cleanup matched native destructor output.
 - The combined compiler was built with cli.sh from the verified local seed.
-  Only its dynamically loaded bridge changed after that build. Final checks
-  with the rebuilt bridge are in progress.
+  Only its dynamically loaded bridge changed after that build. Rebuilt
+  the bridge, recorded its revision in BUILD and verified SHA256SUMS.
+- Final bootstrap lint, 151 workspace tests, CLI checks and 128 Parcel tests
+  across 18 suites passed. Both compilers printed 35 for §27 and passed a
+  Unicode round trip with 180,224 bytes written and another 180,224 appended.
+  The argument probes covered empty strings, Unicode, literal compiler flags
+  and changed arguments on package cache hits. Whitespace checks passed.
+- Tested on x86-64 Linux. Canonicalization, C-owned buffers, float literal
+  parsing and programs requiring platform startup retain host dependencies.
+  Other platforms and the isolated multi-generation audit were not tested.
