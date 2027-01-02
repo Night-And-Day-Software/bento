@@ -720,6 +720,7 @@ dependencies = [
  "anyhow",
  "ariadne",
  "blake3",
+ "cc",
  "chumsky",
  "clap",
  "cranelift-codegen",
@@ -731,6 +732,7 @@ dependencies = [
  "logos",
  "object",
  "semver",
+ "sha2",
  "tempfile",
  "toml_edit",
 ]

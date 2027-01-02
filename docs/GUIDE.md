@@ -45,6 +45,30 @@ Linux installer does not support macOS, Windows or ARM yet.
 Run `parcel build -v` to see how many functions were reused or whether the
 executable is fresh. Use `--no-incremental` to bypass the cache.
 
+## Install on Windows x86-64
+
+Download `parcel-windows-x86_64.tar.gz` and its `.sha256` file from the
+[release](https://github.com/Night-And-Day-Software/bento/releases).
+In PowerShell, open the download directory and run
+
+```powershell
+$archive = "parcel-windows-x86_64.tar.gz"
+$expected = ((Get-Content "$archive.sha256" -Raw) -split '\s+')[0]
+if ((Get-FileHash $archive -Algorithm SHA256).Hash -ne $expected) { throw "Checksum mismatch" }
+tar -xzf $archive
+if ($LASTEXITCODE -ne 0) { throw "Extraction failed" }
+$env:Path = "$PWD\parcel-windows-x86_64\bin;$env:Path"
+parcel --version
+parcel new hello
+cd hello
+parcel run
+```
+
+The portable compiler includes the runtime and linker. Ordinary programs
+need no MinGW, Visual Studio or Rust installation. The PATH change lasts
+for this PowerShell session. To keep using the compiler, add the extracted
+`bin` directory to your user PATH.
+
 ## Debugging with GDB
 
 Package builds in the dev profile include function names and source lines.

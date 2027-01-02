@@ -11,6 +11,9 @@ path = "bootstrap/lib.rs"
 name = "parcel"
 path = "bootstrap/main.rs"
 
+[build-dependencies]
+cc = "1"
+
 [dependencies]
 semver = "1"
 toml_edit = "0.22"
@@ -22,6 +25,7 @@ cranelift-codegen = { version = "0.121", features = ["incremental-cache"] }
 gimli = { version = "0.31", features = ["write"] }
 object = { version = "0.36", features = ["write"] }
 blake3 = "1"
+sha2 = "0.10"
 cranelift-frontend = "0.121"
 cranelift-module = "0.121"
 cranelift-native = "0.121"

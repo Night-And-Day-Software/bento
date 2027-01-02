@@ -126,6 +126,15 @@ fn shim(src: &mut String, c: &CImport, id: usize) {
 }
 
 pub(super) fn combine(object: Vec<u8>, functions: &[Body]) -> Result<Vec<u8>> {
+    if crate::linker::standalone_enabled() {
+        ensure!(
+            !functions
+                .iter()
+                .any(|f| f.foreign.as_ref().is_some_and(CImport::needs_bridge)),
+            "C aggregate and variadic imports require an explicit CC driver"
+        );
+        return Ok(object);
+    }
     let mut src = String::new();
     if functions.iter().any(|f| {
         f.foreign

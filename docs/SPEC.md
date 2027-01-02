@@ -1188,6 +1188,23 @@ All three compilers cache persistent builds beside the executable in `.parcel-ca
 
 Use `-v` or `--verbose` for reuse counts or a fresh build message on stderr. Use `--no-incremental` to bypass the cache, for example after replacing a system linker or library in place. Remove the adjacent cache directory to clear standalone or custom output caches.
 
+### Standalone native packages
+
+The Rust seed built with `PARCEL_STANDALONE=1` embeds a runtime executable
+for its host. The [linker](../bootstrap/linker/standalone.rs) resolves the
+generated object against that runtime, fills separate executable and writable
+regions, and records pointers to rebase on startup. Mach-O builds refresh
+the template's ad hoc signature. Programs use the host OS libraries without
+running a C compiler, assembler, external linker or signing command.
+
+The template reserves 16 MiB for code and read-only data, 4 MiB for writable
+data and space for 65,535 pointer fixups. These reservations also increase
+the size of small executables. Linking other native libraries, importing
+symbols outside the runtime or generating C aggregate or variadic shims
+requires an explicit GCC-compatible `CC` driver. Setting `CC` selects that
+external path even for ordinary builds. The self-hosted compiler continues
+to use its own platform linker.
+
 ### Native debugging
 
 In the dev profile, both compilers emit DWARF 4 function names and source lines by default for package builds and runs. Set `debug = true` or `false` in either profile to override its default. Explicit source builds and release builds default to no debug information. Use `-g` or `--debug` to enable it for an invocation. Optimizations may combine lines. On x86-64 Linux, use GDB’s `info locals` after initialization to inspect owned scalar parameters and local variables (integers up to 64 bits, characters as code points, booleans and floats). Locations are function-wide. Values outside a binding’s lifetime, during function entry or exit, and for shadowed names are unreliable. References, strings and aggregates have no debugger representation yet.

@@ -1,3 +1,16 @@
+#[cfg(any(parcel_standalone, test))]
+mod arm64;
+#[cfg(any(parcel_standalone, test))]
+mod coff;
+#[cfg(any(all(parcel_standalone, target_os = "macos"), test))]
+mod sign;
+#[cfg(parcel_standalone)]
+mod standalone;
+
+pub(crate) fn standalone_enabled() -> bool {
+    cfg!(parcel_standalone) && std::env::var_os("CC").is_none()
+}
+
 use anyhow::{Context, Result, ensure};
 use std::{fs, path::Path, process::Command};
 #[derive(Default, clap::Args)]
@@ -39,6 +52,14 @@ pub fn link_program(
 }
 
 fn link_object(object: Vec<u8>, output: &Path, libraries: &Libraries, native: bool) -> Result<()> {
+    #[cfg(parcel_standalone)]
+    if standalone_enabled() {
+        ensure!(
+            libraries.is_empty(),
+            "native libraries require an explicit CC driver"
+        );
+        return standalone::link(&object, output);
+    }
     let dir = tempfile::tempdir()?;
     let obj = dir.path().join("program.o");
     fs::write(&obj, object)?;

@@ -1088,3 +1088,15 @@ and program argument forwarding. The self-hosted CLI accepts UTF-8 arguments.
   The broader Ubuntu ARM64 test exposed a GNU ld crash while linking the
   semantic checker. Selected LLD for Linux AArch64 final links and added it
   to the runner setup and installation requirements. Rechecking native CI.
+
+### Standalone native packages
+
+- The Linux ARM64 native suite and archive passed after selecting LLD.
+  The workspace rerun passed all 153 tests and documentation links checked out.
+- Added host runtime templates, in-process COFF, ELF and Mach-O relocation,
+  ASLR fixups and ad hoc Mach-O signing for standalone seed packages. Added
+  a separate x86-64 Linux seed archive. Packaging tests clear compiler
+  settings and remove developer tools from PATH before compiling programs.
+- Lint passed. Native verification is in progress. Custom native libraries
+  and C shims still need the external driver. The self-hosted Linux archive
+  retains its existing linker.

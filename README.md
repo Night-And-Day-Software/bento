@@ -41,16 +41,23 @@ archive for your host. Verify the adjacent SHA-256 checksum, extract the
 archive and add its `bin` directory to your PATH. Run `parcel --version`
 and `parcel run examples/mvp.parcel` from the checkout to check your setup.
 
-| Host | Compiler | Required linker toolchain |
-| --- | --- | --- |
-| Linux x86-64 | Self-hosted Cranelift | GCC or Clang |
-| Linux ARM64 | Rust seed | GCC or Clang with LLD (`sudo apt install lld`) |
-| macOS Intel and Apple silicon | Rust seed | Xcode Command Line Tools |
-| Windows x86-64 | Rust seed | MinGW-w64 GCC on PATH, set `CC=gcc` |
+The following standalone packages include a native linker and runtime.
+Ordinary builds and tests need no developer tools installed.
 
-Each compiler targets its host. The seed packages embed the standard library
-and runtime sources. To build one locally, install stable Rust and run
-`bash tools/distribution/portable.sh` from the checkout (Git Bash on Windows).
+| Host | Archive |
+| --- | --- |
+| Linux x86-64 | `parcel-linux-x86_64-seed.tar.gz` |
+| Linux ARM64 | `parcel-linux-arm64.tar.gz` |
+| macOS Intel | `parcel-macos-x86_64.tar.gz` |
+| macOS Apple silicon | `parcel-macos-arm64.tar.gz` |
+| Windows x86-64 | `parcel-windows-x86_64.tar.gz` |
+
+Each builds for its own host. The separate Linux x86-64 archive without
+`-seed` contains the self-hosted compiler and requires a host C toolchain.
+See [standalone linking](docs/SPEC.md#standalone-native-packages) for
+capacity and FFI limits. To build a standalone archive from source, install
+stable Rust and a host C compiler, then run `bash tools/distribution/portable.sh`
+from the checkout (Git Bash and Visual Studio C++ Build Tools on Windows).
 The archive and checksum appear in `target/dist/`.
 
 ### Build and test on x86-64 Linux
