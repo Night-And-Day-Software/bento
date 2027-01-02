@@ -1490,8 +1490,8 @@ The output helper encodes a valid scalar as one to four UTF-8 bytes.
 The standalone emitter stores IEEE binary32 and binary64 bit patterns in
 integer slots. Arithmetic and comparisons unpack them into floating-point
 registers. Float literals currently use the host C library's strtof and
-strtod under the default C locale. The self-hosted Linux compiler uses strfromd for
-interpolation and `io.println`, with up to 7 significant digits for `f32`
+strtod under the default C locale. Both compilers use the same [exact decimal conversion](../std/decimal.parcel)
+for interpolation and `io.println`, with up to 7 significant digits for `f32`
 and 15 for `number` by default. Floating-point remainder and some wide operations remain outside this native subset. Wide integers
 use two words. Unsigned multiplication checks each addition and doubling.
 Wide division, signed wide multiplication and wide float conversions are
@@ -1513,6 +1513,14 @@ requested libraries. A successful link installs the executable by rename.
 Output directories, .parcel paths and aliases of the input are rejected. A failed
 link leaves the previous executable in place. The driver reports the host
 exit status and inherits linker diagnostics.
+
+On GNU/Linux x86-64, executables without foreign declarations or native
+linker flags use a shared [process entry point](../std/runtime/start.S).
+It passes the kernel argument vector to the test dispatcher and exits
+with the status returned by main via `exit_group`. Programs with C imports
+or native libraries retain platform startup and shutdown so constructors,
+buffered stdio and exit handlers work. Other C library calls may still be
+present. The self-hosted linker looks for `start.S` beside `host.c`.
 
 ### Standalone CLI on Linux
 

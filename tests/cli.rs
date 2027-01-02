@@ -31,6 +31,17 @@ fn linked_mvp_runs_without_source() {
             .success()
     );
     fs::remove_file(source).unwrap();
+    #[cfg(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"))]
+    {
+        use object::{Object, ObjectSymbol};
+        let bytes = fs::read(&exe).unwrap();
+        let file = object::File::parse(&bytes[..]).unwrap();
+        assert!(file.symbol_by_name("_start").is_some());
+        assert!(
+            file.dynamic_symbols()
+                .all(|s| s.name().ok() != Some("__libc_start_main"))
+        );
+    }
     let result = Command::new(exe).output().unwrap();
     assert!(result.status.success());
     assert_eq!(result.stdout, b"35\n");

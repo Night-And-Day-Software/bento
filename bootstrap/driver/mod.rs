@@ -5,7 +5,12 @@ pub fn check(source: &str) -> Result<crate::mir::Program, crate::ast::Error> {
     crate::mir::check(crate::hir::resolve(&ast)?)
 }
 pub fn build(program: &crate::mir::Program, output: &Path) -> anyhow::Result<()> {
-    crate::linker::link(crate::codegen::object(program)?, output)
+    crate::linker::link_program(
+        program,
+        crate::codegen::object(program)?,
+        output,
+        &Default::default(),
+    )
 }
 
 pub use crate::hir::modules::Sources;
@@ -34,5 +39,10 @@ pub fn check_file(
     crate::mir::check(functions)
 }
 pub fn build_optimized(program: &crate::mir::Program, output: &Path) -> anyhow::Result<()> {
-    crate::linker::link(crate::codegen::object_with_options(program, true)?, output)
+    crate::linker::link_program(
+        program,
+        crate::codegen::object_with_options(program, true)?,
+        output,
+        &Default::default(),
+    )
 }

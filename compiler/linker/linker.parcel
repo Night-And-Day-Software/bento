@@ -18,11 +18,19 @@ pub declare setting(key:string, fallback:string):string {
     }
 }
 
-declare link(object:string, binary:string, flags:ref List<string>, network:boolean):Result<boolean,string> {
+declare link(object:string, binary:string, flags:ref List<string>, network:boolean, native_entry:boolean):Result<boolean,string> {
     const cc = setting("PARCEL_CC", "/usr/bin/cc")
     const runtime = setting("PARCEL_RUNTIME", "std/runtime/host.c")
     var args = List<string>.new()
     args.push(object)
+    args.push("-ffunction-sections")
+    args.push("-Wl,--gc-sections")
+    if native_entry {
+        const dir = path.parent(ref runtime)
+        const entry = "start.S"
+        args.push("-nostartfiles")
+        args.push(path.join(ref dir, ref entry))
+    }
     args.push(runtime)
     if network { args.push(setting("PARCEL_NET_RUNTIME", "std/runtime/net.c")) }
     for j in 0..flags.len() { args.push(flags.get(j)) }
@@ -36,12 +44,15 @@ declare link(object:string, binary:string, flags:ref List<string>, network:boole
 
 declare generate(m:ref semantic.Module, graph:ref List<mir.Op>, object:ref string, binary:ref string, output:ref string, flags:ref List<string>, optimize:boolean, inputs:ref List<modules.Input>):Result<boolean,string> {
     native.emit(ref m, ref graph, object.clone(), optimize, ref inputs)?
+    -- C libraries may depend on constructors, atexit handlers or stdio.
+    var native_entry = flags.len() == 0
     var network = false
     for i in 0..m.nodes.len() {
         const node = m.nodes.borrow(i)
+        if node.kind == "Foreign" { native_entry = false }
         if node.kind == "Foreign" && path.file_name(ref node.file) == "net.parcel" { network = true; break }
     }
-    link(object.clone(), binary.clone(), ref flags, network)?
+    link(object.clone(), binary.clone(), ref flags, network, native_entry)?
     clif.cache_save(ref binary)
     return fs.move_file(ref binary, ref output)
 }

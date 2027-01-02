@@ -168,8 +168,9 @@ The executable AST expands ordinary cursor loops through `next`. Mutable
 cursors use `advance` and `current` so break and continue preserve cursor
 position. Source-order AST dumps retain the original loop. Generic fields
 holding loans occupy one pointer and never own the referent. The Linux
-backend uses libc strfromd for float formatting. Other C libraries and
-non-Linux argument acquisition remain unverified.
+backend compiles [decimal conversion](../std/decimal.parcel) in its own
+scope for floating-point programs. Input literals still use strtof and
+strtod. Other C libraries and non-Linux argument acquisition remain unverified.
 
 ### Isolated bootstrap
 

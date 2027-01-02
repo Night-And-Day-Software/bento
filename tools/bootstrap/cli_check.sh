@@ -34,8 +34,8 @@ SOURCE
 printf '\ncafé\n🦀\ntrue\nfalse\n-42\n1.25\n' | cmp - "$work/out"
 if [[ $(uname -sm) == "Linux x86_64" ]]; then
     nm -u "$work/output" >"$work/imports"
-    if grep -E '[[:space:]](puts|putchar|write)(@|$)' "$work/imports"; then
-        echo 'unexpected C output import' >&2
+    if grep -E '[[:space:]](puts|putchar|write|strfromd|snprintf|__libc_start_main)(@|$)' "$work/imports"; then
+        echo 'unexpected C output or startup import' >&2
         exit 1
     fi
 fi
@@ -52,10 +52,17 @@ declare main() {
     io.println(small)
     io.println(-2.5)
     io.println("{small}")
+    io.println("{2.5:.0} {3.5:.0} {-0.0:.1} {9.999:.2E}")
 }
 SOURCE
 "$compiler" run "$work/float.parcel" >"$work/out"
-printf '1.234568\n-2.5\n1.234568\n' | cmp - "$work/out"
+printf '1.234568\n-2.5\n1.234568\n2 4 -0.0 1.00E+01\n' | cmp - "$work/out"
+cat >"$work/stdio.parcel" <<'SOURCE'
+declare extern "C" puts(text:cstr):i32
+declare main() { unsafe { puts(c"flushed") } }
+SOURCE
+"$compiler" run "$work/stdio.parcel" >"$work/out"
+printf 'flushed\n' | cmp - "$work/out"
 root=$PWD
 (
     export PARCEL_RUNTIME="$root/std/runtime/host.c" PARCEL_STDLIB="$root/std"

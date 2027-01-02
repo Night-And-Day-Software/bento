@@ -104,6 +104,9 @@ impl Build {
             let content = fs::read(path).ok()?;
             hash.update(blake3::hash(&content).as_bytes());
         }
+        let runtime = env::var_os("PARCEL_RUNTIME").unwrap_or_else(|| "std/runtime/host.c".into());
+        let entry = std::path::Path::new(&runtime).with_file_name("start.S");
+        hash.update(blake3::hash(&fs::read(entry).ok()?).as_bytes());
         let name = blake3::hash(output.file_name()?.as_encoded_bytes());
         Some(Self {
             functions: Cache::new(dir),
