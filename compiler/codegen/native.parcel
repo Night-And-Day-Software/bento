@@ -1,3 +1,8 @@
+@bake(std.fs)
+@bake(std.env)
+@bake(std.path)
+@bake("../mir/ownership.parcel")
+@bake("../syntax/parser.parcel")
 @bake("../semantic/modules.parcel")
 @bake(layout)
 @bake(heap)
@@ -186,25 +191,16 @@ impl Body {
             precision = 6
             if style == 0 { precision = 15; if input == "f32" { precision = 7 } }
         } else { if style == 0 { style = 102 } }
-        if style == 0 { style = 103 }
-        const pattern = "%.{precision}"
-        const raw = bytes.from_utf8(ref pattern)
-        const format = self.storage(1)
-        const zero = self.value("iconst.i64 0")
-        self.line(" store v{zero}, v{format}")
-        for j in 0..raw.len() + 1 {
-            var c = style
-            if j < raw.len() { c = raw.get(j) as int }
-            const code = self.value("iconst.i64 {c}")
-            self.line(" istore8 v{code}, v{format}+{j}")
+        var bits = value
+        if input == "f32" {
+            const small = self.unpack(value, ref input)
+            const real = self.value("fpromote.f64 v{small}")
+            bits = self.value("bitcast.i64 v{real}")
         }
-        var real = self.unpack(value, ref input)
-        if input == "f32" { real = self.value("fpromote.f64 v{real}") }
-        const formatted = self.storage(50)
-        const cap = self.value("iconst.i64 400")
-        const count = self.value("call fn25(v{formatted}, v{cap}, v{format}, v{real})")
-        const bad = self.value("icmp_imm uge v{count}, 400")
-        self.line(" trapnz v{bad}, user1")
+        const formatted = self.storage(150)
+        const kind = self.value("iconst.i64 {style}")
+        const places = self.value("iconst.i64 {precision}")
+        self.line(" call fn25(v{formatted}, v{bits}, v{kind}, v{places})")
         return formatted
     }
     declare pub load(ref mut self, node:int):int {
@@ -2047,6 +2043,50 @@ declare char_writer(buffered:boolean):string {
     return writer.finish()
 }
 
+-- Compile the same decimal conversion as the Rust seed in an isolated
+-- namespace. It only uses integer constants and caller-owned storage.
+declare decimal_runtime(h:int):Result<boolean,string> {
+    var library = "std"
+    const key = "PARCEL_STDLIB"
+    match env.get(ref key) {
+        case Some(dir) { library = dir }
+        case None {}
+    }
+    const leaf = "decimal.parcel"
+    const file = path.join(ref library, ref leaf)
+    const source = fs.read_to_string(ref file)?
+    const probe = "F{file}"
+    clif.cache_watch(ref probe, ref source)
+    match semantic.check(ref source) {
+        case Err(e) { return Err("{file}:{e.start}: {parser.describe(ref e)}") }
+        case Ok(m) {
+            var graph = mir.lower(ref m)
+            match ownership.verify(ref m, ref graph) {
+                case Some(e) { return Err("{file}:{e.start}: {parser.describe(ref e)}") }
+                case None {}
+            }
+            mir.cleanup(ref m, ref mut graph)
+            var ids = List<int>.new()
+            for i in 0..m.nodes.len() { ids.push(-1) }
+            for pc in 0..graph.len() {
+                const op = graph.borrow(pc)
+                if op.kind != "Entry" { continue }
+                const f = m.nodes.borrow(op.site)
+                var id = 25
+                if f.text != "render_decimal" {
+                    const sig = signature(ref m, op.site)?
+                    id = clif.symbol(h, "kd_decimal_{f.text}", sig, 0)
+                    if id < 0 { return Err(clif.error()) }
+                }
+                ids.set(op.site, id)
+            }
+            const data_ids = List<int>.new()
+            const recursive = List<Recursive>.new()
+            return emit_functions(-1, h, ref m, ref graph, ref ids, ref data_ids, ref recursive)
+        }
+    }
+}
+
 declare populate(m:ref semantic.Module, graph:ref List<mir.Op>, h:int, inputs:ref List<modules.Input>):Result<boolean,string> {
     var debug_handle = -1
     for j in 0..inputs.len() {
@@ -2100,7 +2140,13 @@ declare populate(m:ref semantic.Module, graph:ref List<mir.Op>, h:int, inputs:re
     if clif.define(h, 23, text.padding()) < 0 { return Err(clif.error()) }
     if clif.symbol(h, "kd_encode", "(i64,i64)", 0) != 24 { return Err(clif.error()) }
     if clif.define(h, 24, char_writer(true)) < 0 { return Err(clif.error()) }
-    if clif.symbol(h, "strfromd", "(i64,i64,i64,f64) -> i32", 1) != 25 { return Err(clif.error()) }
+    -- Reserve the runtime slot even for programs with no floating point.
+    var imported:i32 = 1
+    for i in 0..m.nodes.len() {
+        const ty = m.types.get(i)
+        if floating(ref ty) { imported = 0; break }
+    }
+    if clif.symbol(h, "kd_render_decimal", "(i64,i64,i64,i64)", imported) != 25 { return Err(clif.error()) }
     var data_ids = List<int>.new()
     for j in 0..m.nodes.len() { data_ids.push(-1) }
     for j in 0..m.nodes.len() {
@@ -2235,6 +2281,11 @@ declare populate(m:ref semantic.Module, graph:ref List<mir.Op>, h:int, inputs:re
         const copy_ir = "function %copy(i64, i64) {{{writer.slots}\n{writer.finish()} return\n}}"
         if clif.define_native(h, helper.copy, copy_ir) < 0 { return Err(clif.error()) }
     }
+    if imported == 0 { decimal_runtime(h)? }
+    return emit_functions(debug_handle, h, ref m, ref graph, ref ids, ref data_ids, ref recursive)
+}
+
+declare emit_functions(debug_handle:int, h:int, m:ref semantic.Module, graph:ref List<mir.Op>, ids:ref List<int>, data_ids:ref List<int>, recursive:ref List<Recursive>):Result<boolean,string> {
     var seen = mir.visits(graph.len())
     for pc in 0..graph.len() {
         const op = graph.borrow(pc)

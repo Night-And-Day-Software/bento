@@ -95,3 +95,15 @@ declare print_float(value: f64, precision: int) {
     unsafe { output_line(text as cstr) }
     drop(text)
 }
+
+declare format_float(value: f64, style: u64, precision: int, width: int) -> ptr<mut u8> {
+    unsafe {
+        -- 309 integer digits, a point, up to 64 decimals, sign and terminator.
+        -- The exact expansion has at most 768 digits before rounding.
+        const temp = allocate(1200)
+        render_decimal(temp, value, style, precision)
+        const output = padded(temp as cstr, width)
+        free(temp)
+        return output
+    }
+}

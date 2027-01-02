@@ -6,7 +6,7 @@ root=$(realpath -m "${1:?supply a fresh output directory}")
 mkdir "$root"
 echo "Bootstrap artifacts in $root"
 mkdir "$root"/{source,lib,A}
-cp --parents compiler/*/*.parcel std/runtime/{host.c,net.c} std/*.parcel \
+cp --parents compiler/*/*.parcel std/runtime/{host.c,net.c,start.S} std/*.parcel \
     examples/{*_tests,tests,mvp,ownership,ownership_flow,generics}.parcel \
     tests/fixtures/native/*.parcel "$root/source"
 cargo build --locked -p parcel -p parcel-clif

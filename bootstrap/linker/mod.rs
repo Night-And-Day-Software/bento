@@ -19,10 +19,36 @@ pub fn link(object: Vec<u8>, output: &Path) -> Result<()> {
     link_with(object, output, &Libraries::default())
 }
 pub fn link_with(object: Vec<u8>, output: &Path, libraries: &Libraries) -> Result<()> {
+    link_object(object, output, libraries, false)
+}
+
+/// Preserve the platform CRT for native libraries and user C imports.
+pub fn link_program(
+    program: &crate::mir::Program,
+    object: Vec<u8>,
+    output: &Path,
+    libraries: &Libraries,
+) -> Result<()> {
+    let native = cfg!(all(
+        target_os = "linux",
+        target_arch = "x86_64",
+        target_env = "gnu"
+    )) && libraries.is_empty()
+        && program.bodies().iter().all(|body| body.foreign.is_none());
+    link_object(object, output, libraries, native)
+}
+
+fn link_object(object: Vec<u8>, output: &Path, libraries: &Libraries, native: bool) -> Result<()> {
     let dir = tempfile::tempdir()?;
     let obj = dir.path().join("program.o");
     fs::write(&obj, object)?;
-    let status = Command::new(std::env::var_os("CC").unwrap_or_else(|| "cc".into()))
+    let mut cc = Command::new(std::env::var_os("CC").unwrap_or_else(|| "cc".into()));
+    if native {
+        let entry = dir.path().join("start.S");
+        fs::write(&entry, include_bytes!("../../std/runtime/start.S"))?;
+        cc.arg("-nostartfiles").arg(entry);
+    }
+    let status = cc
         .arg(obj)
         .args(
             libraries

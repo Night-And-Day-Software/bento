@@ -289,7 +289,7 @@ fn execute(
             debug.then_some(&sources),
             state.as_mut().map(|s| &mut s.cache),
         )?;
-        parcel::linker::link_with(object, output, &cli.libraries)?;
+        parcel::linker::link_program(program, object, output, &cli.libraries)?;
         if let Some(s) = &state {
             s.save(output);
             if cli.verbose {

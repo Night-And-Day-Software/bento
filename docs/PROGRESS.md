@@ -859,3 +859,17 @@
 - Other targets still use host write and were not run natively. File I/O,
   memory allocation, some formatting and startup still use host libraries.
   No isolated multi-generation bootstrap audit was run.
+
+## Native process entry and decimal output
+
+- Added a shared Linux x86-64 process entry for programs without foreign
+  declarations or explicit library flags. Kept the platform CRT for C
+  interop. The self-hosted linker drops unused runtime sections.
+- Both compilers now use std/decimal.parcel for floating-point output.
+  The self-hosted compiler checks and emits the formatter in a private
+  scope and tracks the source for incremental builds. Added checks for
+  native entry, C stdio flushing, rounding and signed zero.
+- Bootstrap lint, ShellCheck for cli_check.sh, seed checksum verification
+  and git diff --check passed. Focused executable checks and combined
+  workspace verification are in progress. Literal parsing still uses
+  strtof and strtod. Other platforms have not been exercised.

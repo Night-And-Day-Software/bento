@@ -22,18 +22,18 @@ declare scale_digits(buf: ptr<mut u8>, count: int, factor: u64) -> int {
 }
 
 declare decimal_digits(buf: ptr<mut u8>, value: f64) -> (int, int) {
-    if value == 0.0 {
+    if value == (0 as f64) {
         unsafe { *buf = 0 }
         return (1, 1)
     }
     var fraction = value
     var exponent = 0
-    while fraction >= 9007199254740992.0 {
-        fraction /= 2.0
+    while fraction >= (9007199254740992 as f64) {
+        fraction /= (2 as f64)
         exponent += 1
     }
-    while fraction < 4503599627370496.0 {
-        fraction *= 2.0
+    while fraction < (4503599627370496 as f64) {
+        fraction *= (2 as f64)
         exponent -= 1
     }
     var mantissa = fraction as u64
@@ -185,29 +185,31 @@ declare write_decimal(dst: ptr<mut u8>, buf: ptr<mut u8>, value: f64, style: u64
     }
 }
 
-declare format_float(value: f64, style: u64, precision: int, width: int) -> ptr<mut u8> {
+-- The caller supplies 400 bytes of output and 800 bytes of scratch.
+declare render_decimal(temp: ptr<mut u8>, value: f64, style: u64, precision: int) {
     unsafe {
-        -- 309 integer digits, a point, up to 64 decimals, sign and terminator.
-        -- The exact expansion has at most 768 digits before rounding.
-        const temp = allocate(1200)
         var dst = temp
         var x = value
-        if x < 0.0 || (x == 0.0 && 1.0 / x < 0.0) {
+        if x < (0 as f64) || (x == (0 as f64) && (1 as f64) / x < (0 as f64)) {
             *temp = 45
             dst = ptr_offset(temp, 1)
             x = -x
         }
-        if x != x {
-            if style == 69 { memcpy(dst, c"NAN", 4) } else { memcpy(dst, c"nan", 4) }
-        } else {
-            if x > 0.0 && x == x / 2.0 {
-                if style == 69 { memcpy(dst, c"INF", 4) } else { memcpy(dst, c"inf", 4) }
+        if x != x || (x > (0 as f64) && x == x / (2 as f64)) {
+            var shift: u8 = 0
+            if style == 69 { shift = 32 }
+            if x != x {
+                *dst = 110 - shift
+                *ptr_offset(dst, 1) = 97 - shift
+                *ptr_offset(dst, 2) = 110 - shift
             } else {
-                write_decimal(dst, ptr_offset(temp, 400), x, style, precision)
+                *dst = 105 - shift
+                *ptr_offset(dst, 1) = 110 - shift
+                *ptr_offset(dst, 2) = 102 - shift
             }
+            *ptr_offset(dst, 3) = 0
+        } else {
+            write_decimal(dst, ptr_offset(temp, 400), x, style, precision)
         }
-        const output = padded(temp as cstr, width)
-        free(temp)
-        return output
     }
 }
