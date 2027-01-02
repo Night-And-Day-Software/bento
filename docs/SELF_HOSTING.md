@@ -149,7 +149,11 @@ bash tools/bootstrap/cli_check.sh
 ```
 
 The CLI build reuses the previous local compiler and records both versions
-in `target/bootstrap/BUILD`. Use `--from-rust` for a fresh seed. The isolated
+in `target/bootstrap/BUILD`. Use `--from-rust` for a fresh seed.
+When upgrading from a compiler that predates the heap buffer transfer change,
+`cli.sh` builds a temporary compiler with the C allocator so that the old
+seed's calls to `free` remain valid. That compiler rebuilds the final binary
+with the normal Parcel heap. The isolated
 bootstrap below is a separate reproducibility audit.
 
 The driver reads NUL-delimited arguments from Linux procfs. The standalone
@@ -169,8 +173,10 @@ cursors use `advance` and `current` so break and continue preserve cursor
 position. Source-order AST dumps retain the original loop. Generic fields
 holding loans occupy one pointer and never own the referent. The Linux
 backend compiles [decimal conversion](../std/decimal.parcel) in its own
-scope for floating-point programs. Input literals still use strtof and
-strtod. Other C libraries and non-Linux argument acquisition remain unverified.
+scope for floating-point programs. The bridge converts float literals to IEEE bits
+during compilation. On x86-64 GNU/Linux, programs without foreign declarations
+or native linker flags use the standalone entry point and heap. The compiler
+itself still uses the bridge and platform services. Other C libraries and non-Linux argument acquisition remain unverified.
 
 ### Isolated bootstrap
 

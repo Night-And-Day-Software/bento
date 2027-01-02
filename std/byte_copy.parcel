@@ -1,7 +1,7 @@
 -- Internal copies never expose pointers into movable List storage.
 declare copy_out(items:ref List<u8>):ptr<mut u8> {
     unsafe {
-        const data = malloc(items.len() as usize + 1)
+        const data = bt_heap_malloc(items.len() as usize + 1)
         if data as usize != 0 {
             var i = 0
             while i < items.len() {

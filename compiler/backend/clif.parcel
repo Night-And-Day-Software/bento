@@ -16,16 +16,17 @@ extern "C" {
     declare kc_debug_block(handle:int, block:int, start:int):int
     declare kc_define_native(handle:int, index:int, source:cstr):int
     declare kc_define(handle:int, index:int, source:cstr):int
+    declare kc_float_bits(input:cstr, single:i32):int
     declare kc_data(handle:int, name:cstr, data:cstr, size:usize):int
     declare kc_emit(handle:int, path:cstr):int
-    declare malloc(size:usize):ptr<mut u8>
-    declare free(data:ptr<mut u8>)
+    declare bt_heap_malloc(size:usize):ptr<mut u8>
+    declare bt_heap_free(data:ptr<mut u8>)
 }
 
 declare copy(text:ref string):ptr<mut u8> {
     const data = bytes.from_utf8(ref text)
     unsafe {
-        const p = malloc((data.len() + 1) as usize)
+        const p = bt_heap_malloc((data.len() + 1) as usize)
         if p as usize == 0 { panic("allocation failed") }
         for i in 0..data.len() { *ptr_offset(p, i as usize) = data.get(i) }
         *ptr_offset(p, data.len() as usize) = 0
@@ -55,8 +56,8 @@ pub declare symbol(h:int, name:string, signature:string, imported:i32):int {
     const s = copy(ref signature)
     unsafe {
         const id = kc_declare(h, n as cstr, s as cstr, imported)
-        free(n)
-        free(s)
+        bt_heap_free(n)
+        bt_heap_free(s)
         return id
     }
 }
@@ -64,7 +65,7 @@ pub declare define_native(h:int, id:int, source:string):int {
     const p = copy(ref source)
     unsafe {
         const status = kc_define_native(h, id, p as cstr)
-        free(p)
+        bt_heap_free(p)
         return status
     }
 }
@@ -72,18 +73,27 @@ pub declare define(h:int, id:int, source:string):int {
     const p = copy(ref source)
     unsafe {
         const status = kc_define(h, id, p as cstr)
-        free(p)
+        bt_heap_free(p)
         return status
     }
 }
+pub declare float_bits(text:ref string, single:i32):int {
+    unsafe {
+        const p = copy(ref text)
+        const bits = kc_float_bits(p as cstr, single)
+        bt_heap_free(p)
+        return bits
+    }
+}
+
 pub declare data(h:int, name:string, text:string):int {
     const n = copy(ref name)
     const p = copy(ref text)
     const raw = bytes.from_utf8(ref text)
     unsafe {
         const id = kc_data(h, n as cstr, p as cstr, (raw.len() + 1) as usize)
-        free(p)
-        free(n)
+        bt_heap_free(p)
+        bt_heap_free(n)
         return id
     }
 }
@@ -91,7 +101,7 @@ pub declare emit(h:int, path:string):int {
     const p = copy(ref path)
     unsafe {
         const status = kc_emit(h, p as cstr)
-        free(p)
+        bt_heap_free(p)
         return status
     }
 }
@@ -104,7 +114,7 @@ pub declare cache_start(output:ref string, optimize:boolean, verbose:boolean):bo
     const p = copy(ref output)
     unsafe {
         const active = kc_cache_start(p as cstr, level, report)
-        free(p)
+        bt_heap_free(p)
         return active == 1
     }
 }
@@ -114,7 +124,7 @@ pub declare cache_input(text:ref string) {
     const p = copy(ref text)
     unsafe {
         kc_cache_input(p as cstr, data.len() as usize)
-        free(p)
+        bt_heap_free(p)
     }
 }
 
@@ -124,8 +134,8 @@ pub declare cache_watch(key:ref string, value:ref string) {
     const p = copy(ref value)
     unsafe {
         kc_cache_watch(name as cstr, p as cstr, data.len() as usize)
-        free(name)
-        free(p)
+        bt_heap_free(name)
+        bt_heap_free(p)
     }
 }
 
@@ -135,7 +145,7 @@ pub declare cache_save(binary:ref string) {
     const p = copy(ref binary)
     unsafe {
         kc_cache_save(p as cstr)
-        free(p)
+        bt_heap_free(p)
     }
 }
 
@@ -144,8 +154,8 @@ pub declare debug_file(h:int, file:ref string, source:ref string):int {
     const s = copy(ref source)
     unsafe {
         const status = kc_debug_file(h, p as cstr, s as cstr)
-        free(p)
-        free(s)
+        bt_heap_free(p)
+        bt_heap_free(s)
         return status
     }
 }
@@ -155,8 +165,8 @@ pub declare debug_function(h:int, file:ref string, name:ref string):int {
     const n = copy(ref name)
     unsafe {
         const status = kc_debug_function(h, p as cstr, n as cstr)
-        free(p)
-        free(n)
+        bt_heap_free(p)
+        bt_heap_free(n)
         return status
     }
 }
@@ -166,8 +176,8 @@ pub declare debug_local(h:int, name:ref string, ty:ref string, offset:int):int {
     const t = copy(ref ty)
     unsafe {
         const status = kc_debug_local(h, n as cstr, t as cstr, offset)
-        free(n)
-        free(t)
+        bt_heap_free(n)
+        bt_heap_free(t)
         return status
     }
 }

@@ -46,7 +46,7 @@ fn link_object(object: Vec<u8>, output: &Path, libraries: &Libraries, native: bo
     if native {
         let entry = dir.path().join("start.S");
         fs::write(&entry, include_bytes!("../../std/runtime/start.S"))?;
-        cc.arg("-nostartfiles").arg(entry);
+        cc.args(["-nostdlib", "-static-pie"]).arg(entry);
     }
     let status = cc
         .arg(obj)
@@ -57,7 +57,7 @@ fn link_object(object: Vec<u8>, output: &Path, libraries: &Libraries, native: bo
                 .flat_map(|p| [std::ffi::OsStr::new("-L"), p.as_os_str()]),
         )
         .args(libraries.names.iter().map(|n| format!("-l{n}")))
-        .arg("-lm")
+        .args((!native).then_some("-lm"))
         .args(if cfg!(windows) {
             Some("-lws2_32")
         } else {

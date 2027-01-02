@@ -957,3 +957,20 @@ and program argument forwarding. The self-hosted CLI accepts UTF-8 arguments.
 - Tested on x86-64 Linux. Canonicalization, C-owned buffers, float literal
   parsing and programs requiring platform startup retain host dependencies.
   Other platforms and the isolated multi-generation audit were not tested.
+
+## Standalone runtime on x86-64 GNU/Linux
+
+- Both linkers now build static PIE executables without a dynamic loader or
+  system libraries when there are no foreign declarations or library flags.
+  The entry assembly supplies the byte, string, test dispatch and remainder
+  helpers. Foreign programs retain platform initialization and shutdown.
+- Moved literal conversion to compile time through the Cranelift bridge,
+  rounding at the requested precision. Standard library adapter buffers now
+  use the Parcel heap. Older seeds use a temporary compiler for the allocator
+  transition. Linux canonicalization uses O_PATH and procfs.
+- Bootstrap lint and CLI checks passed. The ownership model matched 522
+  native traces and rejected 207 invalid cases. Native cleanup paths matched.
+  Updated the isolated comparison to expect the current 128 tests in 18 suites.
+- Full workspace, final compiler rebuild, source and isolated generation
+  checks are in progress. Host services, explicit C imports, the compiler
+  bridge and the build toolchain remain external. Other targets are untested.

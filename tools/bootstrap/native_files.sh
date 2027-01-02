@@ -8,13 +8,24 @@ mkdir "$work/data"
 # Force more than one getdents64 batch.
 for i in {000..399}; do : >"$work/data/file-$i"; done
 ln -s data/file-000 "$work/link"
+ln -s loop "$work/loop"
+ln -s missing "$work/broken"
 cat >"$work/files.parcel" <<'SOURCE'
 @bake(std.fs)
+@bake(std.env)
 @bake(std.result)
 @bake(std.test.{assert, assert_eq})
 
 declare main() {
     const name = "link"
+    const cwd = result.unwrap_or(env.current_dir(), "")
+    assert(cwd != "")
+    const relative = "./data/../link"
+    assert_eq(fs.canonical(ref relative), "{cwd}/data/file-000")
+    const loop_name = "loop"
+    const broken = "broken"
+    assert_eq(fs.canonical(ref loop_name), "")
+    assert_eq(fs.canonical(ref broken), "")
     const word = "café"
     assert_eq(result.unwrap_or(fs.write(ref name, ref word), -1), 5)
     assert_eq(result.unwrap_or(fs.append(ref name, ref word), -1), 5)
@@ -40,8 +51,8 @@ declare main() {
 SOURCE
 "$1" build "$work/files.parcel" -o "$work/files"
 nm -u "$work/files" >"$work/imports"
-if grep -E '[[:space:]](f(open|close|read|write|error)|open|read|write|close|opendir|readdir|closedir|rename|unlink|mkdir|rmdir|access|l?stat)(@|$)' "$work/imports"; then
-    echo 'unexpected C file I/O import' >&2
+if grep -E '[[:space:]](f(open|close|read|write|error)|open|read|write|close|opendir|readdir|closedir|rename|unlink|mkdir|rmdir|access|l?stat|realpath|getcwd|malloc|calloc|realloc|strdup|free)(@|$)' "$work/imports"; then
+    echo 'unexpected host filesystem or allocator import' >&2
     exit 1
 fi
 # Opening the first file should still succeed if it gets descriptor zero.
