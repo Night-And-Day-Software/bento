@@ -113,6 +113,11 @@ fn standard(name: &str) -> Option<&'static str> {
         "std.json" => include_str!("../../../std/json.parcel"),
         "std.collections" => include_str!("../../../std/collections.parcel"),
         "std.time" => include_str!("../../../std/time.parcel"),
+        "std.cli" => concat!(
+            include_str!("../../../std/cli.parcel"),
+            "\n",
+            include_str!("../../../std/valid_text.parcel")
+        ),
         "std.process" => include_str!("../../../std/process.parcel"),
         "std.bytes" => concat!(
             include_str!("../../../std/bytes.parcel"),
@@ -224,6 +229,7 @@ impl Loader<'_> {
                         | "<std.fs>"
                         | "<std.path>"
                         | "<std.env>"
+                        | "<std.cli>"
                         | "<std.process>"
                 )
             )

@@ -1,0 +1,41 @@
+@bake(std.cli)
+@bake(std.option)
+@bake(std.result)
+
+declare parse(items:List<string>):Result<cli.Parsed,string> {
+    const flags:List<string> = ["-v", "--verbose"]
+    const options:List<string> = ["--tag", "-n"]
+    return cli.parse(ref items, ref flags, ref options)
+}
+
+declare test "preserve repeated values and stop at the delimiter" {
+    match parse(["a", "-v", "--tag=雪=a", "--tag", "", "-n", "-2", "-", "--", "--other", "--"]) {
+        case Err(message) { panic(message) }
+        case Ok(p) {
+            assert(p.has("-v"))
+            assert(p.has("--tag"))
+            assert(!p.has("--other"))
+            const tags = p.all("--tag")
+            assert_eq(tags.len(), 2)
+            assert_eq(tags.get(0), "雪=a")
+            assert_eq(option.unwrap_or(p.value("--tag"), "missing"), "")
+            assert_eq(option.unwrap_or(p.value("-n"), ""), "-2")
+            assert_eq(p.positional.len(), 4)
+            assert_eq(p.positional.get(0), "a")
+            assert_eq(p.positional.get(1), "-")
+            assert_eq(p.positional.get(2), "--other")
+            assert_eq(p.positional.get(3), "--")
+        }
+    }
+}
+
+declare test "invalid options return errors" {
+    const unknown = parse(["--unknown"])
+    const missing = parse(["--tag"])
+    const delimiter = parse(["-n", "--"])
+    const extra = parse(["--verbose=yes"])
+    assert(result.is_err(ref unknown))
+    assert(result.is_err(ref missing))
+    assert(result.is_err(ref delimiter))
+    assert(result.is_err(ref extra))
+}

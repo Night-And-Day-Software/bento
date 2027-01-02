@@ -7,6 +7,7 @@ fn bundled_suites() {
     for suite in [
         "examples/collections_tests.parcel",
         "examples/system_tests.parcel",
+        "examples/cli_tests.parcel",
     ] {
         let output = Command::new(PARCEL).args(["test", suite]).output().unwrap();
         assert!(output.status.success(), "{output:?}");
@@ -203,4 +204,38 @@ declare test "host paths and arguments" {{
         .output()
         .unwrap();
     assert!(output.status.success(), "{output:?}");
+}
+
+#[cfg(any(all(target_os = "linux", target_env = "gnu"), target_os = "macos"))]
+#[test]
+fn command_line_arguments() {
+    use std::{ffi::OsStr, os::unix::ffi::OsStrExt};
+    let dir = tempfile::tempdir().unwrap();
+    let exe = dir.path().join("greet");
+    let build = Command::new(PARCEL)
+        .args(["build", "examples/cli.parcel", "-o"])
+        .arg(&exe)
+        .output()
+        .unwrap();
+    assert!(build.status.success(), "{build:?}");
+    let out = Command::new(&exe)
+        .args(["--greeting=Hi there", "雪", "", "--", "-v"])
+        .output()
+        .unwrap();
+    assert!(out.status.success(), "{out:?}");
+    assert_eq!(
+        out.stdout,
+        "Hi there, 雪!\nHi there, !\nHi there, -v!\n".as_bytes()
+    );
+    let forwarded = Command::new(PARCEL)
+        .args(["run", "examples/cli.parcel", "--", "--", "--release", "-v"])
+        .output()
+        .unwrap();
+    assert!(forwarded.status.success(), "{forwarded:?}");
+    assert_eq!(forwarded.stdout, b"Hello, --release!\nHello, -v!\n");
+    let bad = Command::new(&exe)
+        .arg(OsStr::from_bytes(b"\xff"))
+        .output()
+        .unwrap();
+    assert_eq!(bad.stdout, b"argument 1 is not UTF-8\n");
 }

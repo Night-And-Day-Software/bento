@@ -1,0 +1,27 @@
+@bake(std.cli)
+@bake(std.io)
+@bake(std.option)
+
+declare run():Result<boolean,string> {
+    const args = cli.args()?
+    const flags:List<string> = ["-h", "--help"]
+    const options:List<string> = ["--greeting"]
+    const parsed = cli.parse(ref args, ref flags, ref options)?
+    if parsed.has("-h") || parsed.has("--help") {
+        io.println("usage: greet [--greeting TEXT] [--] NAME...")
+        return Ok(true)
+    }
+    const greeting = option.unwrap_or(parsed.value("--greeting"), "Hello")
+    for i in 0..parsed.positional.len() {
+        const name = parsed.positional.get(i)
+        io.println("{greeting}, {name}!")
+    }
+    return Ok(true)
+}
+
+declare main() {
+    match run() {
+        case Ok(_) {}
+        case Err(message) { io.println(message) }
+    }
+}

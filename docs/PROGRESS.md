@@ -859,3 +859,16 @@
 - Other targets still use host write and were not run natively. File I/O,
   memory allocation, some formatting and startup still use host libraries.
   No isolated multi-generation bootstrap audit was run.
+
+## Standard command-line arguments
+
+- Added std.cli in both compilers, including owned argv and args, exact flags,
+  repeated values, positional arguments and the end-of-options marker.
+  Both run commands forward program arguments after --.
+- Added a greeting example, parser tests and subprocess checks for UTF-8,
+  empty strings, malformed input and compiler flags passed literally.
+- Bootstrap lint, self-hosted source checking and initial parser and native
+  example probes passed using the existing compiler with a staging library.
+  Combined validation follows in the integration branch.
+- Process argument capture currently supports glibc and macOS. Other hosts
+  return an error from capture and can still parse explicit argument lists.
