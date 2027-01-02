@@ -986,3 +986,20 @@ and program argument forwarding. The self-hosted CLI accepts UTF-8 arguments.
   independent ownership and rejection cases. Checked local documentation
   links, anchors and whitespace. The compiler bridge, build tools, host
   services and explicit foreign calls remain external dependencies.
+
+## Direct LLVM compiler on x86-64 Linux
+
+- Added a Parcel implementation of the compiler backend that calls LLVM-C
+  directly. It builds verified SSA, lowers checked arithmetic and block
+  arguments, emits scalar DWARF records and uses the O2 pipeline for release
+  builds. The two backends share MIR lowering and a typed compilation unit.
+- Added `bash tools/bootstrap/cli.sh --llvm` and a separate artifact directory.
+  The Nix shell selects libLLVM 23.1.7. LLVM builds contain no Rust bridge.
+  Whole-module builds do not use the Cranelift incremental cache. The Rust
+  seed, distribution and default compiler still use Cranelift.
+- Passed bootstrap lint, 152 workspace tests, the legacy bridge and CLI checks,
+  the LLVM checks and all 128 Parcel tests in 18 LLVM suites. Compared output
+  from 34 native programs against the seed in normal and optimized LLVM builds.
+  The standalone MVP printed 35 without a shared library dependency.
+- The initial LLVM compiler rebuilt itself and ran the MVP. Further generation
+  comparisons and source checks are running. Other LLVM targets remain open.

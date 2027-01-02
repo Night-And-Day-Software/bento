@@ -1,0 +1,950 @@
+@bake(std.bytes)
+@bake(std.io)
+@bake(std.collections)
+
+-- LLVM-C handles are pointer-sized registers on the x86-64 SysV ABI.
+-- LLVM owns all values and types. The module owns its two numbering tables.
+extern "C" {
+    declare bt_heap_malloc(n:usize):ptr<mut u8>
+    declare bt_heap_free(p:ptr<mut u8>)
+    declare puts(message:cstr):i32
+    declare LLVMGetGlobalContext():int
+    declare LLVMInitializeX86TargetInfo()
+    declare LLVMInitializeX86Target()
+    declare LLVMInitializeX86TargetMC()
+    declare LLVMInitializeX86AsmPrinter()
+    declare LLVMInitializeX86AsmParser()
+    declare LLVMModuleCreateWithName(a0:cstr):int
+    declare LLVMDisposeModule(a0:int)
+    declare LLVMSetTarget(a0:int, a1:cstr)
+    declare LLVMSetModuleInlineAsm2(a0:int, a1:cstr, a2:int)
+    declare LLVMGetTargetFromTriple(a0:cstr, a1:ptr<mut int>, a2:ptr<mut int>):i32
+    declare LLVMCreateTargetMachine(a0:int, a1:cstr, a2:cstr, a3:cstr, a4:i32, a5:i32, a6:i32):int
+    declare LLVMDisposeTargetMachine(a0:int)
+    declare LLVMCreateTargetDataLayout(a0:int):int
+    declare LLVMSetModuleDataLayout(a0:int, a1:int)
+    declare LLVMDisposeTargetData(a0:int)
+    declare LLVMTargetMachineEmitToFile(a0:int, a1:int, a2:cstr, a3:i32, a4:ptr<mut int>):i32
+    declare LLVMVerifyModule(a0:int, a1:i32, a2:ptr<mut int>):i32
+    declare LLVMDisposeMessage(a0:cstr)
+    declare LLVMCreatePassBuilderOptions():int
+    declare LLVMDisposePassBuilderOptions(a0:int)
+    declare LLVMRunPasses(a0:int, a1:cstr, a2:int, a3:int):int
+    declare LLVMGetErrorMessage(a0:int):cstr
+    declare LLVMDisposeErrorMessage(a0:cstr)
+    declare LLVMCreateBuilder():int
+    declare LLVMDisposeBuilder(a0:int)
+    declare LLVMAppendBasicBlock(a0:int, a1:cstr):int
+    declare LLVMPositionBuilderAtEnd(a0:int, a1:int)
+    declare LLVMGetInsertBlock(a0:int):int
+    declare LLVMGetGlobalParent(f:int):int
+    declare LLVMFunctionType(a0:int, a1:ptr<mut int>, a2:i32, a3:i32):int
+    declare LLVMVoidType():int
+    declare LLVMIntType(a0:i32):int
+    declare LLVMFloatType():int
+    declare LLVMDoubleType():int
+    declare LLVMPointerType(a0:int, a1:i32):int
+    declare LLVMTypeOf(a0:int):int
+    declare LLVMGetIntTypeWidth(a0:int):i32
+    declare LLVMGlobalGetValueType(a0:int):int
+    declare LLVMGetNamedFunction(a0:int, a1:cstr):int
+    declare LLVMAddFunction(a0:int, a1:cstr, a2:int):int
+    declare LLVMGetParam(a0:int, a1:i32):int
+    declare LLVMConstInt(a0:int, a1:int, a2:i32):int
+    declare LLVMConstIntOfString(a0:int, a1:cstr, a2:u8):int
+    declare LLVMConstRealOfString(a0:int, a1:cstr):int
+    declare LLVMConstBitCast(a0:int, a1:int):int
+    declare LLVMConstIntGetZExtValue(a0:int):int
+    declare LLVMConstString(a0:cstr, a1:i32, a2:i32):int
+    declare LLVMAddGlobal(a0:int, a1:int, a2:cstr):int
+    declare LLVMSetInitializer(a0:int, a1:int)
+    declare LLVMSetGlobalConstant(a0:int, a1:i32)
+    declare LLVMSetLinkage(a0:int, a1:i32)
+    declare LLVMSetAlignment(a0:int, a1:i32)
+    declare LLVMBuildCall2(a0:int, a1:int, a2:int, a3:ptr<mut int>, a4:i32, a5:cstr):int
+    declare LLVMBuildRet(a0:int, a1:int):int
+    declare LLVMBuildRetVoid(a0:int):int
+    declare LLVMBuildUnreachable(a0:int):int
+    declare LLVMBuildBr(a0:int, a1:int):int
+    declare LLVMBuildCondBr(a0:int, a1:int, a2:int, a3:int):int
+    declare LLVMBuildArrayAlloca(a0:int, a1:int, a2:int, a3:cstr):int
+    declare LLVMBuildLoad2(a0:int, a1:int, a2:int, a3:cstr):int
+    declare LLVMBuildStore(a0:int, a1:int, a2:int):int
+    declare LLVMBuildBinOp(a0:int, a1:i32, a2:int, a3:int, a4:cstr):int
+    declare LLVMBuildSelect(a0:int, a1:int, a2:int, a3:int, a4:cstr):int
+    declare LLVMBuildNeg(a0:int, a1:int, a2:cstr):int
+    declare LLVMBuildFNeg(a0:int, a1:int, a2:cstr):int
+    declare LLVMBuildNot(a0:int, a1:int, a2:cstr):int
+    declare LLVMBuildICmp(a0:int, a1:i32, a2:int, a3:int, a4:cstr):int
+    declare LLVMBuildFCmp(a0:int, a1:i32, a2:int, a3:int, a4:cstr):int
+    declare LLVMBuildCast(a0:int, a1:i32, a2:int, a3:int, a4:cstr):int
+    declare LLVMBuildIntCast2(a0:int, a1:int, a2:int, a3:i32, a4:cstr):int
+    declare LLVMBuildPhi(a0:int, a1:int, a2:cstr):int
+    declare LLVMAddIncoming(a0:int, a1:ptr<mut int>, a2:ptr<mut int>, a3:i32)
+    declare LLVMBuildExtractValue(a0:int, a1:int, a2:i32, a3:cstr):int
+    declare LLVMLookupIntrinsicID(a0:cstr, a1:int):i32
+    declare LLVMGetIntrinsicDeclaration(a0:int, a1:i32, a2:ptr<mut int>, a3:int):int
+}
+
+declare copy(text:ref string):ptr<mut u8> {
+    const data = bytes.from_utf8(ref text)
+    unsafe {
+        const p = bt_heap_malloc((data.len() + 1) as usize)
+        if p as usize == 0 { panic("allocation failed") }
+        for i in 0..data.len() { *ptr_offset(p, i as usize) = data.get(i) }
+        *ptr_offset(p, data.len() as usize) = 0
+        return p
+    }
+}
+
+declare array(n:int):ptr<mut int> {
+    unsafe {
+        const p = bt_heap_malloc((n * 8 + 8) as usize)
+        if p as usize == 0 { panic("LLVM array allocation failed") }
+        return p as ptr<mut int>
+    }
+}
+
+declare drop_array(p:ptr<mut int>) { unsafe { bt_heap_free(p as ptr<mut u8>) } }
+declare put(p:ptr<mut int>, i:int, value:int) { unsafe { *ptr_offset(p, i as usize) = value } }
+declare at(p:ptr<mut int>, i:int):int { unsafe { return *ptr_offset(p, i as usize) } }
+pub struct Unit {
+    pub raw:int
+    pub optimize:boolean
+    pub functions:List<int>
+    pub globals:List<int>
+    pub debug:Debug
+}
+
+pub declare error():string { return "LLVM code generation failed" }
+pub declare create(optimize:boolean):Unit {
+    unsafe {
+        LLVMInitializeX86TargetInfo()
+        LLVMInitializeX86Target()
+        LLVMInitializeX86TargetMC()
+        LLVMInitializeX86AsmPrinter()
+        LLVMInitializeX86AsmParser()
+        const m = LLVMModuleCreateWithName(c"parcel")
+        LLVMSetTarget(m, c"x86_64-unknown-linux-gnu")
+        const asm_text = ".text\n.local parcel_write_all\nparcel_write_all:\n mov %rdx,%r8\n1: mov $1,%eax\n syscall\n cmp $-4,%rax\n je 1b\n test %rax,%rax\n jle 2f\n add %rax,%rsi\n sub %rax,%rdx\n jne 1b\n mov %r8,%rax\n2: ret\n"
+        const raw = copy(ref asm_text)
+        const data = bytes.from_utf8(ref asm_text)
+        LLVMSetModuleInlineAsm2(m, raw as cstr, data.len())
+        bt_heap_free(raw)
+        return Unit { raw:m; optimize:optimize; functions:List<int>.new(); globals:List<int>.new(); debug:new_debug() }
+    }
+}
+pub declare release(h:ref mut Unit):int {
+    finish_debug(ref mut h.debug)
+    unsafe { LLVMDisposeModule(h.raw) }
+    return 0
+}
+
+declare report(message:ptr<mut int>) {
+    unsafe {
+        if at(message, 0) != 0 {
+            const p = at(message, 0) as usize as cstr
+            if *p != 0 { puts(p) }
+            LLVMDisposeMessage(p)
+            put(message, 0, 0)
+        }
+    }
+}
+
+declare object(h:ref Unit, path:ref string, message:ptr<mut int>):int {
+    const m = h.raw
+    const target = array(1)
+    const opt = h.optimize
+    unsafe {
+        const triple = c"x86_64-unknown-linux-gnu"
+        if LLVMGetTargetFromTriple(triple, target, message) != 0 { drop_array(target); return -1 }
+        var level:i32 = 0
+        if opt { level = 2 }
+        const machine = LLVMCreateTargetMachine(at(target, 0), triple, c"generic", c"", level, 2, 0)
+        drop_array(target)
+        if machine == 0 { return -1 }
+        const layout = LLVMCreateTargetDataLayout(machine)
+        LLVMSetModuleDataLayout(m, layout)
+        LLVMDisposeTargetData(layout)
+        const invalid = LLVMVerifyModule(m, 2, message)
+        report(message)
+        if invalid != 0 { LLVMDisposeTargetMachine(machine); return -1 }
+        if opt {
+            const options = LLVMCreatePassBuilderOptions()
+            const err = LLVMRunPasses(m, c"default<O2>", machine, options)
+            LLVMDisposePassBuilderOptions(options)
+            if err != 0 {
+                const text = LLVMGetErrorMessage(err)
+                puts(text)
+                LLVMDisposeErrorMessage(text)
+                LLVMDisposeTargetMachine(machine)
+                return -1
+            }
+        }
+        const name = copy(ref path)
+        const status = LLVMTargetMachineEmitToFile(machine, m, name as cstr, 1, message)
+        bt_heap_free(name)
+        LLVMDisposeTargetMachine(machine)
+        if status != 0 { return -1 }
+        return 0
+    }
+}
+pub declare emit(h:ref mut Unit, path:string):int {
+    const message = array(1)
+    put(message, 0, 0)
+    finish_debug(ref mut h.debug)
+    const status = object(ref h, ref path, message)
+    report(message)
+    drop_array(message)
+    release(ref mut h)
+    return status
+}
+
+declare ty(name:string):int {
+    unsafe {
+        if name == "i64" { return LLVMIntType(64) }
+        if name == "i32" { return LLVMIntType(32) }
+        if name == "i16" { return LLVMIntType(16) }
+        if name == "i8" { return LLVMIntType(8) }
+        if name == "i128" { return LLVMIntType(128) }
+        if name == "f32" { return LLVMFloatType() }
+        if name == "f64" { return LLVMDoubleType() }
+    }
+    panic("unknown LLVM type {name}")
+}
+
+-- Split the compiler's private instruction stream, never user source.
+declare words(raw:ref List<u8>, start:int, end:int):List<string> {
+    var tokens = List<string>.new()
+    var word = List<u8>.new()
+    for i in start..end + 1 {
+        var c:u8 = 0
+        if i < end { c = raw.get(i) }
+        if c <= 32 || c == 40 || c == 41 || c == 44 || c == 58 || c == 43 || c == 46 || c == 123 || c == 125 {
+            if word.len() > 0 {
+                match bytes.to_utf8(ref word) {
+                    case Ok(text) { tokens.push(text) }
+                    case Err(_) { panic("bad IR token") }
+                }
+                word.clear()
+            }
+        } else { word.push(c) }
+    }
+    return tokens
+}
+declare index_of(token:string):int {
+    const raw = bytes.from_utf8(ref token)
+    var n = 0
+    for i in 0..raw.len() {
+        const c = raw.get(i)
+        if c >= 48 && c <= 57 { n = n * 10 + c as int - 48 }
+    }
+    return n
+}
+declare starts(token:string, first:u8):boolean {
+    const raw = bytes.from_utf8(ref token)
+    return raw.len() > 0 && raw.get(0) == first
+}
+
+pub declare symbol(h:ref mut Unit, name:string, signature:string, imported:i32):int {
+    const raw = bytes.from_utf8(ref signature)
+    const t = words(ref raw, 0, raw.len())
+    const args = array(t.len())
+    var count = 0
+    unsafe {
+        var output = LLVMVoidType()
+        for i in 0..t.len() {
+            if t.get(i) == "->" { output = ty(t.get(i + 1)); break }
+            put(args, count, ty(t.get(i)))
+            count += 1
+        }
+        const sig = LLVMFunctionType(output, args, count as i32, 0)
+        drop_array(args)
+        const n = copy(ref name)
+        const m = h.raw
+        const previous = LLVMGetNamedFunction(m, n as cstr)
+        if previous != 0 {
+            bt_heap_free(n)
+            if imported != 1 || LLVMGlobalGetValueType(previous) != sig { return -1 }
+            for j in 0..h.functions.len() {
+                if h.functions.get(j) == previous { return j }
+            }
+            return -1
+        }
+        const f = LLVMAddFunction(m, n as cstr, sig)
+        bt_heap_free(n)
+        h.functions.push(f)
+        return h.functions.len() - 1
+    }
+}
+pub declare data(h:ref mut Unit, name:string, text:string):int {
+    const raw = bytes.from_utf8(ref text)
+    const n = copy(ref name)
+    const p = copy(ref text)
+    unsafe {
+        const value = LLVMConstString(p as cstr, raw.len() as i32, 0)
+        const global = LLVMAddGlobal(h.raw, LLVMTypeOf(value), n as cstr)
+        LLVMSetInitializer(global, value)
+        LLVMSetGlobalConstant(global, 1)
+        LLVMSetLinkage(global, 9)
+        bt_heap_free(n)
+        bt_heap_free(p)
+        h.globals.push(global)
+        return h.globals.len() - 1
+    }
+}
+pub declare float_bits(text:ref string, single:i32):int {
+    const p = copy(ref text)
+    unsafe {
+        var t = LLVMDoubleType()
+        var width:i32 = 64
+        if single == 1 { t = LLVMFloatType(); width = 32 }
+        const value = LLVMConstRealOfString(t, p as cstr)
+        bt_heap_free(p)
+        const bits = LLVMConstIntGetZExtValue(LLVMConstBitCast(value, LLVMIntType(width)))
+        if single == 1 && bits >= 2139095040 { return -1 }
+        if bits >= 9218868437227405312 { return -1 }
+        return bits
+    }
+}
+
+-- LLVMOpcode and predicate numbers are the stable LLVM-C enum values.
+declare opcode(op:ref string):i32 {
+    if op == "iadd" || op == "iadd_imm" { return 8 }
+    if op == "fadd" { return 9 }
+    if op == "isub" { return 10 }
+    if op == "fsub" { return 11 }
+    if op == "imul" || op == "imul_imm" { return 12 }
+    if op == "fmul" { return 13 }
+    if op == "udiv" { return 14 }
+    if op == "sdiv" { return 15 }
+    if op == "fdiv" { return 16 }
+    if op == "urem" { return 17 }
+    if op == "srem" { return 18 }
+    if op == "ishl" || op == "ishl_imm" { return 20 }
+    if op == "ushr" || op == "ushr_imm" { return 21 }
+    if op == "sshr" || op == "sshr_imm" { return 22 }
+    if op == "band" || op == "band_imm" { return 23 }
+    if op == "bor" || op == "bor_imm" { return 24 }
+    if op == "bxor" || op == "bxor_imm" { return 25 }
+    return 0
+}
+declare cast_op(op:ref string):i32 {
+    if op == "ireduce" { return 30 }
+    if op == "uextend" { return 31 }
+    if op == "sextend" { return 32 }
+    if op == "fcvt_to_uint" { return 33 }
+    if op == "fcvt_to_sint" { return 34 }
+    if op == "fcvt_from_uint" { return 35 }
+    if op == "fcvt_from_sint" { return 36 }
+    if op == "fdemote" { return 37 }
+    if op == "fpromote" { return 38 }
+    if op == "bitcast" { return 41 }
+    return 0
+}
+declare predicate(name:string, real:boolean):i32 {
+    if real {
+        if name == "eq" { return 1 }
+        if name == "gt" { return 2 }
+        if name == "ge" { return 3 }
+        if name == "lt" { return 4 }
+        if name == "le" { return 5 }
+        if name == "ne" { return 14 }
+    }
+    if name == "eq" { return 32 }
+    if name == "ne" { return 33 }
+    if name == "ugt" { return 34 }
+    if name == "uge" { return 35 }
+    if name == "ult" { return 36 }
+    if name == "ule" { return 37 }
+    if name == "sgt" { return 38 }
+    if name == "sge" { return 39 }
+    if name == "slt" { return 40 }
+    if name == "sle" { return 41 }
+    panic("unknown LLVM condition {name}")
+}
+declare integer(t:int, value:string):int {
+    const p = copy(ref value)
+    unsafe {
+        const v = LLVMConstIntOfString(t, p as cstr, 10)
+        bt_heap_free(p)
+        return v
+    }
+}
+declare truth(b:int, value:int):int {
+    unsafe {
+        const zero = LLVMConstInt(LLVMTypeOf(value), 0, 0)
+        return LLVMBuildICmp(b, 33, value, zero, c"")
+    }
+}
+declare intrinsic(m:int, name:string, t:int):int {
+    const p = copy(ref name)
+    const raw = bytes.from_utf8(ref name)
+    const types = array(1)
+    put(types, 0, t)
+    unsafe {
+        const id = LLVMLookupIntrinsicID(p as cstr, raw.len())
+        bt_heap_free(p)
+        if id == 0 { panic("unknown intrinsic {name}") }
+        const outcome = LLVMGetIntrinsicDeclaration(m, id, types, 1)
+        drop_array(types)
+        return outcome
+    }
+}
+declare invoke(b:int, f:int, args:ptr<mut int>, count:int):int {
+    unsafe {
+        const outcome = LLVMBuildCall2(b, LLVMGlobalGetValueType(f), f, args, count as i32, c"")
+        drop_array(args)
+        return outcome
+    }
+}
+declare guard(b:int, f:int, bad:int) {
+    unsafe {
+        const stop = LLVMAppendBasicBlock(f, c"trap")
+        const next = LLVMAppendBasicBlock(f, c"ok")
+        LLVMBuildCondBr(b, bad, stop, next)
+        LLVMPositionBuilderAtEnd(b, stop)
+        trap_block(b, f)
+        LLVMPositionBuilderAtEnd(b, next)
+    }
+}
+
+struct Edge {
+    pub source:int
+    pub target:int
+    pub position:int
+    pub value:int
+}
+struct Param {
+    pub block:int
+    pub position:int
+    pub phi:int
+}
+struct Function {
+    pub f:int
+    pub b:int
+    pub blocks:collections.Map<int,int>
+    pub values:List<int>
+    pub slots:List<int>
+    pub imports:List<int>
+    pub params:List<Param>
+    pub edges:List<Edge>
+    pub first:boolean
+}
+declare assign(items:ref mut List<int>, index:int, value:int) {
+    while items.len() <= index { items.push(0) }
+    items.set(index, value)
+}
+impl Function {
+    declare pub block(ref mut self, id:int):int {
+        match self.blocks.get(ref id) {
+            case Some(found) { return found }
+            case None {}
+        }
+        unsafe {
+            const dest = LLVMAppendBasicBlock(self.f, c"bb")
+            self.blocks.insert(id, dest)
+            return dest
+        }
+    }
+    declare pub value(ref self, name:string):int {
+        const i = index_of(name)
+        const v = self.values.get(i)
+        if v == 0 { panic("missing SSA value {i}") }
+        return v
+    }
+    declare pub argument(ref self, name:string, t:int):int {
+        if starts(name.clone(), 118) { return self.value(name) }
+        return integer(t, name)
+    }
+    declare pub pointer(ref self, t:ref List<string>, i:int):int {
+        const base = t.get(i)
+        var a = 0
+        if starts(base.clone(), 115) { a = self.slots.get(index_of(base)) }
+        else { a = self.value(base) }
+        if a == 0 { panic("missing LLVM stack slot") }
+        unsafe {
+            if i + 1 < t.len() {
+                const delta = integer(LLVMIntType(64), t.get(i + 1))
+                a = LLVMBuildBinOp(self.b, 8, a, delta, c"")
+            }
+            return LLVMBuildCast(self.b, 40, a, LLVMPointerType(LLVMIntType(8), 0), c"")
+        }
+    }
+    declare pub branch(ref mut self, t:ref List<string>, start:int, end:int):int {
+        const id = index_of(t.get(start))
+        const dest = self.block(id)
+        unsafe {
+            for i in start + 1..end {
+                const v = self.value(t.get(i))
+                self.edges.push(Edge { source:LLVMGetInsertBlock(self.b); target:id; position:i - start - 1; value:v })
+            }
+        }
+        return dest
+    }
+    declare pub connect(ref self) {
+        const values = array(1)
+        const blocks = array(1)
+        for i in 0..self.params.len() {
+            const param = self.params.borrow(i)
+            for j in 0..self.edges.len() {
+                const edge = self.edges.borrow(j)
+                if edge.target != param.block || edge.position != param.position { continue }
+                put(values, 0, edge.value)
+                put(blocks, 0, edge.source)
+                unsafe { LLVMAddIncoming(param.phi, values, blocks, 1) }
+            }
+        }
+        drop_array(values)
+        drop_array(blocks)
+    }
+}
+
+declare trap_block(b:int, f:int) {
+    unsafe {
+        const id = LLVMLookupIntrinsicID(c"llvm.trap", 9)
+        const trap = LLVMGetIntrinsicDeclaration(LLVMGetGlobalParent(f), id, 0 as usize as ptr<mut int>, 0)
+        invoke(b, trap, array(0), 0)
+        LLVMBuildUnreachable(b)
+    }
+}
+
+declare overflow_name(op:string):string {
+    if op == "uadd_overflow" { return "llvm.uadd.with.overflow" }
+    if op == "usub_overflow" { return "llvm.usub.with.overflow" }
+    if op == "umul_overflow" { return "llvm.umul.with.overflow" }
+    if op == "sadd_overflow" { return "llvm.sadd.with.overflow" }
+    if op == "ssub_overflow" { return "llvm.ssub.with.overflow" }
+    if op == "smul_overflow" { return "llvm.smul.with.overflow" }
+    panic("unknown overflow operation {op}")
+}
+
+declare checked_division(b:int, f:int, op:i32, a:int, d:int) {
+    unsafe {
+        const t = LLVMTypeOf(a)
+        const zero = LLVMConstInt(t, 0, 0)
+        var bad = LLVMBuildICmp(b, 32, d, zero, c"")
+        if op == 15 || op == 18 {
+            const width = LLVMGetIntTypeWidth(t)
+            const shift = LLVMConstInt(t, width as int - 1, 0)
+            const low = LLVMBuildBinOp(b, 20, LLVMConstInt(t, 1, 0), shift, c"")
+            const min = LLVMBuildICmp(b, 32, a, low, c"")
+            const neg = LLVMBuildICmp(b, 32, d, LLVMConstInt(t, -1, 1), c"")
+            const both = LLVMBuildBinOp(b, 23, min, neg, c"")
+            bad = LLVMBuildBinOp(b, 24, bad, both, c"")
+        }
+        guard(b, f, bad)
+    }
+}
+
+declare expression(h:ref Unit, fn_data:ref Function, t:ref List<string>, pos:int):int {
+    const op = t.get(pos)
+    const i = pos + 1
+    const b = fn_data.b
+    unsafe {
+        if op == "iconst" { return integer(ty(t.get(i)), t.get(i + 1)) }
+        if op == "f64const" { return LLVMConstRealOfString(LLVMDoubleType(), c"0x1.fffffep127") }
+        if op == "call" || op == "func_addr" {
+            var arg = i
+            if op == "func_addr" { arg += 1 }
+            var id = index_of(t.get(arg))
+            if fn_data.imports.len() > 0 { id = fn_data.imports.get(id) }
+            const f = h.functions.get(id)
+            if op == "func_addr" { return LLVMBuildCast(b, 39, f, LLVMIntType(64), c"") }
+            const args = array(t.len() - arg - 1)
+            for j in arg + 1..t.len() { put(args, j - arg - 1, fn_data.value(t.get(j))) }
+            return invoke(b, f, args, t.len() - arg - 1)
+        }
+        if op == "global_value" {
+            const global = h.globals.get(index_of(t.get(i + 1)))
+            return LLVMBuildCast(b, 39, global, LLVMIntType(64), c"")
+        }
+        if op == "load" || op == "stack_load" || op == "uload8" || op == "stack_addr" {
+            const ptr = fn_data.pointer(ref t, i + 1)
+            const target = ty(t.get(i))
+            if op == "stack_addr" { return LLVMBuildCast(b, 39, ptr, target, c"") }
+            var source = target
+            if op == "uload8" { source = LLVMIntType(8) }
+            const v = LLVMBuildLoad2(b, source, ptr, c"")
+            LLVMSetAlignment(v, 1)
+            if op == "uload8" { return LLVMBuildIntCast2(b, v, target, 0, c"") }
+            return v
+        }
+        if op == "icmp" || op == "icmp_imm" || op == "fcmp" {
+            const a = fn_data.value(t.get(i + 1))
+            const d = fn_data.argument(t.get(i + 2), LLVMTypeOf(a))
+            const pred = predicate(t.get(i), op == "fcmp")
+            var bit = 0
+            if op == "fcmp" { bit = LLVMBuildFCmp(b, pred, a, d, c"") }
+            else { bit = LLVMBuildICmp(b, pred, a, d, c"") }
+            return LLVMBuildIntCast2(b, bit, LLVMIntType(8), 0, c"")
+        }
+        const cast = cast_op(ref op)
+        if cast != 0 {
+            const target = ty(t.get(i))
+            const v = fn_data.value(t.get(i + 1))
+            if cast == 33 || cast == 34 {
+                -- A conversion outside the integer range is poison in LLVM.
+                const source = LLVMTypeOf(v)
+                var lo = LLVMConstRealOfString(source, c"-9223372036854775808.0")
+                var hi = LLVMConstRealOfString(source, c"9223372036854775808.0")
+                if cast == 33 {
+                    lo = LLVMConstRealOfString(source, c"0.0")
+                    hi = LLVMConstRealOfString(source, c"18446744073709551616.0")
+                }
+                const below = LLVMBuildFCmp(b, 12, v, lo, c"")
+                const above = LLVMBuildFCmp(b, 11, v, hi, c"")
+                guard(b, fn_data.f, LLVMBuildBinOp(b, 24, below, above, c""))
+            }
+            return LLVMBuildCast(b, cast, v, target, c"")
+        }
+        const a = fn_data.value(t.get(i))
+        const kind = LLVMTypeOf(a)
+        if op == "ineg" { return LLVMBuildNeg(b, a, c"") }
+        if op == "fneg" { return LLVMBuildFNeg(b, a, c"") }
+        if op == "bnot" { return LLVMBuildNot(b, a, c"") }
+        if op == "fabs" {
+            const args = array(1)
+            put(args, 0, a)
+            return invoke(b, intrinsic(h.raw, "llvm.fabs", kind), args, 1)
+        }
+        if op == "select" {
+            return LLVMBuildSelect(b, truth(b, a), fn_data.value(t.get(i + 1)), fn_data.value(t.get(i + 2)), c"")
+        }
+        var d = fn_data.argument(t.get(i + 1), kind)
+        if op == "smax" { return LLVMBuildSelect(b, LLVMBuildICmp(b, 38, a, d, c""), a, d, c"") }
+        if op == "rotl_imm" {
+            const args = array(3)
+            put(args, 0, a)
+            put(args, 1, a)
+            put(args, 2, d)
+            return invoke(b, intrinsic(h.raw, "llvm.fshl", kind), args, 3)
+        }
+        const code = opcode(ref op)
+        if code == 0 { panic("unknown LLVM operation {op}") }
+        if code >= 20 && code <= 22 { d = LLVMBuildIntCast2(b, d, kind, 0, c"") }
+        if code == 14 || code == 15 || code == 17 || code == 18 { checked_division(b, fn_data.f, code, a, d) }
+        return LLVMBuildBinOp(b, code, a, d, c"")
+    }
+}
+
+declare line(h:ref mut Unit, body:ref mut Function, t:ref List<string>) {
+    if t.len() == 0 { return }
+    const head = t.get(0)
+    const b = body.b
+    if head == "function" { return }
+    unsafe {
+        if head == "return" {
+            if t.len() == 1 { LLVMBuildRetVoid(b) }
+            else { LLVMBuildRet(b, body.value(t.get(1))) }
+            return
+        }
+        if head == "jump" { LLVMBuildBr(b, body.branch(ref t, 1, t.len())); return }
+        if head == "brif" {
+            var split = 3
+            while split < t.len() && !starts(t.get(split), 98) { split += 1 }
+            const flag = truth(b, body.value(t.get(1)))
+            const yes = body.branch(ref t, 2, split)
+            const no = body.branch(ref t, split, t.len())
+            LLVMBuildCondBr(b, flag, yes, no)
+            return
+        }
+        if head == "trap" { trap_block(b, body.f); return }
+        if head == "trapnz" || head == "trapz" {
+            var bad = truth(b, body.value(t.get(1)))
+            if head == "trapz" { bad = LLVMBuildNot(b, bad, c"") }
+            guard(b, body.f, bad)
+            return
+        }
+        if head == "call" { expression(ref h, ref body, ref t, 0); return }
+        if head == "store" || head == "stack_store" || head == "istore8" {
+            const p = body.pointer(ref t, 2)
+            var v = body.value(t.get(1))
+            if head == "istore8" { v = LLVMBuildIntCast2(b, v, LLVMIntType(8), 0, c"") }
+            const inst = LLVMBuildStore(b, v, p)
+            LLVMSetAlignment(inst, 1)
+            return
+        }
+        const id = index_of(head.clone())
+        if starts(head.clone(), 98) {
+            const dest = body.block(id)
+            if body.first { LLVMBuildBr(b, dest) }
+            LLVMPositionBuilderAtEnd(b, dest)
+            locate(ref h.debug, b, id)
+            var j = 1
+            while j < t.len() {
+                const pos = (j - 1) / 2
+                var v = 0
+                if body.first { v = LLVMGetParam(body.f, pos as i32) }
+                else {
+                    v = LLVMBuildPhi(b, ty(t.get(j + 1)), c"")
+                    body.params.push(Param { block:id; position:pos; phi:v })
+                }
+                assign(ref mut body.values, index_of(t.get(j)), v)
+                j += 2
+            }
+            body.first = false
+            return
+        }
+        if starts(head.clone(), 115) {
+            if t.len() >= 4 && t.get(2) == "explicit_slot" {
+                const size = integer(LLVMIntType(64), t.get(3))
+                const slot = LLVMBuildArrayAlloca(b, LLVMIntType(8), size, c"")
+                LLVMSetAlignment(slot, 16)
+                if id == 0 { variables(ref h.debug, b, slot) }
+                const ptr = LLVMBuildCast(b, 39, slot, LLVMIntType(64), c"")
+                assign(ref mut body.slots, id, ptr)
+            }
+            return
+        }
+        if starts(head.clone(), 102) {
+            assign(ref mut body.imports, id, index_of(t.get(3)))
+            return
+        }
+        if !starts(head.clone(), 118) { panic("unknown instruction {head}") }
+        if t.get(1) == "=" {
+            const v = expression(ref h, ref body, ref t, 2)
+            assign(ref mut body.values, id, v)
+            return
+        }
+        const a = body.value(t.get(4))
+        const d = body.value(t.get(5))
+        const op = overflow_name(t.get(3))
+        const f = intrinsic(h.raw, op, LLVMTypeOf(a))
+        const args = array(2)
+        put(args, 0, a)
+        put(args, 1, d)
+        const pair = invoke(b, f, args, 2)
+        assign(ref mut body.values, id, LLVMBuildExtractValue(b, pair, 0, c""))
+        assign(ref mut body.values, index_of(t.get(1)), LLVMBuildExtractValue(b, pair, 1, c""))
+    }
+}
+
+pub declare define_native(h:ref mut Unit, id:int, source:string):int {
+    const f = h.functions.get(id)
+    var b = 0
+    unsafe { if h.debug.scope != 0 { LLVMSetSubprogram(f, h.debug.scope) } }
+    unsafe {
+        b = LLVMCreateBuilder()
+        LLVMPositionBuilderAtEnd(b, LLVMAppendBasicBlock(f, c"entry"))
+    }
+    var body = Function { f:f; b:b; blocks:collections.Map<int,int>.new(); values:List<int>.new(); slots:List<int>.new(); imports:List<int>.new(); params:List<Param>.new(); edges:List<Edge>.new(); first:true }
+    const raw = bytes.from_utf8(ref source)
+    var start = 0
+    -- Recursive helper slots can start on the same line as the header.
+    while start < raw.len() && raw.get(start) != 123 { start += 1 }
+    if start < raw.len() { start += 1 }
+    for i in start..raw.len() {
+        if raw.get(i) != 10 { continue }
+        const tokens = words(ref raw, start, i)
+        line(ref mut h, ref mut body, ref tokens)
+        start = i + 1
+    }
+    if start < raw.len() {
+        const last = words(ref raw, start, raw.len())
+        line(ref mut h, ref mut body, ref last)
+    }
+    body.connect()
+    reset_debug(ref mut h.debug)
+    unsafe { LLVMDisposeBuilder(b) }
+    return 0
+}
+pub declare define(h:ref mut Unit, id:int, source:string):int { return define_native(ref mut h, id, source) }
+
+-- This backend emits whole modules. It never reads or publishes a
+-- Cranelift function cache. Requests for metadata are reported explicitly.
+pub declare cache_start(output:ref string, optimize:boolean, verbose:boolean):boolean {
+    if verbose { io.println("LLVM whole-module build (no incremental cache)") }
+    return false
+}
+pub declare cache_input(text:ref string) { panic("inactive LLVM cache") }
+pub declare cache_watch(key:ref string, value:ref string) {}
+pub declare cache_fresh():boolean { return false }
+pub declare cache_save(binary:ref string) {}
+
+-- Keep source offsets and local slots in Parcel until the LLVM function
+-- exists. DIBuilder owns the metadata and is finalized before verification.
+extern "C" {
+    declare LLVMCreateDIBuilder(m:int):int
+    declare LLVMDisposeDIBuilder(builder:int)
+    declare LLVMDIBuilderFinalize(builder:int)
+    declare LLVMDIBuilderCreateFile(builder:int, file:cstr, size:int, directory:cstr, n:int):int
+    declare LLVMDIBuilderCreateCompileUnit(builder:int, lang:i32, file:int, producer:cstr, n:int, optimized:i32, flags:cstr, flags_len:int, runtime:i32, split:cstr, split_len:int, kind:i32, id:i32, inline_info:i32, profiling:i32, root:cstr, root_len:int, sdk:cstr, sdk_len:int):int
+    declare LLVMDIBuilderCreateSubroutineType(builder:int, file:int, params:ptr<mut int>, count:i32, flags:i32):int
+    declare LLVMDIBuilderCreateFunction(builder:int, scope:int, name:cstr, size:int, linkage:cstr, n:int, file:int, row:i32, sig:int, local:i32, definition:i32, first:i32, flags:i32, optimized:i32):int
+    declare LLVMSetSubprogram(f:int, scope:int)
+    declare LLVMDIBuilderCreateDebugLocation(ctx:int, row:i32, col:i32, scope:int, parent:int):int
+    declare LLVMSetCurrentDebugLocation2(builder:int, location:int)
+    declare LLVMDIBuilderCreateBasicType(builder:int, name:cstr, size:int, bits:int, encoding:i32, flags:i32):int
+    declare LLVMDIBuilderCreateAutoVariable(builder:int, scope:int, name:cstr, size:int, file:int, row:i32, kind:int, preserve:i32, flags:i32, align:i32):int
+    declare LLVMDIBuilderCreateExpression(builder:int, ops:ptr<mut int>, count:int):int
+    declare LLVMDIBuilderInsertDeclareRecordAtEnd(builder:int, storage:int, variable:int, expr:int, loc:int, block:int):int
+}
+struct File {
+    pub path:string
+    pub info:int
+    pub lines:List<int>
+}
+struct Local {
+    pub variable:int
+    pub offset:int
+}
+struct Debug {
+    pub builder:int
+    pub files:List<File>
+    pub file:int
+    pub scope:int
+    pub name:string
+    pub row:i32
+    pub locations:collections.Map<int,int>
+    pub locals:List<Local>
+}
+declare new_debug():Debug {
+    return Debug { builder:0; files:List<File>.new(); file:0; scope:0; name:""; row:0; locations:collections.Map<int,int>.new(); locals:List<Local>.new() }
+}
+declare reset_debug(d:ref mut Debug) {
+    if d.scope == 0 { return }
+    d.scope = 0
+    d.locations = collections.Map<int,int>.new()
+    d.locals.clear()
+}
+declare finish_debug(d:ref mut Debug) {
+    if d.builder == 0 { return }
+    unsafe {
+        LLVMDIBuilderFinalize(d.builder)
+        LLVMDisposeDIBuilder(d.builder)
+    }
+    d.builder = 0
+}
+declare length(text:ref string):int {
+    const raw = bytes.from_utf8(ref text)
+    return raw.len()
+}
+pub declare debug_file(h:ref mut Unit, file:ref string, source:ref string):int {
+    const raw = bytes.from_utf8(ref source)
+    var lines = List<int>.new()
+    lines.push(0)
+    for i in 0..raw.len() {
+        if raw.get(i) == 10 { lines.push(i + 1) }
+    }
+    unsafe {
+        if h.debug.builder == 0 { h.debug.builder = LLVMCreateDIBuilder(h.raw) }
+        const b = h.debug.builder
+        const path = copy(ref file)
+        const info = LLVMDIBuilderCreateFile(b, path as cstr, length(ref file), c".", 1)
+        bt_heap_free(path)
+        if h.debug.files.len() == 0 {
+            var opt:i32 = 0
+            if h.optimize { opt = 1 }
+            LLVMDIBuilderCreateCompileUnit(b, 1, info, c"Parcel", 6, opt, c"", 0, 0, c"", 0, 1, 0, 0, 0, c"", 0, c"", 0)
+        }
+        h.debug.files.push(File { path:file.clone(); info:info; lines:lines })
+    }
+    return 0
+}
+pub declare debug_function(h:ref mut Unit, file:ref string, name:ref string):int {
+    for i in 0..h.debug.files.len() {
+        const source = h.debug.files.borrow(i)
+        if source.path != file { continue }
+        h.debug.file = i
+        h.debug.name = name.clone()
+        const raw = bytes.from_utf8(ref name)
+        if raw.len() > 2 && raw.get(0) == 77 {
+            var n = 1
+            while n < raw.len() && raw.get(n) >= 48 && raw.get(n) <= 57 { n += 1 }
+            if n > 1 && n < raw.len() && raw.get(n) == 36 {
+                var tail = List<u8>.new()
+                for j in n + 1..raw.len() { tail.push(raw.get(j)) }
+                match bytes.to_utf8(ref tail) {
+                    case Ok(short) { h.debug.name = short }
+                    case Err(_) {}
+                }
+            }
+        }
+        if h.debug.name == "" { h.debug.name = "<closure>" }
+        return 0
+    }
+    return -1
+}
+declare source_row(lines:ref List<int>, start:int):i32 {
+    var lo = 0
+    var hi = lines.len()
+    while lo < hi {
+        const mid = (lo + hi) / 2
+        if lines.get(mid) <= start { lo = mid + 1 }
+        else { hi = mid }
+    }
+    return lo as i32
+}
+pub declare debug_block(h:ref mut Unit, block:int, start:int):int {
+    const source = h.debug.files.borrow(h.debug.file)
+    const row = source_row(ref source.lines, start)
+    const file = source.info
+    unsafe {
+        if h.debug.scope == 0 {
+            const b = h.debug.builder
+            const sig = LLVMDIBuilderCreateSubroutineType(b, file, 0 as usize as ptr<mut int>, 0, 0)
+            const name = copy(ref h.debug.name)
+            var opt:i32 = 0
+            if h.optimize { opt = 1 }
+            h.debug.scope = LLVMDIBuilderCreateFunction(b, file, name as cstr, length(ref h.debug.name), c"", 0, file, row, sig, 0, 1, row, 0, opt)
+            h.debug.row = row
+            bt_heap_free(name)
+        }
+        const loc = LLVMDIBuilderCreateDebugLocation(LLVMGetGlobalContext(), row, 1, h.debug.scope, 0)
+        h.debug.locations.insert(block, loc)
+    }
+    return 0
+}
+declare locate(d:ref Debug, b:int, id:int) {
+    if d.scope == 0 { return }
+    match d.locations.get(ref id) {
+        case Some(loc) { unsafe { LLVMSetCurrentDebugLocation2(b, loc) } }
+        case None {}
+    }
+}
+pub declare debug_local(h:ref mut Unit, name:ref string, kind:ref string, offset:int):int {
+    var encoding:i32 = 5
+    var width = 64
+    if kind == "number" || kind == "f32" { encoding = 4 }
+    else {
+        if kind == "boolean" { encoding = 2; width = 8 }
+        else {
+            if starts(kind.clone(), 117) { encoding = 7 }
+            else {
+                if kind != "int" && kind != "i8" && kind != "i16" && kind != "i32" && kind != "i64" && kind != "isize" { return 0 }
+            }
+        }
+    }
+    if kind == "u8" || kind == "i8" { width = 8 }
+    if kind == "u16" || kind == "i16" { width = 16 }
+    if kind == "u32" || kind == "i32" || kind == "f32" { width = 32 }
+    if kind == "u128" { return 0 }
+    const b = h.debug.builder
+    const source = h.debug.files.borrow(h.debug.file)
+    const label = copy(ref name)
+    const text = copy(ref kind)
+    unsafe {
+        const t = LLVMDIBuilderCreateBasicType(b, text as cstr, length(ref kind), width, encoding, 0)
+        const variable = LLVMDIBuilderCreateAutoVariable(b, h.debug.scope, label as cstr, length(ref name), source.info, h.debug.row, t, 1, 0, 64)
+        h.debug.locals.push(Local { variable:variable; offset:offset })
+        bt_heap_free(label)
+        bt_heap_free(text)
+    }
+    return 0
+}
+declare variables(d:ref Debug, b:int, slot:int) {
+    if d.scope == 0 { return }
+    unsafe {
+        const loc = LLVMDIBuilderCreateDebugLocation(LLVMGetGlobalContext(), d.row, 1, d.scope, 0)
+        const ops = array(2)
+        put(ops, 0, 35) -- DW_OP_plus_uconst
+        for i in 0..d.locals.len() {
+            const item = d.locals.borrow(i)
+            put(ops, 1, item.offset)
+            const expr = LLVMDIBuilderCreateExpression(d.builder, ops, 2)
+            LLVMDIBuilderInsertDeclareRecordAtEnd(d.builder, slot, item.variable, expr, loc, LLVMGetInsertBlock(b))
+        }
+        drop_array(ops)
+    }
+}

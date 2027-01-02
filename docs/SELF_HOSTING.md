@@ -178,6 +178,37 @@ during compilation. On x86-64 GNU/Linux, programs without foreign declarations
 or native linker flags use the standalone entry point and heap. The compiler
 itself still uses the bridge and platform services. Other C libraries and non-Linux argument acquisition remain unverified.
 
+### LLVM bootstrap
+
+Use `nix develop ./nix` from the root on x86-64 Linux. The locked shell
+sets `PARCEL_LLVM_LIB` to the directory containing `libLLVM.so`. Outside
+Nix, set that variable or provide `llvm-config` on PATH. The tested library
+is LLVM 23.1.7.
+
+```sh
+export PARCEL_CC="$(command -v cc)"
+bash tools/bootstrap/cli.sh --llvm --from-rust
+bash tools/bootstrap/cli.sh --llvm
+bash tools/bootstrap/llvm_check.sh
+bash tools/bootstrap/suites.sh target/llvm/parcel
+```
+
+The first command after the export builds a compiler from the Rust seed.
+The second build uses the local LLVM compiler. To start with an existing
+LLVM compiler, set `PARCEL_SEED` to its absolute path and omit `--from-rust`.
+The [build script](../tools/bootstrap/llvm.sh) stages Parcel sources in a
+temporary directory, binding the shared backend module path to the LLVM
+implementation. It checks the compiler's dynamic dependencies and runs
+the MVP before replacing the binary. Keep `BUILD` and `SHA256SUMS` with it.
+
+The compiler requires the shared LLVM library at the configured path.
+Generated programs do not require LLVM. Checked MIR and the native
+instruction generator are shared. The LLVM compiler translates the
+generator's CLIF-style instruction text in Parcel, with no Rust bridge.
+Use `--release` for LLVM O2. The LLVM compiler always builds a full module,
+including when invoked with the default incremental settings. The isolated
+Cranelift audit below and the distribution scripts still use the Rust bridge.
+
 ### Isolated bootstrap
 
 Run from the repository root on x86-64 Linux with unprivileged user

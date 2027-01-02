@@ -1,6 +1,6 @@
 # Parcel Language Specification (v0.1)
 
-Parcel is a statically typed, ahead-of-time compiled, general-purpose language with ownership-based memory management, no garbage collector, and a Cranelift backend. This is a proposed specification. The implementation covers a growing subset of it, and its compiler is self-hosting on x86-64 Linux ([§26](#26-self-hosting)).
+Parcel is a statically typed, ahead-of-time compiled, general-purpose language with ownership-based memory management, no garbage collector, and native code generation. This is a proposed specification. The implementation covers a growing subset of it, and its compiler is self-hosting on x86-64 Linux ([§26](#26-self-hosting)).
 
 ## 1. Identity
 
@@ -12,7 +12,7 @@ See the [name and extension decision](NAME.md).
 | Extension | `.parcel` |
 | Compiler | `parcel`, written in Parcel |
 | Bootstrap language | Rust |
-| Backend | Cranelift |
+| Backend | Cranelift or LLVM |
 | Type system | Static, strong, inferred |
 | Memory | Ownership and borrowing; no GC |
 | Runtime | Minimal |
@@ -1043,12 +1043,14 @@ flowchart TD
     D --> E[MIR: ownership, proofs, drops]
     E --> F[MIR optimization]
     F --> G[Cranelift IR]
-    G --> H[Native object]
+    F --> K[LLVM IR]
+    K --> H[Native object]
+    G --> H
     H --> I[Platform linker]
     I --> J[Native executable]
 ```
 
-Maintain a dedicated MIR rather than lowering directly from AST to Cranelift. Cranelift does not provide Parcel's ownership checker, generics or contract semantics.
+Both backends lower checked MIR. Parcel handles ownership, generics and contracts before target code generation.
 
 ## 22. Dependencies
 
@@ -1155,7 +1157,7 @@ The installed, self-hosted `parcel` provides `new`, `init`, `add`, `remove`, `cl
 
 ### Incremental compilation
 
-Both compilers cache persistent builds beside the executable in `.parcel-cache/`. The Rust seed resolves and parses imports on each invocation. The self-hosted compiler first validates a dependency manifest against the current package mappings, source contents, canonical paths, module folder entries and local candidates that can shadow bundled imports. When the source paths and contents, compiler, target, options, linker environment and executable digest match, the compiler skips semantic checks, code generation and linking. The self-hosted Linux compiler also fingerprints the loaded bridge and runtime sources. After an edit, the compiler checks the full program, reuses unchanged Cranelift functions and rebuilds relocations. Both compilers rebuild debug locations from the current sources even when they reuse machine code. Explicit native library options (`-L` or `-l`) disable reuse.
+The Rust seed and Cranelift CLI cache persistent builds beside the executable in `.parcel-cache/`. The Rust seed resolves and parses imports on each invocation. The self-hosted compiler first validates a dependency manifest against the current package mappings, source contents, canonical paths, module folder entries and local candidates that can shadow bundled imports. When the source paths and contents, compiler, target, options, linker environment and executable digest match, the compiler skips semantic checks, code generation and linking. The self-hosted Linux compiler also fingerprints the loaded bridge and runtime sources. After an edit, the compiler checks the full program, reuses unchanged Cranelift functions and rebuilds relocations. Both compilers rebuild debug locations from the current sources even when they reuse machine code. Explicit native library options (`-L` or `-l`) disable reuse.
 
 Use `-v` or `--verbose` for reuse counts or a fresh build message on stderr. Use `--no-incremental` to bypass the cache, for example after replacing a system linker or library in place. Remove the adjacent cache directory to clear standalone or custom output caches.
 
@@ -1438,6 +1440,24 @@ locals, including on loop jumps. Borrowed slots require no destruction.
 The optional cleanup dump prints a `Projection` row in source order for
 each projected operation.
 
+### Direct LLVM backend
+
+The [LLVM backend](../compiler/llvm/llvm.parcel) targets the x86-64 Linux
+SysV ABI. It consumes the private instruction subset emitted by
+[native lowering](../compiler/codegen/native.parcel). The syntax follows
+CLIF conventions, including numbered blocks and SSA values. This is an
+internal interface. The LLVM build does not load the Cranelift reader,
+verifier or Rust bridge.
+
+Parcel builds LLVM IR using LLVM-C. Block arguments become phi nodes.
+Checked arithmetic uses overflow intrinsics and conditional traps.
+The emitter checks division and conversion bounds before operations
+that would otherwise produce poison. It verifies each module, optionally
+runs LLVM's O2 pipeline and emits a position-independent native object.
+The platform linker and runtime selection are shared with the default CLI.
+LLVM debug builds use DIBuilder for source lines and scalar stack slots.
+The LLVM build does not implement function caching.
+
 ### Native Cranelift bridge
 
 The [C interface](../compiler/backend/bridge/parcel_clif.h) accepts native
@@ -1489,8 +1509,8 @@ The output helper encodes a valid scalar as one to four UTF-8 bytes.
 
 The standalone emitter stores IEEE binary32 and binary64 bit patterns in
 integer slots. Arithmetic and comparisons unpack them into floating-point
-registers. Both compilers convert decimal literals at compile time. The self-hosted
-compiler calls `kc_float_bits` in the Cranelift bridge to parse the magnitude
+registers. Both compilers convert decimal literals at compile time. The LLVM compiler uses `LLVMConstRealOfString` at the target precision. The Cranelift CLI
+calls `kc_float_bits` in the Cranelift bridge to parse the magnitude
 directly at the target precision, using the same Rust conversion as the seed.
 Code generation rejects nonfinite magnitudes and emits the IEEE bits as an
 integer constant. Unary negation preserves negative zero. Both compilers use the same [exact decimal conversion](../std/decimal.parcel)
