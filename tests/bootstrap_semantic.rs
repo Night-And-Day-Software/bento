@@ -490,6 +490,33 @@ fn ownership_cases(exe: &Path, file: &Path) {
             conflict,
         ),
         ("var r = ref x; r = ref p.a; sink(x); see(ref r)", None),
+        ("var r = ref x; r = ref r; see(ref r); sink(x)", None),
+        ("var r = ref x; sink(x); r = identity(ref r)", conflict),
+        ("var r = ref x; sink(x); r = ref r", conflict),
+        (
+            "var r = ref x; r = identity(ref r); sink(x); see(ref r)",
+            conflict,
+        ),
+        (
+            "var r = ref mut x; r = exclusive(ref mut r); see(ref r); sink(x)",
+            None,
+        ),
+        (
+            "var r = ref mut x; sink(x); r = exclusive(ref mut r)",
+            conflict,
+        ),
+        (
+            "var r = ref x; if flag { sink(x) }; r = identity(ref r)",
+            conflict,
+        ),
+        (
+            "var r = ref x; while flag { r = identity(ref r); x = \"b\" }",
+            conflict,
+        ),
+        (
+            "var r = ref x; while flag { r = identity(ref r); see(ref r) }; sink(x)",
+            None,
+        ),
         (
             "var r = ref mut x; const c = ref mut r; r = ref mut p.a; r = \"new\"; see(ref c)",
             None,

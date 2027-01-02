@@ -1,4 +1,6 @@
+@bake(documentation)
 @bake(formatter)
+@bake(tooling)
 @bake("../linker/linker.parcel")
 @bake("../semantic/modules.parcel")
 @bake("../project/commands.parcel")
@@ -26,8 +28,9 @@ declare arguments():Result<List<string>,string> {
 
 
 declare temporary(command:ref string, forwarded:ref List<string>, source:ref string, flags:ref List<string>, packages:ref List<modules.Package>, optimize:boolean, debug:boolean, binary:ref string):Result<int,string> {
-    if command == "run" {
+    if command == "run" || command == "bench" {
         linker.build_package(ref source, ref binary, ref flags, ref packages, optimize, 0, debug)?
+        if command == "bench" { return tooling.bench(ref binary, forwarded.get(0)) }
         return process.run(ref binary, ref forwarded)
     }
     const program = linker.checked(ref source, ref packages)?
@@ -67,6 +70,7 @@ declare temporary(command:ref string, forwarded:ref List<string>, source:ref str
 
 -- Run one command over one source file. `output` may be empty.
 declare execute(command:ref string, forwarded:ref List<string>, source:ref string, output:ref string, flags:ref List<string>, packages:ref List<modules.Package>, optimize:boolean, cache:int, debug:boolean):Result<int,string> {
+    if command == "emit" { return tooling.emit(ref source, ref packages, forwarded.get(0), optimize) }
     if command == "check" { linker.checked(ref source, ref packages)?; return Ok(0) }
     if command == "build" {
         var target = output.clone()
@@ -203,6 +207,9 @@ declare format_sources(args:ref List<string>):Result<int,string> {
 declare usage() {
     io.println("Usage: parcel <check|build|run|test> [source.parcel] [--release] [-g|--debug] [-v] [--no-incremental] [-o output] [-L directory] [-l library]")
     io.println("       parcel run [source.parcel] -- [program arguments...]")
+    io.println("       parcel doc [source.parcel] [-o api.html]")
+    io.println("       parcel emit [source.parcel] [--kind ast|hir|mir|clif]")
+    io.println("       parcel bench [source.parcel] [--iterations count] [--release]")
     io.println("       parcel fmt [source.parcel] [--check]")
     io.println("       parcel new <path> [--lib] [--entry file.parcel]")
     io.println("       parcel init [--lib] [--entry file.parcel]")
@@ -246,7 +253,7 @@ declare cli():Result<int,string> {
         commands.clean()?
         return Ok(0)
     }
-    if command != "check" && command != "build" && command != "run" && command != "test" { return Err("unknown command {command}") }
+    if command != "check" && command != "build" && command != "run" && command != "test" && command != "doc" && command != "emit" && command != "bench" { return Err("unknown command {command}") }
     var source = ""
     var output = ""
     var flags = List<string>.new()
@@ -260,12 +267,26 @@ declare cli():Result<int,string> {
             continue
         }
         const value = value_after(ref args, i)?
-        if option == "-o" && command == "build" && output == "" { output = value }
-        else {
-            if option != "-L" && option != "-l" { return Err("unexpected option {option}") }
-            flags.push("{option}{value}")
-        }
+        if option == "-o" && (command == "build" || command == "doc") && output == "" { output = value; i += 2; continue }
+        if command == "emit" && option == "--kind" && forwarded.len() == 0 { forwarded.push(value); i += 2; continue }
+        if command == "bench" && option == "--iterations" && forwarded.len() == 0 { forwarded.push(value); i += 2; continue }
+        if command == "doc" || command == "emit" || (option != "-L" && option != "-l") { return Err("unexpected option {option}") }
+        flags.push("{option}{value}")
         i += 2
+    }
+    if command == "doc" {
+        if source == "" {
+            const base = commands.root()?
+            const unchanged = ""
+            const project = resolve.resolve(ref base, ref unchanged, false)?
+            source = project.entry.clone()
+        }
+        return documentation.document(ref source, ref output)
+    }
+    if command == "emit" && forwarded.len() == 0 { forwarded.push("mir") }
+    if command == "bench" {
+        if forwarded.len() == 0 { forwarded.push("10") }
+        tooling.count(forwarded.get(0))?
     }
     if source == "" { return package_command(ref command, ref forwarded, ref output, ref flags, release, cache, debug) }
     var packages = List<modules.Package>.new()

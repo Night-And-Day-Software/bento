@@ -3,6 +3,7 @@ set -euo pipefail
 ulimit -c 0
 compiler=${1:-target/bootstrap/parcel}
 compiler=$(realpath "$compiler")
+bash tools/bootstrap/tooling.sh "$compiler"
 bash tools/bootstrap/formatter.sh "$compiler"
 bash tools/bootstrap/diagnostics.sh "$compiler"
 bash tools/bootstrap/incremental.sh "$compiler"

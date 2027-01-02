@@ -20,3 +20,15 @@ declare test "shared child reads the old target after rebinding" {
     assert_eq(child, 1)
     assert_eq(y, 12)
 }
+
+declare retain(value:ref mut int):ref mut int { return ref mut value }
+
+declare test "reborrowing a binding into itself preserves its target" {
+    var x = 1
+    var r = ref mut x
+    r = ref mut r
+    r += 2
+    r = retain(ref mut r)
+    r += 4
+    assert_eq(x, 7)
+}

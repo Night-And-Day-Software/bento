@@ -2304,10 +2304,12 @@ declare emit_functions(debug:boolean, h:ref mut clif.Unit, m:ref semantic.Module
 pub declare emit(m:ref semantic.Module, graph:ref List<mir.Op>, path:string, optimize:boolean, inputs:ref List<modules.Input>):Result<boolean,string> {
     var h = clif.create(optimize)
     if h.raw < 0 { return Err(clif.error()) }
+    h.inspect = path == ""
     match populate(ref m, ref graph, ref mut h, ref inputs) {
         case Err(e) { clif.release(ref mut h); return Err(e) }
         case Ok(_) {}
     }
+    if h.inspect { clif.release(ref mut h); return Ok(true) }
     if clif.emit(ref mut h, path) < 0 { return Err(clif.error()) }
     return Ok(true)
 }

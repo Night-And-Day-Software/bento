@@ -121,6 +121,7 @@ int64_t bt_host_run(const char *path, const char **argv) {
 #include <time.h>
 #include <unistd.h>
 #include <sys/wait.h>
+#include <fcntl.h>
 
 int32_t bt_host_pid(void) { return getpid(); }
 int32_t bt_host_parent(void) { return getppid(); }
@@ -136,9 +137,14 @@ int32_t bt_host_sleep(int64_t ms) {
     return nanosleep(&duration, NULL);
 }
 
-int64_t bt_host_run(const char *path, char **argv) {
+static int64_t run_child(const char *path, char **argv, int quiet) {
     pid_t pid = fork();
     if (!pid) {
+        if (quiet) {
+            int fd = open("/dev/null", O_WRONLY);
+            if (fd < 0 || dup2(fd, STDOUT_FILENO) < 0) _exit(127);
+            if (fd != STDOUT_FILENO) close(fd);
+        }
         execv(path, argv);
         _exit(127);
     }
@@ -148,6 +154,20 @@ int64_t bt_host_run(const char *path, char **argv) {
         if (errno != EINTR) return -1;
     }
     return WIFEXITED(status) ? WEXITSTATUS(status) : -1;
+}
+
+int64_t bt_host_run(const char *path, char **argv) {
+    return run_child(path, argv, 0);
+}
+
+int64_t bt_host_bench(const char *path) {
+    char *argv[] = {(char *)path, NULL};
+    struct timespec start, end;
+    if (clock_gettime(CLOCK_MONOTONIC, &start)) return -1;
+    int64_t status = run_child(path, argv, 1);
+    if (status < 0 || clock_gettime(CLOCK_MONOTONIC, &end)) return -1;
+    if (status) return -1 - status;
+    return (end.tv_sec - start.tv_sec) * INT64_C(1000000000) + end.tv_nsec - start.tv_nsec;
 }
 #endif
 

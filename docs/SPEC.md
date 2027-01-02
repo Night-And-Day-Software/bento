@@ -356,7 +356,7 @@ declare update() {
 }
 ```
 
-A reference-valued right-hand side rebinds a mutable binding of the same mode and type. An owned right-hand side writes through an exclusive reference. Rebinding leaves existing child borrows attached to the original target. Branches and loops retain every possible target until last use. See [runtime rebinding](../examples/ownership_rebind.parcel).
+A reference-valued right-hand side rebinds a mutable binding of the same mode and type. An owned right-hand side writes through an exclusive reference. The old loan stays live through any uses in the replacement expression. For example, `r = ref r` preserves the original target and requires it to be live when evaluating the right-hand side. Rebinding leaves existing child borrows attached to the original target. Branches and loops retain every possible target until last use. See [runtime rebinding](../examples/ownership_rebind.parcel).
 
 ## 10. Types and methods
 
@@ -1151,13 +1151,13 @@ Use `parcel add mathkit --path ../mathkit` for a local dependency. The saved pat
 
 For `parcel add http --version 1.0`, set `PARCEL_REGISTRY` to a local directory containing unpacked packages such as `http/1.2.0/package.parcel`. Version strings use Cargo-style SemVer requirements. Each dependency keeps its compatible locked version or initially selects the highest matching version. A missing pinned version is an error. Local paths track live sources. No network registry, publishing or content verification is defined.
 
-The installed, self-hosted `parcel` provides `new`, `init`, `add`, `remove`, `clean`, `fmt`, `check`, `build`, `run` and `test`, with `--release`, `-g`, `-o`, `-L` and `-l`. It locates its standard library through `PARCEL_STDLIB`, which the installer's launcher sets.
+The installed, self-hosted `parcel` provides `new`, `init`, `add`, `remove`, `clean`, `fmt`, `check`, `build`, `run`, `test`, `doc`, `emit` and `bench`, with `--release`, `-g`, `-o`, `-L` and `-l`. It locates its standard library through `PARCEL_STDLIB`, which the installer's launcher sets.
 
 `parcel fmt [source.parcel] [--check]` normalizes brace indentation, selected operator and delimiter spacing, and trailing whitespace. It preserves line breaks between statements, comments and string contents. Package mode visits the entry and sources under `src/` and `tests/` without updating the lockfile. Check mode reports differences without writing and exits unsuccessfully if any file needs formatting. Both compilers parse the source before formatting and verify changed output before writing.
 
 ### Incremental compilation
 
-The Rust seed and Cranelift CLI cache persistent builds beside the executable in `.parcel-cache/`. The Rust seed resolves and parses imports on each invocation. The self-hosted compiler first validates a dependency manifest against the current package mappings, source contents, canonical paths, module folder entries and local candidates that can shadow bundled imports. When the source paths and contents, compiler, target, options, linker environment and executable digest match, the compiler skips semantic checks, code generation and linking. The self-hosted Linux compiler also fingerprints the loaded bridge and runtime sources. After an edit, the compiler checks the full program, reuses unchanged Cranelift functions and rebuilds relocations. Both compilers rebuild debug locations from the current sources even when they reuse machine code. Explicit native library options (`-L` or `-l`) disable reuse.
+All three compilers cache persistent builds beside the executable in `.parcel-cache/`. The Rust seed resolves and parses imports on each invocation. The self-hosted compiler first validates a dependency manifest against the current package mappings, source contents, canonical paths, module folder entries and local candidates that can shadow bundled imports. When the source paths and contents, compiler, target, options, linker environment and executable digest match, the compiler skips semantic checks, code generation and linking. Self-hosted builds also track runtime sources and the loaded backend library. After an edit, both backends check the full program. Cranelift reuses unchanged functions and rebuilds relocations. LLVM partitions unoptimized builds into up to 16 objects and caches each by its bitcode, including debug metadata. A change in one partition can invalidate all functions in that partition. Optimized LLVM builds cache a single object to preserve whole-module optimization. Use `parcel clean` to remove package caches. Explicit native library options (`-L` or `-l`) disable reuse.
 
 Use `-v` or `--verbose` for reuse counts or a fresh build message on stderr. Use `--no-incremental` to bypass the cache, for example after replacing a system linker or library in place. Remove the adjacent cache directory to clear standalone or custom output caches.
 
@@ -1167,12 +1167,12 @@ In the dev profile, both compilers emit DWARF 4 function names and source lines 
 
 For example, from the repository root, run `parcel build -g examples/mvp.parcel -o mvp`, then `gdb ./mvp`. In GDB, use `break mvp.parcel:3`, `run`, `bt` and `continue` to stop in `add`, inspect the call stack and finish with output `35`.
 
-### Rust seed tooling
+### Documentation, inspection and benchmarking
 
-These seed-only tools accept a source path or use the nearest package.
+These tools accept a source path or use the nearest package.
 
 - `parcel doc [source.parcel] [-o api.html]` writes HTML beside the source by default. It lists exported declarations, their public methods and the entry point. Place `---` comment lines immediately above a declaration to document it. Package mode documents the entry file.
-- `parcel emit [source.parcel] --kind ast|hir|mir|clif` prints the loaded syntax tree, resolved functions, checked MIR (default), or verified Cranelift IR before machine code generation. These diagnostic formats are unstable.
+- `parcel emit [source.parcel] --kind ast|hir|mir|clif` prints the loaded syntax tree, resolved functions, checked MIR (default), or verified Cranelift IR before machine code generation. The LLVM build shows the shared CLIF-style input to its translator. Only the Cranelift builds run the Cranelift verifier. These diagnostic formats are unstable.
 - `parcel bench [source.parcel] --release --iterations 10` builds once and times ten independent program runs by default. It reports mean and minimum elapsed milliseconds including process startup. It discards stdout, inherits stderr and stops on a failed run. Each run repeats any program side effects.
 
 | Command | Purpose | Self-hosted |
@@ -1186,10 +1186,10 @@ These seed-only tools accept a source path or use the nearest package.
 | parcel add | Add dependency | yes |
 | parcel remove | Remove dependency | yes |
 | parcel clean | Remove artifacts | yes |
-| parcel bench | Run benchmarks | seed only |
+| parcel bench | Run benchmarks | yes |
 | parcel fmt | Format | yes |
-| parcel doc | Generate documentation | seed only |
-| parcel emit | Inspect IR | seed only |
+| parcel doc | Generate documentation | yes |
+| parcel emit | Inspect IR | yes |
 
 ## 25. Roadmap
 
@@ -1456,7 +1456,7 @@ that would otherwise produce poison. It verifies each module, optionally
 runs LLVM's O2 pipeline and emits a position-independent native object.
 The platform linker and runtime selection are shared with the default CLI.
 LLVM debug builds use DIBuilder for source lines and scalar stack slots.
-The LLVM build does not implement function caching.
+LLVM reuses [cached objects](#incremental-compilation) across builds.
 
 ### Native Cranelift bridge
 
@@ -1466,7 +1466,7 @@ blocks, block parameters, instructions and edges. For generated bodies,
 `kc_define_native` accepts space-prefixed `fnN` and `gvN` operands with
 module indices and no import declarations. The bridge assigns dense local
 indices in first-use order and retains module indices in external names for
-relocation. `kc_define` continues to accept complete CLIF. The bridge uses the
+relocation. `kc_inspect` verifies and prints each expanded body without emitting machine code. `kc_define` continues to accept complete CLIF. The bridge uses the
 Cranelift 0.121.2 reader and verifier, the host calling convention, PIC
 and optional speed optimization. It has no dependency on the Rust Parcel
 compiler. CLIF syntax is version-specific.

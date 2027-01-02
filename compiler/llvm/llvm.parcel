@@ -109,6 +109,7 @@ declare drop_array(p:ptr<mut int>) { unsafe { bt_heap_free(p as ptr<mut u8>) } }
 declare put(p:ptr<mut int>, i:int, value:int) { unsafe { *ptr_offset(p, i as usize) = value } }
 declare at(p:ptr<mut int>, i:int):int { unsafe { return *ptr_offset(p, i as usize) } }
 pub struct Unit {
+    pub inspect:boolean
     pub raw:int
     pub optimize:boolean
     pub functions:List<int>
@@ -131,7 +132,7 @@ pub declare create(optimize:boolean):Unit {
         const data = bytes.from_utf8(ref asm_text)
         LLVMSetModuleInlineAsm2(m, raw as cstr, data.len())
         bt_heap_free(raw)
-        return Unit { raw:m; optimize:optimize; functions:List<int>.new(); globals:List<int>.new(); debug:new_debug() }
+        return Unit { inspect:false; raw:m; optimize:optimize; functions:List<int>.new(); globals:List<int>.new(); debug:new_debug() }
     }
 }
 pub declare release(h:ref mut Unit):int {
@@ -182,7 +183,8 @@ declare object(h:ref Unit, path:ref string, message:ptr<mut int>):int {
             }
         }
         const name = copy(ref path)
-        const status = LLVMTargetMachineEmitToFile(machine, m, name as cstr, 1, message)
+        var status = llvm_cache_emit(machine, m, name as cstr, level)
+        if status == 1 { status = LLVMTargetMachineEmitToFile(machine, m, name as cstr, 1, message) as int }
         bt_heap_free(name)
         LLVMDisposeTargetMachine(machine)
         if status != 0 { return -1 }
@@ -721,6 +723,7 @@ declare line(h:ref mut Unit, body:ref mut Function, t:ref List<string>) {
 }
 
 pub declare define_native(h:ref mut Unit, id:int, source:string):int {
+    if h.inspect { io.println(source.clone()) }
     const f = h.functions.get(id)
     var b = 0
     unsafe { if h.debug.scope != 0 { LLVMSetSubprogram(f, h.debug.scope) } }
@@ -751,16 +754,52 @@ pub declare define_native(h:ref mut Unit, id:int, source:string):int {
 }
 pub declare define(h:ref mut Unit, id:int, source:string):int { return define_native(ref mut h, id, source) }
 
--- This backend emits whole modules. It never reads or publishes a
--- Cranelift function cache. Requests for metadata are reported explicitly.
-pub declare cache_start(output:ref string, optimize:boolean, verbose:boolean):boolean {
-    if verbose { io.println("LLVM whole-module build (no incremental cache)") }
-    return false
+extern "C" {
+    declare llvm_cache_start(output:cstr, optimize:i32, verbose:i32):int
+    declare llvm_cache_input(data:cstr)
+    declare llvm_cache_watch(key:cstr, data:cstr, size:usize)
+    declare llvm_cache_fresh():int
+    declare llvm_cache_save(binary:cstr)
+    declare llvm_cache_objects():int
+    declare llvm_cache_emit(machine:int, module:int, path:cstr, level:i32):int
 }
-pub declare cache_input(text:ref string) { panic("inactive LLVM cache") }
-pub declare cache_watch(key:ref string, value:ref string) {}
-pub declare cache_fresh():boolean { return false }
-pub declare cache_save(binary:ref string) {}
+
+pub declare object_count():int { unsafe { return llvm_cache_objects() } }
+
+pub declare cache_start(output:ref string, optimize:boolean, verbose:boolean):boolean {
+    var level:i32 = 0
+    var report:i32 = 0
+    if optimize { level = 1 }
+    if verbose { report = 1 }
+    const p = copy(ref output)
+    unsafe {
+        const active = llvm_cache_start(p as cstr, level, report)
+        bt_heap_free(p)
+        return active == 1
+    }
+}
+
+pub declare cache_input(text:ref string) {
+    const p = copy(ref text)
+    unsafe { llvm_cache_input(p as cstr); bt_heap_free(p) }
+}
+
+pub declare cache_watch(key:ref string, value:ref string) {
+    const name = copy(ref key)
+    const p = copy(ref value)
+    unsafe {
+        llvm_cache_watch(name as cstr, p as cstr, length(ref value) as usize)
+        bt_heap_free(name)
+        bt_heap_free(p)
+    }
+}
+
+pub declare cache_fresh():boolean { unsafe { return llvm_cache_fresh() == 1 } }
+
+pub declare cache_save(binary:ref string) {
+    const p = copy(ref binary)
+    unsafe { llvm_cache_save(p as cstr); bt_heap_free(p) }
+}
 
 -- Keep source offsets and local slots in Parcel until the LLVM function
 -- exists. DIBuilder owns the metadata and is finalized before verification.

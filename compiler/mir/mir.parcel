@@ -529,9 +529,12 @@ declare stmt(m:ref semantic.Module, g:ref mut List<Op>, i:int, next:int, stop:in
     if k == "Assign" && m.modes.get(b) != "" && m.modes.get(a) != "" {
         write = "Rebind"
     }
+    -- A rebind may read the old loan while evaluating the replacement.
+    -- Stage the result on the assignment until Rebind installs its address.
+    var destination = holder
+    if write == "Rebind" && base == a { destination = i }
     at = place(ref m, ref mut g, a, write, i, next)
-    at = expr(ref m, ref mut g, b, "Take", holder, at)
-    if holder >= 0 && m.modes.get(b) != "" && base == a { at = emit(ref mut g, "Reset", holder, at, -1) }
+    at = expr(ref m, ref mut g, b, "Take", destination, at)
     if k != "Assign" { return place(ref m, ref mut g, a, "Read", -1, at) }
     return indices(ref m, ref mut g, a, at)
 }

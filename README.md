@@ -74,10 +74,11 @@ bash tools/bootstrap/llvm_check.sh
 ```
 
 The [LLVM compiler](compiler/llvm/llvm.parcel) calls LLVM directly through
-Parcel's C FFI. The first build uses the Rust seed. Subsequent builds use
+Parcel's C FFI. For a first build, use the Rust seed by default or run
+`bash tools/bootstrap/cli.sh --llvm --from-release` to start from a pinned
+Parcel binary. Subsequent builds use
 `target/llvm/parcel` without Cargo, Rust or the Cranelift bridge. This build
-supports `-g` and `--release` and recompiles whole modules. The default
-Cranelift build retains its incremental cache. See the
+supports `-g`, `--release` and [incremental builds](docs/SPEC.md#incremental-compilation). See the
 [LLVM bootstrap instructions](docs/SELF_HOSTING.md#llvm-bootstrap).
 
 ## Quickstart
@@ -114,6 +115,9 @@ uses the nearest package when the file is omitted.
 | `parcel build hello.parcel -o hello` | Write a native executable named `hello`. |
 | `parcel run hello.parcel` | Compile and execute the program. |
 | `parcel test examples/tests.parcel` | Run each `declare test` in the file in a separate process. |
+| `parcel doc examples/counter.parcel -o api.html` | Generate HTML for public declarations and methods. |
+| `parcel emit examples/mvp.parcel --kind mir` | Inspect checked ownership operations and control flow. |
+| `parcel bench examples/mvp.parcel --release --iterations 10` | Build once and report mean and minimum time across ten runs. |
 | `parcel fmt hello.parcel --check` | Check formatting. Omit `--check` to rewrite the file. |
 | `parcel new hello` or `parcel init` | Create a package in a new directory or the current one. |
 | `parcel add mathkit --path ../mathkit` or `parcel remove mathkit` | Edit [package dependencies](docs/GUIDE.md#packages). |

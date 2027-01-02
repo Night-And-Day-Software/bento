@@ -3,7 +3,7 @@
 set -euo pipefail
 cd "$(dirname "$0")/../.."
 if [[ ${1:-} == --llvm ]]; then shift; exec bash tools/bootstrap/llvm.sh "$@"; fi
-if [[ ${1:-} == --from-release ]]; then exec bash tools/bootstrap/from-release.sh; fi
+if [[ ${1:-} == --from-release ]]; then shift; exec bash tools/bootstrap/from-release.sh "$@"; fi
 dest=target/bootstrap
 mkdir -p "$dest"
 work=$(mktemp -d "$dest/.build.XXXXXX")

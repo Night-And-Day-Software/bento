@@ -119,6 +119,19 @@ declare borrowed(m:ref semantic.Module, g:ref List<mir.Op>, origin:ref mir.Op, l
         var bad = state.conflict
         if op.kind == "Reset" && op.site == h { continue }
         if op.kind == "Dead" && op.root == h { continue }
+        if op.kind == "Rebind" && op.path.len() == 0 {
+            -- The previous value dies here, after every RHS use. A reborrow
+            -- of this binding preserves the owner's loan, but the binding
+            -- itself must not become its own child.
+            if h == op.root { continue }
+            if h == op.holder {
+                if bad >= 0 { return Some(related(ref m, bad, origin.site, "E0502", "conflicting borrow")) }
+                if seed >= 0 || origin.root != op.root {
+                    queue.push(State { pc:op.next; holder:op.root; conflict:-1; path:state.path.clone(); site:state.site })
+                }
+                continue
+            }
+        }
         -- A payload follows only the arm selected by its variant tag.
         if op.kind == "Case" && lifetime.inside(ref m, h, op.site) {
             const label = m.nodes.borrow(op.site)

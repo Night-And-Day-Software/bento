@@ -23,6 +23,7 @@ grep -Fx "version=$(parcel --version)" "$PARCEL_PREFIX/lib/parcel/current/lib/BU
 grep -Fx "revision=$(cat "$PARCEL_PREFIX/lib/parcel/current/REVISION")" "$PARCEL_PREFIX/lib/parcel/current/lib/BUILD"
 cp "$workspace/examples/mvp.parcel" .
 bash "$workspace/tools/bootstrap/formatter.sh" "$(command -v parcel)"
+bash "$workspace/tools/bootstrap/tooling.sh" "$(command -v parcel)"
 parcel check mvp.parcel
 bash "$workspace/tools/bootstrap/diagnostics.sh" "$(command -v parcel)"
 bash "$workspace/tools/bootstrap/incremental.sh" "$(command -v parcel)"

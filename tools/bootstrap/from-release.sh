@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Compile with the pinned Parcel executable and link against the current bridge.
+# Compile with the pinned Parcel executable and the requested backend.
 set -euo pipefail
 cd "$(dirname "$0")/../.."
 if [[ $(uname -sm) != "Linux x86_64" ]]; then
@@ -21,4 +21,15 @@ fi
 tar -xzf "$work/seed.tar.gz" -C "$work"
 lib="$work/$name/lib"
 patchelf --set-rpath '$ORIGIN' "$lib/parcel"
-PARCEL_SEED="$lib/parcel" PARCEL_SEED_REVISION="$tag" bash tools/bootstrap/cli.sh
+if [[ ${1:-} == --llvm ]]; then
+    # This release predates the private allocator. Only the intermediate
+    # compiler uses libc allocation and a compatibility copy of std.
+    mkdir "$work/std"
+    cp std/*.parcel "$work/std/"
+    sed -i -E 's/bt_heap_(malloc|realloc|free)\(/\1(/g' "$work/std/"*.parcel
+    printf '#define BT_LEGACY_SEED\n#include "%s/std/runtime/host.c"\n' "$PWD" >"$work/legacy.c"
+    PARCEL_SEED="$lib/parcel" bash tools/bootstrap/llvm.sh --legacy-stage "$work"
+    PARCEL_SEED="$work/parcel" bash tools/bootstrap/llvm.sh
+else
+    PARCEL_SEED="$lib/parcel" PARCEL_SEED_REVISION="$tag" bash tools/bootstrap/cli.sh
+fi

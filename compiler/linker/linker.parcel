@@ -22,7 +22,8 @@ declare link(object:string, binary:string, flags:ref List<string>, network:boole
     const cc = setting("PARCEL_CC", "/usr/bin/cc")
     const runtime = setting("PARCEL_RUNTIME", "std/runtime/host.c")
     var args = List<string>.new()
-    args.push(object)
+    args.push(object.clone())
+    for i in 1..clif.object_count() { args.push("{object}.{i}") }
     args.push("-ffunction-sections")
     args.push("-Wl,--gc-sections")
     if native_entry {
@@ -138,12 +139,17 @@ pub declare compile(input:Verified, output:ref string, flags:ref List<string>, t
     -- Test builds keep every verified body. Production may omit test entries.
     if removed { graph = mir.lower(ref m) }
     mir.cleanup(ref m, ref mut graph)
+    if output == "" { return native.emit(ref m, ref graph, "", optimize, ref input.inputs) }
     const pid = process.id()
     const dir = "{output}.tmp-{pid}"
     fs.create_dir(ref dir)?
     const object = "{dir}/program.o"
     const binary = "{dir}/program"
     const outcome = generate(ref m, ref graph, ref object, ref binary, ref output, ref flags, optimize, ref input.inputs)
+    for i in 1..clif.object_count() {
+        const part = "{object}.{i}"
+        if fs.exists(ref part) { fs.remove_file(ref part)? }
+    }
     if fs.exists(ref object) { fs.remove_file(ref object)? }
     if fs.exists(ref binary) { fs.remove_file(ref binary)? }
     fs.remove_dir(ref dir)?

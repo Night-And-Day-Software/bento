@@ -6,6 +6,7 @@ cd "$(dirname "$0")/../.."
 compiler=$(realpath "${1:-target/llvm/parcel}")
 PARCEL_CC=$(command -v "${PARCEL_CC:-cc}")
 export PARCEL_CC
+bash tools/bootstrap/tooling.sh "$compiler"
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
 
@@ -25,6 +26,26 @@ grep -q 'DW_OP_fbreg' "$work/info"
 readelf -d "$work/mvp" >"$work/deps"
 if grep -q NEEDED "$work/deps"; then exit 1; fi
 printf '35\n' | cmp - <(env -i "$work/mvp")
+
+# Moving a body must refresh DWARF without discarding unrelated objects.
+cp examples/mvp.parcel "$work/moved.parcel"
+"$compiler" build -g "$work/moved.parcel" -o "$work/moved"
+sed -i '1i -- shifted' "$work/moved.parcel"
+"$compiler" build -g -v "$work/moved.parcel" -o "$work/moved" 2>"$work/stats"
+grep -E '^compiled [1-9][0-9]*, reused [1-9]' "$work/stats"
+readelf --debug-dump=decodedline "$work/moved" >"$work/lines"
+grep -Eq 'moved.parcel +4 ' "$work/lines"
+printf '35\n' | cmp - <("$work/moved")
+
+# A damaged object is a miss, even if its expected input digest is unchanged.
+for object in "$work"/.parcel-cache/llvm-*.obj; do printf broken >"$object"; done
+rm "$work/moved"
+"$compiler" build -g -v "$work/moved.parcel" -o "$work/moved" 2>"$work/stats"
+grep -E '^compiled [1-9][0-9]*, reused 0$' "$work/stats"
+printf '35\n' | cmp - <("$work/moved")
+"$compiler" build --release "$work/moved.parcel" -o "$work/moved"
+"$compiler" build --release -v "$work/moved.parcel" -o "$work/moved" 2>"$work/stats"
+grep '^fresh ' "$work/stats"
 
 cat >"$work/round.parcel" <<'SOURCE'
 @bake(std.io)
@@ -50,5 +71,6 @@ if subprocess.run([sys.argv[1]]).returncode >= 0:
     raise SystemExit("missing native trap")
 PY
 done
+bash tools/bootstrap/incremental.sh "$compiler"
 bash tools/bootstrap/native_files.sh "$compiler"
 echo 'LLVM linking, debug, rounding, traps and filesystem checks passed'

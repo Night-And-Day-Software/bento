@@ -1033,3 +1033,23 @@ and program argument forwarding. The self-hosted CLI accepts UTF-8 arguments.
   diagnostics. It checks E0382 and the first invalid access's exact byte range.
   The Rust seed retains its stderr binding-name check. All three compilers
   matched 522 native traces and rejected 207 invalid sequences.
+
+## Self-hosted tools, reference assignment and incremental LLVM builds
+
+- Implemented `doc`, `emit` and `bench` in the Parcel CLI for explicit files
+  and package entries. Added [command checks](../tools/bootstrap/tooling.sh)
+  for HTML escaping, visibility, stage diagnostics and benchmark failures.
+  The Cranelift bridge prints verified functions before code generation.
+  The LLVM compiler prints the shared instruction text it translates.
+- Preserved the old loan until the right-hand side of a reference assignment
+  finishes. The Rust seed already enforced this. Added nine comparison cases
+  covering reborrows, moves, joins and loops, plus a native mutation test.
+- Added [LLVM caching](../compiler/llvm/cache.cpp) for fresh executables and
+  partitioned dev objects. Release builds retain whole-module optimization.
+  The compiler build now needs matching LLVM headers and a C++17 compiler.
+- Added a [release bootstrap](SELF_HOSTING.md#llvm-bootstrap) for LLVM on
+  x86-64 Linux. The pinned release includes its own Cranelift bridge. Keep the
+  Rust seed for independent source builds and Cranelift for the existing
+  distribution, backend comparisons and reproducibility checks.
+- Bootstrap lint and all 152 Cargo workspace tests passed. Native rebuilds,
+  release bootstrap and backend checks are in progress.

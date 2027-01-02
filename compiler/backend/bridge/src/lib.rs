@@ -322,16 +322,23 @@ pub unsafe extern "C" fn kc_declare(
 /// The source must be a readable NUL-terminated CLIF string.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn kc_define(h: i64, index: i64, src: *const c_char) -> i64 {
-    unsafe { define(h, index, src, false) }
+    unsafe { define(h, index, src, false, false) }
 }
 /// # Safety
 /// The source must be a readable NUL-terminated generated body with module IDs.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn kc_define_native(h: i64, index: i64, src: *const c_char) -> i64 {
-    unsafe { define(h, index, src, true) }
+    unsafe { define(h, index, src, true, false) }
 }
 
-unsafe fn define(h: i64, index: i64, src: *const c_char, native: bool) -> i64 {
+/// # Safety
+/// The source must be a readable NUL-terminated generated body with module IDs.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn kc_inspect(h: i64, index: i64, src: *const c_char) -> i64 {
+    unsafe { define(h, index, src, true, true) }
+}
+
+unsafe fn define(h: i64, index: i64, src: *const c_char, native: bool, inspect: bool) -> i64 {
     invoke(|s| {
         let build = &mut s.build;
         let u = s
@@ -369,6 +376,12 @@ unsafe fn define(h: i64, index: i64, src: *const c_char, native: bool) -> i64 {
         u.locations.annotate(&mut ctx.func);
         cranelift_codegen::verify_function(&ctx.func, u.module.isa())
             .map_err(|e| anyhow!("{e}"))?;
+        if inspect {
+            use std::io::Write;
+            writeln!(std::io::stdout().lock(), "{}", ctx.func.display())?;
+            u.functions[index as usize].1 = true;
+            return Ok(0);
+        }
         if let Some(build) = build {
             let cache = &mut build.functions;
             let (_, hit) = ctx

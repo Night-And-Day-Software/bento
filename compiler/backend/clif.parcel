@@ -6,6 +6,7 @@ extern "C" {
     declare kc_cache_watch(key:cstr, data:cstr, size:usize):int
     declare kc_cache_fresh():int
     declare kc_cache_save(binary:cstr):int
+    declare kc_inspect(handle:int, id:int, source:cstr):int
     declare kc_new(optimize:i32):int
     declare kc_error():cstr
     declare kc_free(handle:int):int
@@ -47,11 +48,11 @@ pub declare error():string {
         case Err(_) { return "backend error" }
     }
 }
-pub struct Unit { pub raw:int }
+pub struct Unit { pub inspect:boolean; pub raw:int }
 pub declare create(optimize:boolean):Unit {
     var level:i32 = 0
     if optimize { level = 1 }
-    unsafe { return Unit { raw:kc_new(level) } }
+    unsafe { return Unit { inspect:false; raw:kc_new(level) } }
 }
 pub declare release(h:ref mut Unit):int { unsafe { return kc_free(h.raw) } }
 -- Mode 0 defines a function, 1 imports a symbol and 2 supplies the output primitive.
@@ -68,7 +69,9 @@ pub declare symbol(h:ref mut Unit, name:string, signature:string, imported:i32):
 pub declare define_native(h:ref mut Unit, id:int, source:string):int {
     const p = copy(ref source)
     unsafe {
-        const status = kc_define_native(h.raw, id, p as cstr)
+        var status = 0
+        if h.inspect { status = kc_inspect(h.raw, id, p as cstr) }
+        else { status = kc_define_native(h.raw, id, p as cstr) }
         bt_heap_free(p)
         return status
     }
@@ -109,6 +112,8 @@ pub declare emit(h:ref mut Unit, path:string):int {
         return status
     }
 }
+
+pub declare object_count():int { return 1 }
 
 pub declare cache_start(output:ref string, optimize:boolean, verbose:boolean):boolean {
     var level:i32 = 0

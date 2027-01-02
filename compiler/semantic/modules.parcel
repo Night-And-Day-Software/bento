@@ -33,7 +33,7 @@ declare stem(file:ref string):string {
 
 -- The parser has already validated the directive. Keep punctuation and aliases
 -- here because the syntax tree stores only the identifier and string leaves.
-declare words(text:ref string):List<string> {
+pub declare words(text:ref string):List<string> {
     const data = bytes.from_utf8(ref text)
     var out = List<string>.new()
     match lexer.lex(ref text) {

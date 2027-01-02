@@ -1,0 +1,119 @@
+@bake("../linker/linker.parcel")
+@bake("../linker/diagnostics.parcel")
+@bake("../semantic/semantic.parcel")
+@bake("../semantic/modules.parcel")
+@bake("../syntax/ast.parcel")
+@bake(std.io)
+@bake(std.bytes)
+@bake(std.fmt)
+
+declare node_line(i:int, n:ref ast.Node):string {
+    var children = ""
+    for j in 0..n.children.len() {
+        const id = n.children.get(j)
+        children = "{children} {id}"
+    }
+    return "{i} {n.file}:{n.start}..{n.end} {n.kind} {n.mode} {n.text} [{children}]"
+}
+
+pub declare emit(source:ref string, packages:ref List<modules.Package>, kind:string, optimize:boolean):Result<int,string> {
+    if kind == "ast" {
+        match modules.load(ref source, ref packages) {
+            case Err(e) { return Err(diagnostics.render(ref source, ref e)) }
+            case Ok(nodes) {
+                io.println("Program")
+                for i in 0..nodes.len() {
+                    const n = nodes.borrow(i)
+                    io.println(node_line(i, ref n))
+                }
+            }
+        }
+        return Ok(0)
+    }
+    if kind == "hir" {
+        match semantic.check_package(ref source, ref packages) {
+            case Err(e) { return Err(diagnostics.render(ref source, ref e)) }
+            case Ok(m) {
+                for i in 0..m.nodes.len() {
+                    const n = m.nodes.borrow(i)
+                    const line = node_line(i, ref n)
+                    const ty = m.types.get(i)
+                    const target = m.targets.get(i)
+                    io.println("{line} type={ty} target={target}")
+                }
+            }
+        }
+        return Ok(0)
+    }
+    if kind != "mir" && kind != "clif" { return Err("expected ast, hir, mir or clif") }
+    const program = linker.checked(ref source, ref packages)?
+    if kind == "clif" {
+        const empty = ""
+        const flags = List<string>.new()
+        linker.compile(program, ref empty, ref flags, false, optimize)?
+        return Ok(0)
+    }
+    for pc in 0..program.graph.len() {
+        const op = program.graph.borrow(pc)
+        var path = ""
+        for i in 0..op.path.len() {
+            const field = op.path.get(i)
+            path = ".{field}{path}"
+        }
+        io.println("{pc} {op.kind} site={op.site} root={op.root}{path} holder={op.holder} next={op.next} other={op.other}")
+    }
+    return Ok(0)
+}
+
+pub declare count(text:string):Result<int,string> {
+    const data = bytes.from_utf8(ref text)
+    var n = 0
+    for i in 0..data.len() {
+        const digit = data.get(i) as int - 48
+        if digit < 0 || digit > 9 { return Err("invalid iteration count") }
+        n = n * 10 + digit
+        if n > 4294967295 { return Err("iteration count exceeds u32") }
+    }
+    if n == 0 { return Err("iterations must be positive") }
+    return Ok(n)
+}
+
+extern "C" {
+    declare bt_host_bench(path:cstr):int
+    declare malloc(size:usize):ptr<mut u8>
+    declare free(data:ptr<mut u8>)
+}
+
+declare measure(binary:ref string):int {
+    const data = bytes.from_utf8(ref binary)
+    unsafe {
+        const p = malloc((data.len() + 1) as usize)
+        if p as usize == 0 { return -1 }
+        for i in 0..data.len() { *ptr_offset(p, i as usize) = data.get(i) }
+        *ptr_offset(p, data.len() as usize) = 0
+        const ns = bt_host_bench(p as cstr)
+        free(p)
+        return ns
+    }
+}
+
+pub declare bench(binary:ref string, text:string):Result<int,string> {
+    const n = count(text)?
+    var total = 0.0
+    var best = 0.0
+    for i in 0..n {
+        const ns = measure(ref binary)
+        const iteration = i + 1
+        if ns == -1 { return Err("iteration {iteration} failed or terminated by signal") }
+        if ns < 0 {
+            const status = -1 - ns
+            return Err("iteration {iteration} exited with status {status}")
+        }
+        const ms = (ns as f64) / 1000000.0
+        total += ms
+        if i == 0 || ms < best { best = ms }
+    }
+    const mean = total / (n as f64)
+    io.println(fmt.format("{} runs, mean {:.3} ms, min {:.3} ms", n, mean, best))
+    return Ok(0)
+}

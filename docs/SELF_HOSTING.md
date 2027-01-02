@@ -181,8 +181,10 @@ itself still uses the bridge and platform services. Other C libraries and non-Li
 ### LLVM bootstrap
 
 Use `nix develop ./nix` from the root on x86-64 Linux. The locked shell
-sets `PARCEL_LLVM_LIB` to the directory containing `libLLVM.so`. Outside
-Nix, set that variable or provide `llvm-config` on PATH. The tested library
+sets `PARCEL_LLVM_LIB` and `PARCEL_LLVM_INCLUDE` to matching library and
+header directories. Outside Nix, set those variables or provide `llvm-config`
+on PATH. The compiler build uses a C++17 compiler and libstdc++ for the
+[LLVM object cache](../compiler/llvm/cache.cpp). The tested library
 is LLVM 23.1.7.
 
 ```sh
@@ -205,12 +207,22 @@ temporary directory, binding the shared backend module path to the LLVM
 implementation. It checks the compiler's dynamic dependencies and runs
 the MVP before replacing the binary. Keep `BUILD` and `SHA256SUMS` with it.
 
+For a first build without compiling Rust or Cranelift, run
+`bash tools/bootstrap/cli.sh --llvm --from-release`. The
+[release bootstrap](../tools/bootstrap/from-release.sh) verifies the pinned
+x86-64 Linux archive against its SHA-256 before extracting and executing it.
+Set `PARCEL_BOOTSTRAP_ARCHIVE` to an existing archive to work offline.
+This route trusts the released binary and its bundled Cranelift bridge.
+It builds an intermediate LLVM compiler with the old allocator ABI, then
+rebuilds with the current runtime. Later builds use `--llvm` alone.
+Keep the Rust seed available for a source bootstrap independent of that binary.
+
 The compiler requires the shared LLVM library at the configured path.
 Generated programs do not require LLVM. Checked MIR and the native
 instruction generator are shared. The LLVM compiler translates the
 generator's CLIF-style instruction text in Parcel, with no Rust bridge.
-Use `--release` for LLVM O2. The LLVM compiler always builds a full module,
-including when invoked with the default incremental settings. The isolated
+Use `--release` for LLVM O2. See [incremental compilation](SPEC.md#incremental-compilation)
+for cache invalidation and object reuse in dev and release builds. The isolated
 Cranelift audit below and the distribution scripts still use the Rust bridge.
 
 ### Isolated bootstrap
