@@ -842,6 +842,8 @@ declare load(dir:ref string, name:ref string):Result<string,string> {
 }
 ```
 
+On x86-64 Linux, both compilers use the [shared runtime](../std/runtime/host.c) to call the kernel directly for text and binary file I/O, existence checks, file and directory changes, metadata and directory enumeration. Reads continue through short transfers until EOF. Writes loop until complete or an error occurs. Interrupted transfers retry, and a close failure also produces an error. Canonical paths still use `realpath`. Other targets retain host file operations.
+
 The standalone module loader uses three filesystem helpers. `fs.kind(ref name)` returns 1 for a file, 2 for a directory and 0 otherwise. `fs.canonical(ref name)` returns an absolute path or an empty string on failure. Windows normalizes the full path lexically and does not resolve junctions. `fs.entries(ref dir)` returns sorted entry names, potentially including `.` and `..`, or an empty list when the directory cannot be opened.
 
 Both modules borrow each argument as `ref string`. Their string results are independent owners. All hosts recognize forward slashes. Windows also recognizes backslashes and drive roots such as `C:/`, and converts UTF-8 paths to UTF-16 for OS calls. UNC share roots and device paths have no special lexical handling. Relative file operations start at the process working directory.
@@ -1013,7 +1015,7 @@ declare main() {
 
 ### Runtime
 
-The Rust bootstrap compiler embeds the Parcel runtime sources and compiles them in a separate scope into each program object. [Memory and strings](../std/memory.parcel), [heap storage](../std/storage.parcel), [output](../std/io.parcel), [formatting](../std/format.parcel), [decimal conversion](../std/decimal.parcel) and [wide arithmetic](../std/wide.parcel) share the same parser, type checks and MIR verification as user functions. The 64-bit runtime still calls the host C library for memory and file operations. Floating-point remainder uses libm. The [Rust allocation observer](../tests/fixtures/trace.rs) is linked only in cleanup tests.
+The Rust bootstrap compiler embeds the Parcel runtime sources and compiles them in a separate scope into each program object. [Memory and strings](../std/memory.parcel), [heap storage](../std/storage.parcel), [output](../std/io.parcel), [formatting](../std/format.parcel), [decimal conversion](../std/decimal.parcel) and [wide arithmetic](../std/wide.parcel) share the same parser, type checks and MIR verification as user functions. See [filesystem operations](#files-and-paths) for target-specific file handling. Floating-point remainder uses libm. The [Rust allocation observer](../tests/fixtures/trace.rs) is linked only in cleanup tests.
 
 On x86-64 Linux, both compilers emit a private [output primitive](../bootstrap/codegen/output.rs) that calls the kernel directly for `io.println` and runtime diagnostic writes. It retries interrupted and short writes. Output is unbuffered and `println` does not report write errors. When mixing C stdio with Parcel output, flush buffered C output before calling `println` to preserve order. Other targets use the host `write` function. Explicit C imports still resolve through the platform ABI.
 

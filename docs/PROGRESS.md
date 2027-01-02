@@ -859,3 +859,16 @@
 - Other targets still use host write and were not run natively. File I/O,
   memory allocation, some formatting and startup still use host libraries.
   No isolated multi-generation bootstrap audit was run.
+
+## Native file I/O on x86-64 Linux
+
+- Replaced std.fs stream imports with private handles in the runtime shared
+  by both compilers. Linux x86-64 now calls the kernel for opening, reading,
+  writing, closing, metadata, directory enumeration and path mutations.
+  Other targets retain host I/O. Canonical paths still use realpath.
+- Added a CLI check for missing C file imports, descriptor zero, Unicode
+  append, symlink metadata, multiple directory batches, failed reads and
+  /dev/full. Bootstrap lint, ShellCheck and strict compilation of native
+  and fallback POSIX C paths passed. A temporary pipe harness transferred
+  1 MiB through interrupted reads and writes without losing bytes.
+- The full workspace and CLI suite checks are planned on the combined branch.

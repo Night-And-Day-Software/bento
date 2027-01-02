@@ -1,5 +1,5 @@
 
-// Native ABI boundary for std.time and std.process.
+// Native ABI boundary for std.time, std.process, std.env and std.fs.
 #include <stdint.h>
 #include <stdlib.h>
 #include <string.h>
@@ -181,12 +181,12 @@ char *bt_host_cwd(void) {
     return out;
 }
 
-FILE *bt_host_open(const char *name, const char *mode) {
+uintptr_t bt_host_open(const char *name, const char *mode) {
     wchar_t *path = wide(name), *flags = wide(mode);
     FILE *file = path && flags ? _wfopen(path, flags) : NULL;
     free(path);
     free(flags);
-    return file;
+    return (uintptr_t)file;
 }
 
 int32_t bt_host_move(const char *from, const char *to) {
@@ -217,13 +217,75 @@ char *bt_host_env(const char *name) {
     return value ? strdup(value) : NULL;
 }
 char *bt_host_cwd(void) { return getcwd(NULL, 0); }
-FILE *bt_host_open(const char *name, const char *mode) { return fopen(name, mode); }
+#if defined(__linux__) && defined(__x86_64__) && !defined(__ILP32__)
+#define BT_NATIVE_FILES
+#include <fcntl.h>
+#include <sys/syscall.h>
+
+// Linux x86-64 returns negative errno directly. Never retry close, since
+// even an interrupted call releases the descriptor.
+static long file_call(long op, long a, long b, long c) {
+    long result;
+    do {
+        __asm__ volatile("syscall" : "=a"(result)
+                         : "a"(op), "D"(a), "S"(b), "d"(c)
+                         : "rcx", "r11", "memory", "cc");
+    } while (result == -EINTR && op != SYS_close);
+    return result;
+}
+
+// Offset descriptors by one so opening fd 0 cannot look like failure.
+uintptr_t bt_host_open(const char *name, const char *mode) {
+    int flags = *mode == 'r' ? O_RDONLY : O_WRONLY | O_CREAT |
+                (*mode == 'a' ? O_APPEND : O_TRUNC);
+    long fd = file_call(SYS_open, (long)name, flags | O_CLOEXEC, 0666);
+    return fd < 0 ? 0 : fd + 1;
+}
+
+int32_t bt_host_close(uintptr_t file) { return file_call(SYS_close, file - 1, 0, 0); }
+
+int64_t bt_host_read(uintptr_t file, void *data, uintptr_t size) {
+    return file_call(SYS_read, file - 1, (long)data, size);
+}
+
+int32_t bt_host_write(uintptr_t file, const char *data, uintptr_t size) {
+    while (size) {
+        long n = file_call(SYS_write, file - 1, (long)data, size);
+        if (n <= 0) return -1;
+        data += n;
+        size -= n;
+    }
+    return 0;
+}
+
+int32_t bt_host_move(const char *from, const char *to) {
+    return file_call(SYS_rename, (long)from, (long)to, 0);
+}
+int32_t bt_host_access(const char *name) { return file_call(SYS_access, (long)name, F_OK, 0); }
+int32_t bt_host_unlink(const char *name) { return file_call(SYS_unlink, (long)name, 0, 0); }
+int32_t bt_host_mkdir(const char *name) { return file_call(SYS_mkdir, (long)name, 0777, 0); }
+int32_t bt_host_rmdir(const char *name) { return file_call(SYS_rmdir, (long)name, 0, 0); }
+#else
+uintptr_t bt_host_open(const char *name, const char *mode) { return (uintptr_t)fopen(name, mode); }
 int32_t bt_host_move(const char *from, const char *to) { return rename(from, to); }
 int32_t bt_host_access(const char *name) { return access(name, F_OK); }
 int32_t bt_host_unlink(const char *name) { return unlink(name); }
 int32_t bt_host_mkdir(const char *name) { return mkdir(name, 0777); }
 int32_t bt_host_rmdir(const char *name) { return rmdir(name); }
+#endif
 int32_t bt_host_windows(void) { return 0; }
+#endif
+
+#ifndef BT_NATIVE_FILES
+int32_t bt_host_close(uintptr_t file) { return fclose((FILE *)file); }
+int64_t bt_host_read(uintptr_t file, void *data, uintptr_t size) {
+    size_t count = fread(data, 1, size, (FILE *)file);
+    return ferror((FILE *)file) ? -1 : (int64_t)count;
+}
+int32_t bt_host_write(uintptr_t file, const char *data, uintptr_t size) {
+    FILE *stream = (FILE *)file;
+    return fwrite(data, 1, size, stream) == size && !ferror(stream) ? 0 : -1;
+}
 #endif
 
 char *bt_host_part(const char *data, uintptr_t size) {
@@ -240,6 +302,7 @@ char *bt_host_part(const char *data, uintptr_t size) {
 // transfer to Parcel. A directory snapshot owns its entries until release.
 #ifndef _WIN32
 #include <dirent.h>
+#include <stddef.h>
 #include <sys/stat.h>
 #endif
 char *bt_host_canonical(const char *name) {
@@ -263,7 +326,11 @@ int32_t bt_host_link(const char *name) {
     return attr != INVALID_FILE_ATTRIBUTES && (attr & FILE_ATTRIBUTE_REPARSE_POINT) != 0;
 #else
     struct stat info;
+#ifdef BT_NATIVE_FILES
+    return !file_call(SYS_lstat, (long)name, (long)&info, 0) && S_ISLNK(info.st_mode);
+#else
     return !lstat(name, &info) && S_ISLNK(info.st_mode);
+#endif
 #endif
 }
 
@@ -276,7 +343,11 @@ int32_t bt_host_kind(const char *name) {
     return (attr & FILE_ATTRIBUTE_DIRECTORY) ? 2 : 1;
 #else
     struct stat info;
+#ifdef BT_NATIVE_FILES
+    if (file_call(SYS_stat, (long)name, (long)&info, 0)) return 0;
+#else
     if (stat(name, &info)) return 0;
+#endif
     return S_ISDIR(info.st_mode) ? 2 : S_ISREG(info.st_mode);
 #endif
 }
@@ -301,6 +372,26 @@ static int compare_names(const void *a, const void *b) {
     return strcmp(*(char *const *)a, *(char *const *)b);
 }
 
+#ifdef BT_NATIVE_FILES
+static int read_entries(long fd, struct entries *list) {
+    // Linux x86-64 dirent fields match getdents64 record offsets.
+    _Static_assert(offsetof(struct dirent, d_reclen) == 16, "unexpected record layout");
+    _Static_assert(offsetof(struct dirent, d_name) == 19, "unexpected name offset");
+    char buffer[8192];
+    for (;;) {
+        long n = file_call(SYS_getdents64, fd, (long)buffer, sizeof buffer);
+        if (n <= 0) return n == 0;
+        for (long offset = 0; offset < n;) {
+            const char *record = buffer + offset;
+            unsigned short length;
+            memcpy(&length, record + offsetof(struct dirent, d_reclen), sizeof length);
+            if (!append_name(list, strdup(record + offsetof(struct dirent, d_name)))) return 0;
+            offset += length;
+        }
+    }
+}
+#endif
+
 struct entries *bt_host_entries(const char *name) {
     struct entries *list = calloc(1, sizeof(*list));
     if (!list) return NULL;
@@ -322,6 +413,12 @@ struct entries *bt_host_entries(const char *name) {
             ok = ok && GetLastError() == ERROR_NO_MORE_FILES;
             FindClose(handle);
         }
+    }
+#elif defined(BT_NATIVE_FILES)
+    long fd = file_call(SYS_open, (long)name, O_RDONLY | O_DIRECTORY | O_CLOEXEC, 0);
+    if (fd >= 0) {
+        ok = read_entries(fd, list);
+        if (file_call(SYS_close, fd, 0, 0)) ok = 0;
     }
 #else
     DIR *dir = opendir(name);
