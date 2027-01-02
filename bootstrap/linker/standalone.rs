@@ -37,9 +37,11 @@ pub(super) fn link(object: &[u8], output: &Path) -> Result<()> {
             register(std::str::from_utf8(e.name())?, e.address())?;
         }
     } else {
+        // Assembly labels can be global ELF STT_NOTYPE symbols. Require a
+        // backing section so imported names cannot shadow runtime exports.
         for s in file
             .symbols()
-            .filter(|s| s.is_definition() && s.is_global())
+            .filter(|s| s.section_index().is_some() && s.is_global())
         {
             register(s.name()?, s.address())?;
         }

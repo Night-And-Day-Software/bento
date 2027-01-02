@@ -63,7 +63,7 @@ pub(super) fn apply(
                 0
             };
             let offset = dest as u32 & 4095;
-            ensure!(offset % (1 << scale) == 0, "misaligned page offset");
+            ensure!(offset.is_multiple_of(1 << scale), "misaligned page offset");
             (ins & !(4095 << 10)) | ((offset >> scale) << 10)
         }
         _ => bail!("unsupported ARM64 relocation {flags:?}"),

@@ -1100,3 +1100,11 @@ and program argument forwarding. The self-hosted CLI accepts UTF-8 arguments.
 - Lint passed. Native verification is in progress. Custom native libraries
   and C shims still need the external driver. The self-hosted Linux archive
   retains its existing linker.
+
+### ELF runtime labels
+
+- Windows x86-64 and Apple silicon standalone archive tests passed with
+  developer tools removed from PATH. Both Linux runs exposed an assembly
+  label with ELF type STT_NOTYPE. Accept global symbols backed by a section,
+  including these labels. The corrected linker produced an x86-64 executable
+  that printed 35 with an empty PATH. Rechecking packages on native runners.
