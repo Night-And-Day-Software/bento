@@ -17,7 +17,7 @@ for file in examples/mvp.parcel examples/generics.parcel tests/fixtures/native/d
     for stage in first second; do
         base="$work/$name.$stage"
         env -i LD_LIBRARY_PATH="$LD_LIBRARY_PATH" PARCEL_SOURCE="$file" PARCEL_OBJECT="$base.o" "$work/$stage"
-        "${CC:-cc}" "$base.o" -o "$base"
+        "${CC:-cc}" "$base.o" std/runtime/heap.c -o "$base"
         "$base" >"$base.out"
         cmp "$work/$name.expected" "$base.out"
     done

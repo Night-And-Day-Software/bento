@@ -150,11 +150,14 @@ pub(super) fn combine(object: Vec<u8>, functions: &[Body]) -> Result<Vec<u8>> {
             .is_some_and(|c| c.symbol.starts_with("bt_host_"))
     }) {
         src.push_str(include_str!("../../std/runtime/host.c"));
-    }
-    if src.is_empty() {
-        return Ok(object);
+    } else {
+        src.push_str("\n#include \"heap.c\"\n");
     }
     let dir = tempfile::tempdir()?;
+    fs::write(
+        dir.path().join("heap.c"),
+        include_str!("../../std/runtime/heap.c"),
+    )?;
     fs::write(dir.path().join("program.o"), object)?;
     fs::write(dir.path().join("bridge.c"), src)?;
     let output = Command::new(std::env::var_os("CC").unwrap_or_else(|| "cc".into()))

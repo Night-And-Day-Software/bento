@@ -1,8 +1,8 @@
 -- Raw allocations belong to the caller. Only finished strings enter the trace.
 extern "C" {
-    declare malloc(bytes: usize) -> ptr<mut u8>
-    declare realloc(p: ptr<mut u8>, bytes: usize) -> ptr<mut u8>
-    declare free(p: ptr<mut u8>)
+    declare bt_heap_malloc(bytes: usize) -> ptr<mut u8>
+    declare bt_heap_realloc(p: ptr<mut u8>, bytes: usize) -> ptr<mut u8>
+    declare bt_heap_free(p: ptr<mut u8>)
     declare memcpy(dst: ptr<mut u8>, src: cstr, bytes: usize) -> ptr<mut u8>
     declare strlen(text: cstr) -> usize
     declare abort()
@@ -18,7 +18,7 @@ declare checked(p: ptr<mut u8>) -> ptr<mut u8> {
 declare allocate(size: usize) -> ptr<mut u8> {
     unsafe {
         if size > 9223372036854775807 { abort() }
-        return checked(malloc(size))
+        return checked(bt_heap_malloc(size))
     }
 }
 
@@ -44,7 +44,7 @@ declare clone(text: cstr) -> ptr<mut u8> {
 declare drop(text: ptr<mut u8>) {
     unsafe {
         runtime_event(45, text as cstr)
-        free(text)
+        bt_heap_free(text)
     }
 }
 

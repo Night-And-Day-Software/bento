@@ -115,3 +115,44 @@ fn shared_prelude_across_modules() {
     assert!(out.status.success(), "{out:?}");
     assert_eq!(out.stdout, b"ok\n");
 }
+
+#[cfg(all(target_os = "linux", target_arch = "x86_64"))]
+#[test]
+fn native_slab_reuse_and_resize() {
+    let dir = tempfile::tempdir().unwrap();
+    let exe = dir.path().join("heap");
+    let compile = Command::new(std::env::var_os("CC").unwrap_or_else(|| "cc".into()))
+        .args([
+            "-O2",
+            "-Wall",
+            "-Wextra",
+            "-Werror",
+            "tests/fixtures/heap.c",
+            "-o",
+        ])
+        .arg(&exe)
+        .output()
+        .unwrap();
+    assert!(compile.status.success(), "{compile:?}");
+    assert!(Command::new(exe).status().unwrap().success());
+}
+
+#[cfg(all(target_os = "linux", target_arch = "x86_64"))]
+#[test]
+fn parcel_owners_do_not_import_the_c_allocator() {
+    use object::{Object, ObjectSymbol};
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("owners.parcel");
+    fs::write(&path, include_str!("../examples/heap.parcel")).unwrap();
+    let out = invoke("build", &path);
+    assert!(out.status.success(), "{out:?}");
+    let image = fs::read(path.with_extension("")).unwrap();
+    let elf = object::File::parse(&*image).unwrap();
+    for symbol in elf.dynamic_symbols().filter(|s| s.is_undefined()) {
+        let name = symbol.name().unwrap();
+        assert!(
+            !matches!(name, "malloc" | "realloc" | "free" | "strdup"),
+            "{name}"
+        );
+    }
+}

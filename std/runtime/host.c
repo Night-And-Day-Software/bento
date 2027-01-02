@@ -1,3 +1,4 @@
+#include "heap.c"
 
 // Native ABI boundary for std.time and std.process.
 #include <stdint.h>

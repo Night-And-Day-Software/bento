@@ -418,14 +418,15 @@ declare wrapper(m:ref semantic.Module, site:int, callee:int):Result<string,strin
 }
 
 declare runtime_import(name:string, sig:string):int {
-    if name == "strdup" && sig == "(i64) -> i64" { return 3 }
-    if name == "free" && sig == "(i64)" { return 4 }
+    if name == "bt_heap_strdup" && sig == "(i64) -> i64" { return 3 }
+    if name == "free" && sig == "(i64)" { return 26 }
+    if name == "bt_heap_free" && sig == "(i64)" { return 4 }
     if name == "strcmp" && sig == "(i64, i64) -> i32" { return 6 }
     if name == "strtod" && sig == "(i64, i64) -> f64" { return 7 }
     if name == "strtof" && sig == "(i64, i64) -> f32" { return 8 }
     if name == "abort" && sig == "()" { return 11 }
-    if name == "realloc" && sig == "(i64, i64) -> i64" { return 16 }
-    if name == "malloc" && sig == "(i64) -> i64" { return 13 }
+    if name == "bt_heap_realloc" && sig == "(i64, i64) -> i64" { return 16 }
+    if name == "bt_heap_malloc" && sig == "(i64) -> i64" { return 13 }
     if name == "memcpy" && sig == "(i64, i64, i64) -> i64" { return 14 }
     if name == "strlen" && sig == "(i64) -> i64" { return 12 }
     return -1
@@ -1813,7 +1814,11 @@ declare lower(debug_handle:int, m:ref semantic.Module, graph:ref List<mir.Op>, e
                 if method == "$take_utf8" || method == "$byte_count" || method == "$string_data" || method == "$join_strings" {
                     const arg = body.load(operand(ref m, n.children.get(1)))
                     var value = arg
-                    if method != "$take_utf8" { value = body.value("load.i64 v{arg}") }
+                    if method == "$take_utf8" {
+                        -- The source belongs to a C adapter, not the Parcel heap.
+                        value = body.value("call fn3(v{arg})")
+                        body.line(" call fn26(v{arg})")
+                    } else { value = body.value("load.i64 v{arg}") }
                     if method == "$byte_count" { value = body.value("call fn12(v{value})") }
                     if method == "$join_strings" {
                         const other = body.load(operand(ref m, n.children.get(2)))
@@ -2063,8 +2068,8 @@ declare populate(m:ref semantic.Module, graph:ref List<mir.Op>, h:int, inputs:re
     if clif.define_native(h, 1, digits) < 0 { return Err(clif.error()) }
     const print = "function %print(i64) {{\nblock0(v0: i64):\n v1 = icmp_imm slt v0, 0\n brif v1, block1, block2(v0)\nblock1:\n v2 = iconst.i32 45\n v3 = call fn0(v2)\n v4 = ineg v0\n jump block2(v4)\nblock2(v5: i64):\n call fn1(v5)\n v6 = iconst.i32 10\n v7 = call fn0(v6)\n return\n}}"
     if clif.define_native(h, 2, print) < 0 { return Err(clif.error()) }
-    if clif.symbol(h, "strdup", "(i64) -> i64", 1) != 3 { return Err(clif.error()) }
-    if clif.symbol(h, "free", "(i64)", 1) != 4 { return Err(clif.error()) }
+    if clif.symbol(h, "bt_heap_strdup", "(i64) -> i64", 1) != 3 { return Err(clif.error()) }
+    if clif.symbol(h, "bt_heap_free", "(i64)", 1) != 4 { return Err(clif.error()) }
     if clif.symbol(h, "kd_line", "(i64) -> i32", 0) != 5 { return Err(clif.error()) }
     if clif.symbol(h, "strcmp", "(i64, i64) -> i32", 1) != 6 { return Err(clif.error()) }
     if clif.symbol(h, "strtod", "(i64, i64) -> f64", 1) != 7 { return Err(clif.error()) }
@@ -2080,11 +2085,11 @@ declare populate(m:ref semantic.Module, graph:ref List<mir.Op>, h:int, inputs:re
     if clif.data(h, "kd_bounds", "array index out of bounds\n") != 2 { return Err(clif.error()) }
     if clif.symbol(h, "strlen", "(i64) -> i64", 1) != 12 { return Err(clif.error()) }
     if clif.data(h, "kd_newline", "\n") != 3 { return Err(clif.error()) }
-    if clif.symbol(h, "malloc", "(i64) -> i64", 1) != 13 { return Err(clif.error()) }
+    if clif.symbol(h, "bt_heap_malloc", "(i64) -> i64", 1) != 13 { return Err(clif.error()) }
     if clif.symbol(h, "memcpy", "(i64, i64, i64) -> i64", 1) != 14 { return Err(clif.error()) }
     if clif.symbol(h, "kd_decimal", "(i64, i64, i64) -> i64", 0) != 15 { return Err(clif.error()) }
     if clif.define(h, 15, text.decimal()) < 0 { return Err(clif.error()) }
-    if clif.symbol(h, "realloc", "(i64, i64) -> i64", 1) != 16 { return Err(clif.error()) }
+    if clif.symbol(h, "bt_heap_realloc", "(i64, i64) -> i64", 1) != 16 { return Err(clif.error()) }
     if clif.symbol(h, "kd_append", "(i64, i64) -> i64", 0) != 17 { return Err(clif.error()) }
     if clif.symbol(h, "kd_element", "(i64, i64, i64) -> i64", 0) != 18 { return Err(clif.error()) }
     if clif.symbol(h, "kd_clear", "(i64, i64)", 0) != 19 { return Err(clif.error()) }
@@ -2101,6 +2106,7 @@ declare populate(m:ref semantic.Module, graph:ref List<mir.Op>, h:int, inputs:re
     if clif.symbol(h, "kd_encode", "(i64,i64)", 0) != 24 { return Err(clif.error()) }
     if clif.define(h, 24, char_writer(true)) < 0 { return Err(clif.error()) }
     if clif.symbol(h, "strfromd", "(i64,i64,i64,f64) -> i32", 1) != 25 { return Err(clif.error()) }
+    if clif.symbol(h, "free", "(i64)", 1) != 26 { return Err(clif.error()) }
     var data_ids = List<int>.new()
     for j in 0..m.nodes.len() { data_ids.push(-1) }
     for j in 0..m.nodes.len() {

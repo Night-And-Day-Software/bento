@@ -123,7 +123,7 @@ target/link-mvp
 ```
 
 Set PARCEL_RUNTIME to a host runtime source or object instead of the default
-`std/runtime/host.c`. Set PARCEL_BRIDGE to the library directory for programs
+`std/runtime/host.c`. Its source includes the adjacent [heap allocator](../std/runtime/heap.c). If linking standalone objects without the host adapter, link `std/runtime/heap.c` once. Set PARCEL_BRIDGE to the library directory for programs
 using the CLIF bridge. PARCEL_CC must name the executable by path because
 std.process.run uses execv. Other platforms remain unverified.
 
