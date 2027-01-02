@@ -13,6 +13,7 @@ env -i "$compiler" --version | grep -qx "parcel 0.1.0"
 unset LD_LIBRARY_PATH
 PARCEL_CC="$(command -v cc)"
 export PARCEL_CC
+bash tools/bootstrap/native_files.sh "$compiler"
 "$compiler" --help | grep -q 'check|build|run|test'
 "$compiler" --version | grep -qx 'parcel 0.1.0'
 "$compiler" check examples/mvp.parcel
