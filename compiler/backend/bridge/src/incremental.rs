@@ -96,6 +96,11 @@ impl Build {
         ] {
             let path = env::var_os(key).unwrap_or_else(|| default.into());
             field(&mut hash, path.as_encoded_bytes());
+            if key == "PARCEL_RUNTIME" && Path::new(&path).extension().is_some_and(|ext| ext == "c")
+            {
+                let heap = Path::new(&path).with_file_name("heap.c");
+                hash.update(blake3::hash(&fs::read(heap).ok()?).as_bytes());
+            }
             let content = fs::read(path).ok()?;
             hash.update(blake3::hash(&content).as_bytes());
         }

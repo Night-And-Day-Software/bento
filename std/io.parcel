@@ -71,7 +71,7 @@ declare print_char(code: u64) {
         const temp = allocate(4)
         const length = encode(code, temp)
         runtime_write(1, temp as cstr, length)
-        free(temp)
+        bt_heap_free(temp)
         runtime_write(1, c"\n", 1)
     }
 }

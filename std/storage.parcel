@@ -44,7 +44,7 @@ declare heap_push(h: ptr<mut usize>) -> ptr<mut u8> {
             if n != 0 { capacity = n * 2 }
             const bytes = capacity * *h * 16
             if bytes == 0 || bytes > 9223372036854775807 { abort() }
-            const dst = checked(realloc(data(h), bytes))
+            const dst = checked(bt_heap_realloc(data(h), bytes))
             *ptr_offset(h, 3) = dst as usize
             *ptr_offset(h, 2) = capacity
         }
@@ -86,8 +86,8 @@ declare heap_drop(h: ptr<mut usize>) {
     unsafe {
         if h as usize != 0 {
             heap_clear(h)
-            free(data(h))
-            free(h as ptr<mut u8>)
+            bt_heap_free(data(h))
+            bt_heap_free(h as ptr<mut u8>)
         }
     }
 }

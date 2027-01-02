@@ -1,12 +1,12 @@
 declare test "growth and owned elements" {
     var names:List<string> = []
     assert(names.is_empty())
-    for i in 0..100 {
+    for i in 0..5000 {
         names.push("Parcel")
     }
-    assert_eq(names.len(), 100)
-    names.set(99, "last")
-    const copy = names.get(99)
+    assert_eq(names.len(), 5000)
+    names.set(4999, "last")
+    const copy = names.get(4999)
     match names.pop() {
         case Some(value) { assert_eq(value, "last") }
         case None { panic("missing element") }

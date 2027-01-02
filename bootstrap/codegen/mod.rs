@@ -516,7 +516,10 @@ fn emit(
                 }
                 Inst::StringData(a) => Some(b.ins().load(types::I64, MemFlags::new(), get(a), 0)),
                 Inst::TakeUtf8(a) => {
-                    helper(module, &mut b, "parcel_finish", &[get(a)], Some(types::I64))?
+                    // take_utf8 consumes a C allocation, never a Parcel heap block.
+                    let copy = helper(module, &mut b, "parcel_clone", &[get(a)], Some(types::I64))?;
+                    helper(module, &mut b, "free", &[get(a)], None)?;
+                    copy
                 }
                 Inst::KeyHash(t, a) => {
                     let word = types::I64;

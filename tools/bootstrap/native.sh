@@ -11,7 +11,7 @@ for source in examples/mvp.parcel examples/ownership.parcel examples/ownership_f
     base="$work/${source////_}"
     target/debug/parcel build "$source" -o "$base.rust"
     PARCEL_OBJECT="$base.o" PARCEL_SOURCE="$source" "$work/driver"
-    "${CC:-cc}" "$base.o" -o "$base.native"
+    "${CC:-cc}" "$base.o" std/runtime/heap.c -o "$base.native"
     "$base.rust" > "$base.expected"
     "$base.native" > "$base.actual"
     cmp "$base.expected" "$base.actual"
@@ -34,7 +34,7 @@ for statement in 'test.assert_eq(1, 2)' 'var n:u128 = 34028236692093846346337460
     printf '@bake(std.test)\ndeclare main() { %s }\n' "$statement" > "$base.parcel"
     target/debug/parcel build "$base.parcel" -o "$base.rust"
     PARCEL_OBJECT="$base.o" PARCEL_SOURCE="$base.parcel" "$work/driver"
-    "${CC:-cc}" "$base.o" -o "$base.native"
+    "${CC:-cc}" "$base.o" std/runtime/heap.c -o "$base.native"
     python3 - "$base" <<'PY'
 import subprocess
 import sys

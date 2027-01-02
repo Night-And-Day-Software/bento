@@ -872,3 +872,20 @@
   and fallback POSIX C paths passed. A temporary pipe harness transferred
   1 MiB through interrupted reads and writes without losing bytes.
 - The full workspace and CLI suite checks are planned on the combined branch.
+
+## Native heap on x86-64 Linux
+
+- Added a shared allocator for owned strings, boxes and lists in both
+  compilers. It recycles 16-byte-aligned blocks, unmaps empty slabs and
+  gives large allocations their own mapping. Other platforms use libc.
+- Preserved explicit C allocator imports and isolated C-owned buffers.
+  Taking UTF-8 from an adapter now copies the bytes to the Parcel heap
+  before freeing the adapter's pointer. Added the allocator to the
+  standalone object links, isolated bootstrap inputs and cache fingerprint.
+- Bootstrap lint, ShellCheck and whitespace checks passed. The allocation
+  fixture passed an optimized build and Valgrind. A four-thread stress
+  run passed UBSan. The allocator object only imported abort, memcpy
+  and strlen. The Parcel heap suite now grows to 5,000 owned strings.
+- Focused compiler checks and combined release verification are pending.
+  Non-Linux fallbacks were not exercised. Valgrind sees whole mappings
+  and cannot detect every invalid access within a live slab.

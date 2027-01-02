@@ -207,7 +207,7 @@ declare format_float(value: f64, style: u64, precision: int, width: int) -> ptr<
             }
         }
         const output = padded(temp as cstr, width)
-        free(temp)
+        bt_heap_free(temp)
         return output
     }
 }

@@ -47,7 +47,7 @@ declare format_char(code: u64, width: int) -> ptr<mut u8> {
         const size = encode(code, temp)
         *ptr_offset(temp, size) = 0
         const output = padded(temp as cstr, width)
-        free(temp)
+        bt_heap_free(temp)
         return output
     }
 }
@@ -82,7 +82,7 @@ declare format_int(value: u128, signed: u64, style: u64, width: int) -> ptr<mut 
             *ptr_offset(temp, i) = 45
         }
         const output = padded(ptr_offset(temp, i) as cstr, width)
-        free(temp)
+        bt_heap_free(temp)
         return output
     }
 }
