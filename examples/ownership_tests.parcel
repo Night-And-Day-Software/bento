@@ -1,0 +1,22 @@
+declare test "child keeps the original target after rebinding" {
+    var x = 1
+    var y = 2
+    var parent = ref mut x
+    const child = ref mut parent
+    parent = ref mut y
+    parent += 10
+    child += 20
+    assert_eq(x, 21)
+    assert_eq(y, 12)
+}
+
+declare test "shared child reads the old target after rebinding" {
+    var x = 1
+    var y = 2
+    var parent = ref mut x
+    const child = ref parent
+    parent = ref mut y
+    parent += 10
+    assert_eq(child, 1)
+    assert_eq(y, 12)
+}

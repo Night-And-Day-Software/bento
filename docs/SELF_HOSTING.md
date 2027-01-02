@@ -193,6 +193,10 @@ bash tools/bootstrap/llvm_check.sh
 bash tools/bootstrap/suites.sh target/llvm/parcel
 ```
 
+The [native CI workflow](../.github/workflows/native.yml) runs one more LLVM
+self-build and compares the two self-built executables byte for byte. It also
+checks the artifact manifest and runs the ownership sequence model.
+
 The first command after the export builds a compiler from the Rust seed.
 The second build uses the local LLVM compiler. To start with an existing
 LLVM compiler, set `PARCEL_SEED` to its absolute path and omit `--from-rust`.
