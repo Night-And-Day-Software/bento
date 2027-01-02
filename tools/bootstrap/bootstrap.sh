@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# From the repository root in nix develop ./nix. Refuse to reuse an existing directory.
+# From the repository root in the Docker development shell. Refuse to reuse an existing directory.
 set -euo pipefail
 ulimit -c 0
 root=$(realpath -m "${1:?supply a fresh output directory}")
@@ -28,7 +28,7 @@ for stage in B C D; do
     echo "$previous -> $stage"
     mkdir "$root/$stage"
     (cd "$root" && sha256sum --quiet -c inputs.sha256 -c compilers.sha256)
-    isolated "$previous" "$root/$stage" build "$entry" -L /lib -l parcel_clif -o /out/parcel
+    isolated "$previous" "$root/$stage" build "$entry" -L /bridge -l parcel_clif -o /out/parcel
     test -x "$root/$stage/parcel"
     (cd "$root" && sha256sum "$stage/parcel") | tee -a "$root/compilers.sha256"
     previous=$stage

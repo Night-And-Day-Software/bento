@@ -34,13 +34,33 @@ caller moves the original into `second`, using `message` again is a compile erro
 
 ## Prerequisites & Build
 
+### Native downloads
+
+Choose a [release](https://github.com/Night-And-Day-Software/bento/releases)
+archive for your host. Verify the adjacent SHA-256 checksum, extract the
+archive and add its `bin` directory to your PATH. Run `parcel --version`
+and `parcel run examples/mvp.parcel` from the checkout to check your setup.
+
+| Host | Compiler | Required linker toolchain |
+| --- | --- | --- |
+| Linux x86-64 | Self-hosted Cranelift | GCC or Clang |
+| Linux ARM64 | Rust seed | GCC or Clang |
+| macOS Intel and Apple silicon | Rust seed | Xcode Command Line Tools |
+| Windows x86-64 | Rust seed | MinGW-w64 GCC on PATH, set `CC=gcc` |
+
+Each compiler targets its host. The seed packages embed the standard library
+and runtime sources. To build one locally, install stable Rust and run
+`bash tools/distribution/portable.sh` from the checkout (Git Bash on Windows).
+The archive and checksum appear in `target/dist/`.
+
 ### Build and test on x86-64 Linux
 
-Use Git and Nix with flakes enabled. The [locked development shell](nix/flake.lock)
-supplies the build tools. Versions checked with Nix 2.35.6+1 were Rust 1.100.1
-(edition 2024), Cargo 1.100.0, GCC 16.2.0, Bash 5.3.20, GNU Binutils 2.46.1
-and patchelf 0.19.3. These are tested versions. The repository specifies no
-minimum Rust version.
+Install Git and Docker with Linux container support. The [development
+image](Dockerfile) includes Rust, GCC, LLVM, Python and the test tools.
+The [launcher](tools/docker.sh) builds the image, mounts the checkout at
+`/workspace` and runs as your user. It targets Linux amd64 so other CPUs
+need Docker's x86-64 emulation. Build artifacts and downloaded crates
+persist under `target/`.
 
 With GitHub access to the repository, run the following commands. Stay in
 the development shell for the quickstart.
@@ -48,7 +68,7 @@ the development shell for the quickstart.
 ```bash
 git clone https://github.com/Night-And-Day-Software/bento.git
 cd bento
-nix develop ./nix
+bash tools/docker.sh
 bash tools/bootstrap/cli.sh
 export PATH="$PWD/target/bootstrap:$PATH"
 export PARCEL_CC="$(command -v cc)"
@@ -60,11 +80,15 @@ The last command prints `35`. On a fresh checkout the script builds the
 Later builds reuse the local compiler. Keep the binary, Cranelift bridge,
 `BUILD` and `SHA256SUMS` together in `target/bootstrap/`.
 
+For a single command from the host, use `bash tools/docker.sh cargo test --workspace`.
+To bootstrap from another checkout, set `PARCEL_SEED` on the host before
+starting the launcher. It mounts the seed directory read-only at `/seed`.
+
 See the [guide](docs/GUIDE.md) for prebuilt Linux packages and compiler tests.
 
 ### Build with LLVM on x86-64 Linux
 
-From the same Nix shell, run
+From the same Docker shell, run
 
 ```bash
 bash tools/bootstrap/cli.sh --llvm

@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Run in nix develop ./nix. Use the same source and bridge for both compilers.
+# Run in the Docker development shell. Use the same source and bridge for both compilers.
 set -euo pipefail
 cd "$(dirname "$0")/../.."
 if (( $# == 0 )); then set -- target/bootstrap/parcel; fi

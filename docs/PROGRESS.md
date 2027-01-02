@@ -1065,3 +1065,15 @@ and program argument forwarding. The self-hosted CLI accepts UTF-8 arguments.
   it. The checksum-verified bootstrap-0.1.0 archive built LLVM in a separate
   output directory without invoking Cargo. Its final compiler matched the
   local LLVM self-build byte for byte. Other host platforms remain untested.
+
+## Parcel 0.2.0 preparation
+
+- Both compilers check signatures on local borrowed closure literals while
+  preserving the concrete environment. Added lifetime rules, native examples,
+  MIR tests and cross-compiler acceptance and rejection cases.
+- Replaced the Nix development shell with Docker. Added native seed archive
+  builds for Linux ARM64, macOS ARM64 and Intel, and Windows x86-64.
+  Self-hosted distribution remains Linux x86-64.
+- Baseline lint and 152 workspace tests passed. Updated lint, whitespace
+  checks and 36 self-hosted MIR tests passed. Full integration and native
+  release checks pending. Docker is unavailable on the development host.

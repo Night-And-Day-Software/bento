@@ -57,3 +57,16 @@ declare test "replacing borrowed owners" {
     replace("c")
     assert_eq(text, "c")
 }
+declare test "typed captures release their loans after the last call" {
+    var total = 1
+    const read:fn():int = [ref total] ():int => total
+    assert_eq(read(), 1)
+    var add:fn mut(int):int = [ref mut total] (step:int):int => {
+        total += step
+        return total
+    }
+    for i in 1..4 { add(i) }
+    assert_eq(total, 7)
+    total = 42
+    assert_eq(total, 42)
+}

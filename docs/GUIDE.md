@@ -5,7 +5,7 @@
 The GitHub package targets Ubuntu 22.04 and newer compatible glibc
 systems. You need Bash and a C compiler with development headers. On
 Ubuntu or Debian, install the toolchain with `sudo apt install build-essential`.
-You can use Parcel without Rust, Cargo or Nix.
+You can use Parcel without Rust, Cargo or Docker.
 
 This repository is private. Sign in with a GitHub account that has access.
 If you have the GitHub CLI, run `gh auth login` first, then run
@@ -95,7 +95,7 @@ The Rust seed uses Logos and Chumsky. The Parcel compiler has its own frontend, 
 Run from the repository root. Keep the shell open for the test commands.
 
 ```sh
-nix develop ./nix
+bash tools/docker.sh
 bash tools/bootstrap/lint.sh
 bash tools/bootstrap/cli.sh
 cat target/bootstrap/BUILD
@@ -127,16 +127,16 @@ Run the isolated reproducibility audit on x86-64 Linux from the repository
 root with a fresh output directory.
 
 ```sh
-nix develop ./nix
+bash tools/docker.sh
 bash tools/bootstrap/bootstrap.sh target/abc-01
 ```
 
 ### Package the compiler
 
 To build an installer locally, run `bash tools/distribution/build.sh` and
-`bash tools/distribution/test.sh` in the Nix shell. The archive
-and checksum appear in `target/dist/`. Local Nix builds reference the
-Nix store. Use the Ubuntu-built GitHub artifact for distribution.
+`bash tools/distribution/test.sh` in the Docker shell. The archive
+and checksum appear in `target/dist/`. The local archive targets the container’s glibc.
+Use the Ubuntu-built GitHub artifact for distribution.
 
 For a package build, run the distribution build in place of the CLI build
 above. It accepts the same seed options. The installed build record is in

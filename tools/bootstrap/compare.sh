@@ -68,9 +68,9 @@ verify_stage() (
     for file in examples/{*_tests,tests}.parcel compiler/tests/*.parcel; do
         echo "$stage testing $file"
         run_cli test "$file" >"$out/${file##*/}.suite" 2>&1
-        grep -Eq '^[1-9][0-9]* passed, 0 failed$' "$out/${file##*/}.suite"
+        count=$(grep -c '^declare test' "$file")
+        grep -Fxq "$count passed, 0 failed" "$out/${file##*/}.suite"
     done
-    awk '/passed, 0 failed$/ {n+=$1; suites++} END {exit !(n==128 && suites==18)}'  "$out"/*.suite
 )
 verify_stage B &
 pid=$!
