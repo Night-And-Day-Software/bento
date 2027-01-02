@@ -67,43 +67,49 @@ impl Parsed {
 }
 
 -- Match exact spellings so applications control aliases and short options.
-declare pub parse(items:ref List<string>, flags:ref List<string>, options:ref List<string>):Result<Parsed,string> {
-    var out = Parsed { positional:List<string>.new(); flags:List<string>.new(); names:List<string>.new(); values:List<string>.new() }
-    var literal = false
-    var i = 0
-    while i < items.len() {
-        const arg = items.get(i)
-        i += 1
-        const size = byte_count(ref arg) as usize
-        unsafe {
-            const data = string_data(ref arg)
-            if literal || size < 2 || *data != 45 {
-                out.positional.push(arg.clone())
-                continue
-            }
-            if arg == "--" {
-                literal = true
-            } else {
-                var end:usize = 1
-                while end < size && *ptr_offset(data, end) != 61 { end += 1 }
-                const name = copy_part(data, end)
-                if contains(ref flags, ref name) {
-                    if end < size { return Err("flag {name} takes no value") }
-                    out.flags.push(name)
+impl Parsed {
+    declare pub parse(items:ref List<string>, flags:ref List<string>, options:ref List<string>):Result<Parsed,string> {
+        var out = Parsed { positional:List<string>.new(); flags:List<string>.new(); names:List<string>.new(); values:List<string>.new() }
+        var literal = false
+        var i = 0
+        while i < items.len() {
+            const arg = items.get(i)
+            i += 1
+            const size = byte_count(ref arg) as usize
+            unsafe {
+                const data = string_data(ref arg)
+                if literal || size < 2 || *data != 45 {
+                    out.positional.push(arg.clone())
                     continue
                 }
-                if contains(ref options, ref name) {
-                    if end < size {
-                        out.values.push(copy_part(ptr_offset(data, end + 1), size - end - 1))
-                    } else {
-                        if i == items.len() || items.get(i) == "--" { return Err("missing value for {name}") }
-                        out.values.push(items.get(i))
-                        i += 1
+                if arg == "--" {
+                    literal = true
+                } else {
+                    var end:usize = 1
+                    while end < size && *ptr_offset(data, end) != 61 { end += 1 }
+                    const name = copy_part(data, end)
+                    if contains(ref flags, ref name) {
+                        if end < size { return Err("flag {name} takes no value") }
+                        out.flags.push(name)
+                        continue
                     }
-                    out.names.push(name)
-                } else { return Err("unknown option {name}") }
+                    if contains(ref options, ref name) {
+                        if end < size {
+                            out.values.push(copy_part(ptr_offset(data, end + 1), size - end - 1))
+                        } else {
+                            if i == items.len() || items.get(i) == "--" { return Err("missing value for {name}") }
+                            out.values.push(items.get(i))
+                            i += 1
+                        }
+                        out.names.push(name)
+                    } else { return Err("unknown option {name}") }
+                }
             }
         }
+        return Ok(out)
     }
-    return Ok(out)
+}
+
+declare pub parse(items:ref List<string>, flags:ref List<string>, options:ref List<string>):Result<Parsed,string> {
+    return Parsed.parse(ref items, ref flags, ref options)
 }

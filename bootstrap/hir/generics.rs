@@ -409,6 +409,10 @@ impl Expansion<'_> {
             return Err((span, format!("unknown type '{name}'")));
         };
         let mut types = self.bindings(&template.generics, &args, span)?;
+        // A type argument can instantiate this same record through a method signature.
+        if self.out.records.iter().any(|r| r.name.0 == name) {
+            return Ok(());
+        }
         types.insert("Self".into(), name.into());
         let mut r = template.clone();
         r.name.0 = name.into();

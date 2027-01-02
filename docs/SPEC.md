@@ -762,7 +762,7 @@ The [system tests](../examples/system_tests.parcel) exercise the [native adapter
 
 ### Command-line arguments
 
-Run the [greeting example](../examples/cli.parcel) with `parcel run examples/cli.parcel -- --greeting "Good morning" Ada`. The compiler passes everything after the first `--` to the program, including empty arguments and compiler flag names.
+Run the [greeting example](../examples/cli.parcel) with `parcel run examples/cli.parcel -- --greeting "Good morning" Ada`. The compiler passes all UTF-8 arguments after the first `--` to the program, including empty arguments and compiler flag names.
 
 `cli.argv()` returns the complete argument list and `cli.args()` skips the program name. Both return `Result<List<string>,string>` with owned strings. Invalid UTF-8 or an unavailable process argument vector yields an error. Process argument capture supports glibc and macOS. Parsing a supplied list works independently of capture.
 
