@@ -47,32 +47,36 @@ pub declare error():string {
         case Err(_) { return "backend error" }
     }
 }
-pub declare create():int { unsafe { return kc_new(0) } }
-pub declare create_optimized():int { unsafe { return kc_new(1) } }
-pub declare release(h:int):int { unsafe { return kc_free(h) } }
+pub struct Unit { pub raw:int }
+pub declare create(optimize:boolean):Unit {
+    var level:i32 = 0
+    if optimize { level = 1 }
+    unsafe { return Unit { raw:kc_new(level) } }
+}
+pub declare release(h:ref mut Unit):int { unsafe { return kc_free(h.raw) } }
 -- Mode 0 defines a function, 1 imports a symbol and 2 supplies the output primitive.
-pub declare symbol(h:int, name:string, signature:string, imported:i32):int {
+pub declare symbol(h:ref mut Unit, name:string, signature:string, imported:i32):int {
     const n = copy(ref name)
     const s = copy(ref signature)
     unsafe {
-        const id = kc_declare(h, n as cstr, s as cstr, imported)
+        const id = kc_declare(h.raw, n as cstr, s as cstr, imported)
         bt_heap_free(n)
         bt_heap_free(s)
         return id
     }
 }
-pub declare define_native(h:int, id:int, source:string):int {
+pub declare define_native(h:ref mut Unit, id:int, source:string):int {
     const p = copy(ref source)
     unsafe {
-        const status = kc_define_native(h, id, p as cstr)
+        const status = kc_define_native(h.raw, id, p as cstr)
         bt_heap_free(p)
         return status
     }
 }
-pub declare define(h:int, id:int, source:string):int {
+pub declare define(h:ref mut Unit, id:int, source:string):int {
     const p = copy(ref source)
     unsafe {
-        const status = kc_define(h, id, p as cstr)
+        const status = kc_define(h.raw, id, p as cstr)
         bt_heap_free(p)
         return status
     }
@@ -86,21 +90,21 @@ pub declare float_bits(text:ref string, single:i32):int {
     }
 }
 
-pub declare data(h:int, name:string, text:string):int {
+pub declare data(h:ref mut Unit, name:string, text:string):int {
     const n = copy(ref name)
     const p = copy(ref text)
     const raw = bytes.from_utf8(ref text)
     unsafe {
-        const id = kc_data(h, n as cstr, p as cstr, (raw.len() + 1) as usize)
+        const id = kc_data(h.raw, n as cstr, p as cstr, (raw.len() + 1) as usize)
         bt_heap_free(p)
         bt_heap_free(n)
         return id
     }
 }
-pub declare emit(h:int, path:string):int {
+pub declare emit(h:ref mut Unit, path:string):int {
     const p = copy(ref path)
     unsafe {
-        const status = kc_emit(h, p as cstr)
+        const status = kc_emit(h.raw, p as cstr)
         bt_heap_free(p)
         return status
     }
@@ -149,38 +153,38 @@ pub declare cache_save(binary:ref string) {
     }
 }
 
-pub declare debug_file(h:int, file:ref string, source:ref string):int {
+pub declare debug_file(h:ref mut Unit, file:ref string, source:ref string):int {
     const p = copy(ref file)
     const s = copy(ref source)
     unsafe {
-        const status = kc_debug_file(h, p as cstr, s as cstr)
+        const status = kc_debug_file(h.raw, p as cstr, s as cstr)
         bt_heap_free(p)
         bt_heap_free(s)
         return status
     }
 }
 
-pub declare debug_function(h:int, file:ref string, name:ref string):int {
+pub declare debug_function(h:ref mut Unit, file:ref string, name:ref string):int {
     const p = copy(ref file)
     const n = copy(ref name)
     unsafe {
-        const status = kc_debug_function(h, p as cstr, n as cstr)
+        const status = kc_debug_function(h.raw, p as cstr, n as cstr)
         bt_heap_free(p)
         bt_heap_free(n)
         return status
     }
 }
 
-pub declare debug_local(h:int, name:ref string, ty:ref string, offset:int):int {
+pub declare debug_local(h:ref mut Unit, name:ref string, ty:ref string, offset:int):int {
     const n = copy(ref name)
     const t = copy(ref ty)
     unsafe {
-        const status = kc_debug_local(h, n as cstr, t as cstr, offset)
+        const status = kc_debug_local(h.raw, n as cstr, t as cstr, offset)
         bt_heap_free(n)
         bt_heap_free(t)
         return status
     }
 }
-pub declare debug_block(h:int, block:int, start:int):int {
-    unsafe { return kc_debug_block(h, block, start) }
+pub declare debug_block(h:ref mut Unit, block:int, start:int):int {
+    unsafe { return kc_debug_block(h.raw, block, start) }
 }

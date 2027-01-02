@@ -30,7 +30,7 @@ caller moves the original into `second`, using `message` again is a compile erro
 - Parcel infers local types. Use `const` for immutable bindings and `var` for mutable ones.
 - The compiler checks moves, shared borrows (`ref`) and exclusive borrows (`ref mut`).
 - [Contracts](examples/contracts.parcel) use `proof` for conditions and `incorrect` to handle failures.
-- Cranelift emits native objects. The host C toolchain links them with Parcel’s [runtime](std/runtime/).
+- Parcel emits native objects through LLVM or Cranelift. The host C toolchain links them with Parcel’s [runtime](std/runtime/).
 
 ## Prerequisites & Build
 
@@ -61,6 +61,24 @@ Later builds reuse the local compiler. Keep the binary, Cranelift bridge,
 `BUILD` and `SHA256SUMS` together in `target/bootstrap/`.
 
 See the [guide](docs/GUIDE.md) for prebuilt Linux packages and compiler tests.
+
+### Build with LLVM on x86-64 Linux
+
+From the same Nix shell, run
+
+```bash
+bash tools/bootstrap/cli.sh --llvm
+export PARCEL_CC="$(command -v cc)"
+target/llvm/parcel run examples/mvp.parcel
+bash tools/bootstrap/llvm_check.sh
+```
+
+The [LLVM compiler](compiler/llvm/llvm.parcel) calls LLVM directly through
+Parcel's C FFI. The first build uses the Rust seed. Subsequent builds use
+`target/llvm/parcel` without Cargo, Rust or the Cranelift bridge. This build
+supports `-g` and `--release` and recompiles whole modules. The default
+Cranelift build retains its incremental cache. See the
+[LLVM bootstrap instructions](docs/SELF_HOSTING.md#llvm-bootstrap).
 
 ## Quickstart
 

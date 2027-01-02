@@ -12,6 +12,7 @@
           packages = [ self.packages.${pkgs.stdenv.hostPlatform.system}.default ];
         };
         default = pkgs.mkShell {
+          PARCEL_LLVM_LIB = "${pkgs.llvmPackages.llvm.lib}/lib";
           packages = with pkgs; [ cargo rustc rustfmt clippy python3 shellcheck ]
             ++ pkgs.lib.optionals pkgs.stdenv.hostPlatform.isLinux [ pkgs.bubblewrap ];
         };
