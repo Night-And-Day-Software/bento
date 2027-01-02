@@ -49,6 +49,7 @@ pub declare error():string {
 pub declare create():int { unsafe { return kc_new(0) } }
 pub declare create_optimized():int { unsafe { return kc_new(1) } }
 pub declare release(h:int):int { unsafe { return kc_free(h) } }
+-- Mode 0 defines a function, 1 imports a symbol and 2 supplies the output primitive.
 pub declare symbol(h:int, name:string, signature:string, imported:i32):int {
     const n = copy(ref name)
     const s = copy(ref signature)

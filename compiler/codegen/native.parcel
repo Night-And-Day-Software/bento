@@ -418,14 +418,11 @@ declare wrapper(m:ref semantic.Module, site:int, callee:int):Result<string,strin
 }
 
 declare runtime_import(name:string, sig:string):int {
-    if name == "putchar" && sig == "(i32) -> i32" { return 0 }
     if name == "strdup" && sig == "(i64) -> i64" { return 3 }
     if name == "free" && sig == "(i64)" { return 4 }
-    if name == "puts" && sig == "(i64) -> i32" { return 5 }
     if name == "strcmp" && sig == "(i64, i64) -> i32" { return 6 }
     if name == "strtod" && sig == "(i64, i64) -> f64" { return 7 }
     if name == "strtof" && sig == "(i64, i64) -> f32" { return 8 }
-    if name == "write" && sig == "(i32, i64, i64) -> i64" { return 10 }
     if name == "abort" && sig == "()" { return 11 }
     if name == "realloc" && sig == "(i64, i64) -> i64" { return 16 }
     if name == "malloc" && sig == "(i64) -> i64" { return 13 }
@@ -2058,7 +2055,7 @@ declare populate(m:ref semantic.Module, graph:ref List<mir.Op>, h:int, inputs:re
         if clif.debug_file(h, ref item.file, ref item.source) < 0 { return Err(clif.error()) }
         debug_handle = h
     }
-    if clif.symbol(h, "putchar", "(i32) -> i32", 1) != 0 { return Err(clif.error()) }
+    if clif.symbol(h, "kd_byte", "(i32) -> i32", 0) != 0 { return Err(clif.error()) }
     if clif.symbol(h, "kd_digits", "(i64)", 0) != 1 { return Err(clif.error()) }
     if clif.symbol(h, "kd_print", "(i64)", 0) != 2 { return Err(clif.error()) }
     -- Unsigned division also handles the magnitude of the minimum signed value.
@@ -2068,14 +2065,17 @@ declare populate(m:ref semantic.Module, graph:ref List<mir.Op>, h:int, inputs:re
     if clif.define_native(h, 2, print) < 0 { return Err(clif.error()) }
     if clif.symbol(h, "strdup", "(i64) -> i64", 1) != 3 { return Err(clif.error()) }
     if clif.symbol(h, "free", "(i64)", 1) != 4 { return Err(clif.error()) }
-    if clif.symbol(h, "puts", "(i64) -> i32", 1) != 5 { return Err(clif.error()) }
+    if clif.symbol(h, "kd_line", "(i64) -> i32", 0) != 5 { return Err(clif.error()) }
     if clif.symbol(h, "strcmp", "(i64, i64) -> i32", 1) != 6 { return Err(clif.error()) }
     if clif.symbol(h, "strtod", "(i64, i64) -> f64", 1) != 7 { return Err(clif.error()) }
     if clif.symbol(h, "strtof", "(i64, i64) -> f32", 1) != 8 { return Err(clif.error()) }
     if clif.symbol(h, "kd_char", "(i64)", 0) != 9 { return Err(clif.error()) }
     if clif.define(h, 9, char_writer(false)) < 0 { return Err(clif.error()) }
     if clif.data(h, "kd_true", "true") != 0 || clif.data(h, "kd_false", "false") != 1 { return Err(clif.error()) }
-    if clif.symbol(h, "write", "(i32, i64, i64) -> i64", 1) != 10 { return Err(clif.error()) }
+    if clif.symbol(h, "parcel_write_all", "(i32, i64, i64) -> i64", 2) != 10 { return Err(clif.error()) }
+    const byte_writer = "function %byte(i32) -> i32 {{\n ss0 = explicit_slot 1\nblock0(v0: i32):\n v1 = stack_addr.i64 ss0\n istore8 v0, v1\n v2 = iconst.i32 1\n v3 = iconst.i64 1\n v4 = call fn10(v2, v1, v3)\n return v0\n}}"
+    const line_writer = "function %line(i64) -> i32 {{\nblock0(v0: i64):\n v1 = iconst.i64 0\n jump block1(v1)\nblock1(v2: i64):\n v3 = iadd v0, v2\n v4 = load.i8 v3\n v5 = iadd_imm v2, 1\n brif v4, block1(v5), block2\nblock2:\n v6 = iconst.i32 1\n v7 = call fn10(v6, v0, v2)\n v8 = iconst.i32 10\n v9 = call fn0(v8)\n return v9\n}}"
+    if clif.define_native(h, 0, byte_writer) < 0 || clif.define_native(h, 5, line_writer) < 0 { return Err(clif.error()) }
     if clif.symbol(h, "abort", "()", 1) != 11 { return Err(clif.error()) }
     if clif.data(h, "kd_bounds", "array index out of bounds\n") != 2 { return Err(clif.error()) }
     if clif.symbol(h, "strlen", "(i64) -> i64", 1) != 12 { return Err(clif.error()) }

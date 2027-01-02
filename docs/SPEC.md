@@ -1013,7 +1013,9 @@ declare main() {
 
 ### Runtime
 
-The Rust bootstrap compiler embeds the Parcel runtime sources and compiles them in a separate scope into each program object. [Memory and strings](../std/memory.parcel), [heap storage](../std/storage.parcel), [output](../std/io.parcel), [formatting](../std/format.parcel), [decimal conversion](../std/decimal.parcel) and [wide arithmetic](../std/wide.parcel) share the same parser, type checks and MIR verification as user functions. The 64-bit runtime calls the host C library for memory and I/O. Floating-point remainder uses libm. The [Rust allocation observer](../tests/fixtures/trace.rs) is linked only in cleanup tests.
+The Rust bootstrap compiler embeds the Parcel runtime sources and compiles them in a separate scope into each program object. [Memory and strings](../std/memory.parcel), [heap storage](../std/storage.parcel), [output](../std/io.parcel), [formatting](../std/format.parcel), [decimal conversion](../std/decimal.parcel) and [wide arithmetic](../std/wide.parcel) share the same parser, type checks and MIR verification as user functions. The 64-bit runtime still calls the host C library for memory and file operations. Floating-point remainder uses libm. The [Rust allocation observer](../tests/fixtures/trace.rs) is linked only in cleanup tests.
+
+On x86-64 Linux, both compilers emit a private [output primitive](../bootstrap/codegen/output.rs) that calls the kernel directly for `io.println` and runtime diagnostic writes. It retries interrupted and short writes. Output is unbuffered and `println` does not report write errors. When mixing C stdio with Parcel output, flush buffered C output before calling `println` to preserve order. Other targets use the host `write` function. Explicit C imports still resolve through the platform ABI.
 
 ## 21. Compiler architecture
 

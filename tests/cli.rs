@@ -620,6 +620,7 @@ fn c_abi_and_unsafe_scope() {
         "run",
         r#"@bake(std.io)
 declare extern "C" puts(s:ptr<const u8>):i32
+declare extern "C" fflush(stream:usize):i32
 extern "C" {
     declare strlen(s: cstr) -> usize
     declare abs(n: i32) -> i32
@@ -630,6 +631,7 @@ pub declare length() -> usize { unsafe { return strlen(c"é") } }
 declare main() {
     unsafe {
         puts(c"hello {C}")
+        fflush(0) -- Flush buffered C output before direct Parcel writes.
         io.println(abs(-42))
         io.println(tolower(-1))
         io.println(cos(0.0))

@@ -16,6 +16,28 @@ export PARCEL_CC
 "$compiler" --help | grep -q 'check|build|run|test'
 "$compiler" --version | grep -qx 'parcel 0.1.0'
 "$compiler" check examples/mvp.parcel
+cat >"$work/output.parcel" <<'SOURCE'
+@bake(std.io)
+declare main() {
+    io.println("")
+    io.println("café")
+    io.println('🦀')
+    io.println(true)
+    io.println(false)
+    io.println(-42)
+    io.println(1.25)
+}
+SOURCE
+"$compiler" build "$work/output.parcel" -o "$work/output"
+"$work/output" >"$work/out"
+printf '\ncafé\n🦀\ntrue\nfalse\n-42\n1.25\n' | cmp - "$work/out"
+if [[ $(uname -sm) == "Linux x86_64" ]]; then
+    nm -u "$work/output" >"$work/imports"
+    if grep -E '[[:space:]](puts|putchar|write)(@|$)' "$work/imports"; then
+        echo 'unexpected C output import' >&2
+        exit 1
+    fi
+fi
 "$compiler" run examples/stdlib.parcel >"$work/out"
 printf 'Hello, Parcel\n42\n7\n10\n1.41421356237309\n' | cmp - "$work/out"
 cat >"$work/float.parcel" <<'SOURCE'

@@ -5,7 +5,6 @@ extern "C" {
     declare free(p: ptr<mut u8>)
     declare memcpy(dst: ptr<mut u8>, src: cstr, bytes: usize) -> ptr<mut u8>
     declare strlen(text: cstr) -> usize
-    declare write(fd: i32, text: cstr, size: usize) -> isize
     declare abort()
 }
 
@@ -52,14 +51,14 @@ declare drop(text: ptr<mut u8>) {
 declare print_string(text: cstr) {
     unsafe {
         runtime_event(61, text)
-        puts(text)
+        output_line(text)
     }
 }
 
 declare fail(message: cstr) {
     unsafe {
-        write(2, message, strlen(message))
-        write(2, c"\n", 1)
+        runtime_write(2, message, strlen(message))
+        runtime_write(2, c"\n", 1)
         abort()
     }
 }

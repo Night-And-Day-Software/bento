@@ -839,3 +839,23 @@
   relocation rebinding. Verified seed checksums, both bridge exports,
   branch ancestry and whitespace. The remaining release checks are the
   self-hosted build, output checksums, native MVP, CLI and Parcel suites.
+
+## Native console output on x86-64 Linux
+
+- Routed scalar `io.println` and diagnostic writes through one private Linux
+  syscall helper shared by the seed and the self-hosted compiler's bridge.
+  It retries interrupted and short writes. Explicit C imports stay separate.
+- Added output and symbol checks for UTF-8, empty strings, booleans, signed
+  numbers and floats. Checked the fallback in Windows and macOS objects.
+  C stdio callers must flush buffered output before switching to Parcel.
+- Bootstrap lint and 147 workspace tests passed. The independent model
+  matched 522 native traces and rejected 207 invalid sequences. Branch,
+  projection and propagation cleanup matched native destructor output.
+- Verified the local seed and rebuilt compiler checksums, CLI checks and
+  126 Parcel tests across 17 suites. Both compilers printed 35 for §27,
+  passed mixed C output, long UTF-8 and /dev/full checks, and emitted
+  scalar programs without puts, putchar or write imports. Spec file links,
+  ShellCheck and staged whitespace checks passed.
+- Other targets still use host write and were not run natively. File I/O,
+  memory allocation, some formatting and startup still use host libraries.
+  No isolated multi-generation bootstrap audit was run.

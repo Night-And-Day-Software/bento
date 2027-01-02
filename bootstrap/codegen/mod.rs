@@ -4,6 +4,7 @@ mod debug;
 mod format;
 mod heap;
 mod numeric;
+mod output;
 use crate::ast::{Mode, Ty};
 use crate::mir::{self as mir, Inst};
 use anyhow::{Result, anyhow};
@@ -101,6 +102,8 @@ fn emit_object(
     )?;
     // The runtime has its own function indices and cannot see user declarations.
     let runtime = crate::parser::parse(concat!(
+        // Only the embedded runtime can name this compiler-provided operation.
+        "declare extern \"C\" runtime_write(fd: i32, text: cstr, size: usize) -> isize\n",
         include_str!("../../std/io.parcel"),
         include_str!("../../std/memory.parcel"),
         include_str!("../../std/storage.parcel"),
@@ -179,7 +182,11 @@ fn emit(
                 } else {
                     import.symbol.clone()
                 };
-                module.declare_function(&symbol, Linkage::Import, &sig)?
+                if runtime && symbol == "runtime_write" {
+                    output::writer(module, &sig)?
+                } else {
+                    module.declare_function(&symbol, Linkage::Import, &sig)?
+                }
             } else if runtime {
                 module.declare_function(&format!("parcel_{}", f.name), Linkage::Local, &sig)?
             } else {
@@ -901,6 +908,13 @@ mod tests {
                 .unwrap();
             let bytes = super::emit_object(&program, isa, None, None).unwrap();
             assert!(bytes.starts_with(magic), "{target}");
+            use object::{Object, ObjectSymbol};
+            let file = object::File::parse(bytes.as_slice()).unwrap();
+            let imports = file
+                .symbols()
+                .filter(|s| s.is_undefined())
+                .any(|s| matches!(s.name(), Ok("write" | "_write")));
+            assert_eq!(imports, !target.contains("linux"), "{target}");
         }
     }
 

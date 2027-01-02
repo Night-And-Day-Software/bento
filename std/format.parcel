@@ -92,6 +92,6 @@ declare print_f64(value: f64) { print_float(value, 15) }
 
 declare print_float(value: f64, precision: int) {
     const text = format_float(value, 0, precision, 0)
-    unsafe { puts(text as cstr) }
+    unsafe { output_line(text as cstr) }
     drop(text)
 }

@@ -5,6 +5,8 @@ mod cache;
 mod debug;
 mod incremental;
 mod locations;
+#[path = "../../../../bootstrap/codegen/output.rs"]
+mod output;
 use anyhow::{Result, anyhow, ensure};
 use cranelift_codegen::{
     ir,
@@ -254,14 +256,21 @@ pub unsafe extern "C" fn kc_declare(
             let proto = u.parse(&format!("function %prototype{sig} {{\n}}"))?;
             u.prototypes.insert(sig.clone(), proto.signature.clone());
         }
-        let linkage = if import != 0 {
-            Linkage::Import
+        let id = if import == 2 {
+            ensure!(
+                name == "parcel_write_all" && sig == "(i32, i64, i64) -> i64",
+                "invalid output primitive"
+            );
+            output::writer(&mut u.module, &u.prototypes[&sig])?
         } else {
-            Linkage::Export
+            let linkage = if import != 0 {
+                Linkage::Import
+            } else {
+                Linkage::Export
+            };
+            u.module
+                .declare_function(&name, linkage, &u.prototypes[&sig])?
         };
-        let id = u
-            .module
-            .declare_function(&name, linkage, &u.prototypes[&sig])?;
         u.functions.push((id, import != 0));
         Ok(i64::from(id.as_u32()))
     })
