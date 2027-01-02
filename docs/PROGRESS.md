@@ -1051,5 +1051,17 @@ and program argument forwarding. The self-hosted CLI accepts UTF-8 arguments.
   x86-64 Linux. The pinned release includes its own Cranelift bridge. Keep the
   Rust seed for independent source builds and Cranelift for the existing
   distribution, backend comparisons and reproducibility checks.
-- Bootstrap lint and all 152 Cargo workspace tests passed. Native rebuilds,
-  release bootstrap and backend checks are in progress.
+- Bootstrap lint, all 152 workspace tests, documentation link checks and
+  whitespace checks passed. Both self-hosted compilers passed their checks,
+  printed `35`, passed 131 tests across 19 individual suites and matched
+  522 native traces with 207 invalid sequences rejected. The Rust seed
+  matched the same sequence model. The packaged launcher passed the new
+  command checks in a separate directory.
+- An LLVM edit to one imported function recompiled one and reused 15.
+  Checked fresh dev and release builds, changed debug lines, corrupted
+  artifacts, failed links and cache bypass. Verified both BUILD manifests.
+- The first release build exposed duplicate allocator imports in the old
+  compiler. Using a paired libc allocation for the benchmark path resolved
+  it. The checksum-verified bootstrap-0.1.0 archive built LLVM in a separate
+  output directory without invoking Cargo. Its final compiler matched the
+  local LLVM self-build byte for byte. Other host platforms remain untested.
