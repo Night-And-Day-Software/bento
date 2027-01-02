@@ -5,14 +5,14 @@ For VS Code, use the [Parcel extension](../README.md).
 Configure an LSP client for the language ID `parcel`, file pattern `*.parcel` (excluding the `package.parcel` manifest) and stdio transport. The server takes no arguments. From the repository root, build a stable local path for the editor command.
 
 ```sh
-nix build ./nix#parcel-lsp --out-link result-lsp
-realpath result-lsp/bin/parcel-lsp
+cargo build --locked --release --manifest-path editors/vscode/lsp/Cargo.toml
+realpath editors/vscode/lsp/target/release/parcel-lsp
 ```
 
 Use the printed absolute path as the command. Rebuild and restart the server after compiler changes. For a development build, use the executable at `editors/vscode/lsp/target/debug/parcel-lsp` after running the following commands from the repository root.
 
 ```sh
-nix develop ./nix
+bash tools/docker.sh
 cd editors/vscode/lsp
 cargo build --locked
 cargo test --locked

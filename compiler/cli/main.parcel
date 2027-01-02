@@ -245,7 +245,7 @@ declare cli():Result<int,string> {
     }
     const command = args.get(1)
     if command == "fmt" { return format_sources(ref args) }
-    if command == "--version" || command == "-V" { io.println("parcel 0.1.0"); return Ok(0) }
+    if command == "--version" || command == "-V" { io.println("parcel 0.2.0"); return Ok(0) }
     if command == "new" || command == "init" { return create_package(ref command, ref args) }
     if command == "add" || command == "remove" { return edit_dependencies(ref command, ref args) }
     if command == "clean" {

@@ -1065,3 +1065,46 @@ and program argument forwarding. The self-hosted CLI accepts UTF-8 arguments.
   it. The checksum-verified bootstrap-0.1.0 archive built LLVM in a separate
   output directory without invoking Cargo. Its final compiler matched the
   local LLVM self-build byte for byte. Other host platforms remain untested.
+
+## Parcel 0.2.0 preparation
+
+- Both compilers check signatures on local borrowed closure literals while
+  preserving the concrete environment. Added lifetime rules, native examples,
+  MIR tests and cross-compiler acceptance and rejection cases.
+- Replaced the Nix development shell with Docker. Added native seed archive
+  builds for Linux ARM64, macOS ARM64 and Intel, and Windows x86-64.
+  Self-hosted distribution remains Linux x86-64.
+- Baseline lint and 152 workspace tests passed. Updated lint, whitespace
+  checks and 36 self-hosted MIR tests passed. Full integration and native
+  release checks pending. Docker is unavailable on the development host.
+
+### Native verification and Linux ARM64 linking
+
+- Lint and all 153 workspace tests passed. The rebuilt x86-64 Linux compiler
+  printed 35, passed CLI checks and 133 tests across 19 suites, and matched
+  522 ownership traces with 207 invalid sequences rejected. Verified the
+  compiler manifest and ran the scoped closure example from the spec.
+- Docker LLVM bootstrap and all five package builds passed on GitHub Actions.
+  The broader Ubuntu ARM64 test exposed a GNU ld crash while linking the
+  semantic checker. Selected LLD for Linux AArch64 final links and added it
+  to the runner setup and installation requirements. Rechecking native CI.
+
+### Standalone native packages
+
+- The Linux ARM64 native suite and archive passed after selecting LLD.
+  The workspace rerun passed all 153 tests and documentation links checked out.
+- Added host runtime templates, in-process COFF, ELF and Mach-O relocation,
+  ASLR fixups and ad hoc Mach-O signing for standalone seed packages. Added
+  a separate x86-64 Linux seed archive. Packaging tests clear compiler
+  settings and remove developer tools from PATH before compiling programs.
+- Lint passed. Native verification is in progress. Custom native libraries
+  and C shims still need the external driver. The self-hosted Linux archive
+  retains its existing linker.
+
+### ELF runtime labels
+
+- Windows x86-64 and Apple silicon standalone archive tests passed with
+  developer tools removed from PATH. Both Linux runs exposed an assembly
+  label with ELF type STT_NOTYPE. Accept global symbols backed by a section,
+  including these labels. The corrected linker produced an x86-64 executable
+  that printed 35 with an empty PATH. Rechecking packages on native runners.

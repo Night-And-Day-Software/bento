@@ -1873,9 +1873,17 @@ impl Checker {
             if self.kind(value) == "Closure" {
                 const mutable = self.kind(i) == "Var"
                 const actual = self.closure(value, mutable)
-                const converted = self.coerce(value, actual, ty.clone())
-                if ty != "" && converted != ty { self.fail(value, "closure signature mismatch") }
-                ty = converted
+                -- An explicit capture list precedes the parameters. Its loans
+                -- belong to this concrete environment even with a signature.
+                const first = self.kind(self.child(value, 0))
+                if explicit && (first == "SharedCapture" || first == "ExclusiveCapture") {
+                    if self.text(value) != ty { self.fail(value, "closure signature mismatch") }
+                    ty = actual
+                } else {
+                    const converted = self.coerce(value, actual, ty.clone())
+                    if ty != "" && converted != ty { self.fail(value, "closure signature mismatch") }
+                    ty = converted
+                }
             } else {
                 const actual = self.expect(value, ty.clone())
                 if ty == "" { ty = actual }

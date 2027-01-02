@@ -14,16 +14,19 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, macos-latest, windows-latest]
+        os: [ubuntu-latest, ubuntu-24.04-arm, macos-latest, macos-15-intel, windows-latest]
     runs-on: ${{ matrix.os }}
     defaults:
       run:
         shell: bash
     steps:
       - uses: actions/checkout@v4
-      - name: Select MinGW on Windows
+      - name: Install LLD for Linux ARM64
+        if: matrix.os == 'ubuntu-24.04-arm'
+        run: sudo apt-get update && sudo apt-get install -y lld
+      - name: Use the standalone MSVC build on Windows
         if: runner.os == 'Windows'
-        run: echo "CC=gcc" >> "$GITHUB_ENV"
+        run: echo "PARCEL_STANDALONE=1" >> "$GITHUB_ENV"
       - name: Cache Rust dependencies
         uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
       - name: Set up sccache for the Windows seed
@@ -62,6 +65,7 @@ jobs:
       - run: target/debug/parcel test compiler/tests/semantic_tests.parcel
       - run: target/debug/parcel test compiler/tests/parser_tests.parcel
       - run: target/debug/parcel test compiler/tests/lexer_tests.parcel
+      - run: target/debug/parcel test examples/closure_tests.parcel
       - run: target/debug/parcel test examples/files_tests.parcel
       - run: target/debug/parcel test examples/json_tests.parcel
       - run: target/debug/parcel test examples/net_tests.parcel
@@ -76,23 +80,15 @@ jobs:
     timeout-minutes: 45
     steps:
       - uses: actions/checkout@v4
-      - uses: cachix/install-nix-action@2126ae7fc54c9df00dd18f7f18754393182c73cd # v31.9.1
-      - name: Bootstrap LLVM from the Rust seed
-        run: nix develop ./nix -c bash tools/bootstrap/cli.sh --llvm --from-rust
-      - name: Compare two successive LLVM self-builds
+      - name: Bootstrap LLVM and verify successive self-builds in Docker
         run: |
-          nix develop ./nix -c bash -euo pipefail <<'BASH'
+          bash tools/docker.sh bash -euo pipefail <<'BASH'
+          bash tools/bootstrap/cli.sh --llvm --from-rust
           bash tools/bootstrap/cli.sh --llvm
-          cp target/llvm/parcel "$RUNNER_TEMP/parcel-stage-b"
+          cp target/llvm/parcel /tmp/parcel-stage-b
           bash tools/bootstrap/cli.sh --llvm
           (cd target/llvm && sha256sum -c SHA256SUMS)
-          cmp "$RUNNER_TEMP/parcel-stage-b" target/llvm/parcel
-          BASH
-      - name: Verify LLVM code generation, Parcel suites and ownership traces
-        run: |
-          nix develop ./nix -c bash -euo pipefail <<'BASH'
-          PARCEL_CC=$(command -v cc)
-          export PARCEL_CC
+          cmp /tmp/parcel-stage-b target/llvm/parcel
           bash tools/bootstrap/llvm_check.sh
           bash tools/bootstrap/suites.sh target/llvm/parcel
           python3 tests/ownership_sequences.py target/llvm/parcel --self-hosted

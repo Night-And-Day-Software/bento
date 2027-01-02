@@ -5,9 +5,9 @@
 The GitHub package targets Ubuntu 22.04 and newer compatible glibc
 systems. You need Bash and a C compiler with development headers. On
 Ubuntu or Debian, install the toolchain with `sudo apt install build-essential`.
-You can use Parcel without Rust, Cargo or Nix.
+You can use Parcel without Rust, Cargo or Docker.
 
-This repository is private. Sign in with a GitHub account that has access.
+For the GitHub CLI installer, sign in with a GitHub account.
 If you have the GitHub CLI, run `gh auth login` first, then run
 
 ```bash
@@ -44,6 +44,30 @@ Linux installer does not support macOS, Windows or ARM yet.
 `parcel build` and package `parcel run` reuse unchanged work by default.
 Run `parcel build -v` to see how many functions were reused or whether the
 executable is fresh. Use `--no-incremental` to bypass the cache.
+
+## Install on Windows x86-64
+
+Download `parcel-windows-x86_64.tar.gz` and its `.sha256` file from the
+[release](https://github.com/Night-And-Day-Software/bento/releases).
+In PowerShell, open the download directory and run
+
+```powershell
+$archive = "parcel-windows-x86_64.tar.gz"
+$expected = ((Get-Content "$archive.sha256" -Raw) -split '\s+')[0]
+if ((Get-FileHash $archive -Algorithm SHA256).Hash -ne $expected) { throw "Checksum mismatch" }
+tar -xzf $archive
+if ($LASTEXITCODE -ne 0) { throw "Extraction failed" }
+$env:Path = "$PWD\parcel-windows-x86_64\bin;$env:Path"
+parcel --version
+parcel new hello
+cd hello
+parcel run
+```
+
+The portable compiler includes the runtime and linker. Ordinary programs
+need no MinGW, Visual Studio or Rust installation. The PATH change lasts
+for this PowerShell session. To keep using the compiler, add the extracted
+`bin` directory to your user PATH.
 
 ## Debugging with GDB
 
@@ -95,7 +119,7 @@ The Rust seed uses Logos and Chumsky. The Parcel compiler has its own frontend, 
 Run from the repository root. Keep the shell open for the test commands.
 
 ```sh
-nix develop ./nix
+bash tools/docker.sh
 bash tools/bootstrap/lint.sh
 bash tools/bootstrap/cli.sh
 cat target/bootstrap/BUILD
@@ -127,16 +151,16 @@ Run the isolated reproducibility audit on x86-64 Linux from the repository
 root with a fresh output directory.
 
 ```sh
-nix develop ./nix
+bash tools/docker.sh
 bash tools/bootstrap/bootstrap.sh target/abc-01
 ```
 
 ### Package the compiler
 
 To build an installer locally, run `bash tools/distribution/build.sh` and
-`bash tools/distribution/test.sh` in the Nix shell. The archive
-and checksum appear in `target/dist/`. Local Nix builds reference the
-Nix store. Use the Ubuntu-built GitHub artifact for distribution.
+`bash tools/distribution/test.sh` in the Docker shell. The archive
+and checksum appear in `target/dist/`. The local archive targets the container’s glibc.
+Use the Ubuntu-built GitHub artifact for distribution.
 
 For a package build, run the distribution build in place of the CLI build
 above. It accepts the same seed options. The installed build record is in

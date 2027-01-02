@@ -357,8 +357,21 @@ fn closure_cases(exe: &Path, file: &Path) {
             "var outer = [ref mut x] ():int => { var inner = [ref mut x] ():int => x; x = 2; return inner() }; outer()",
             Some("conflicting"),
         ),
+        ("const f:fn():int = [ref x] ():int => x; f(); x = 3", None),
         (
-            "const f:fn():int = [ref x] ():int => x",
+            "var f:fn mut():int = [ref mut x] ():int => x; f(); x = 3",
+            None,
+        ),
+        (
+            "const f:fn():int = [ref x] ():int => x; x = 3; f()",
+            Some("conflicting"),
+        ),
+        (
+            "var f:fn mut():int = [ref mut x] ():int => x; var g = f; f(); g()",
+            Some("moved"),
+        ),
+        (
+            "const f:fn():int = [ref x] ():int => x; const g:fn():int = f",
             Some("borrowed closure"),
         ),
         (

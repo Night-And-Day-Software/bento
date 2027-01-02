@@ -1,6 +1,6 @@
 # Working on Parcel
 
-Read [the Parcel v0.1 specification](docs/SPEC.md) before making changes. It describes a proposed language. The compiler in `compiler/` is written in Parcel and is self-hosting: it rebuilds itself byte for byte on x86-64 Linux (see [self-hosting](docs/SELF_HOSTING.md)). The Rust seed compiler in `bootstrap/` builds it. Keep the two in step. The standard library is in `std/` and its C runtime is in `std/runtime/`. The repository root is the Cargo workspace root. Use `nix develop ./nix` from there for the toolchain. Check the working tree before assuming that a crate, CLI command, or test suite exists.
+Read [the Parcel v0.1 specification](docs/SPEC.md) before making changes. It describes a proposed language. The compiler in `compiler/` is written in Parcel and is self-hosting: it rebuilds itself byte for byte on x86-64 Linux (see [self-hosting](docs/SELF_HOSTING.md)). The Rust seed compiler in `bootstrap/` builds it. Keep the two in step. The standard library is in `std/` and its C runtime is in `std/runtime/`. The repository root is the Cargo workspace root. Use `bash tools/docker.sh` from there for the toolchain. Check the working tree before assuming that a crate, CLI command, or test suite exists.
 
 ## Workflow
 
@@ -29,7 +29,7 @@ Read [the Parcel v0.1 specification](docs/SPEC.md) before making changes. It des
 - Use `parcel test <source.parcel>` for Parcel's own `declare test` blocks. Run each test file separately. Report which checks ran and any that were unavailable.
 - On x86-64 Linux, build current Parcel sources once with a compatible self-hosted compiler. Check `target/bootstrap/parcel` first. If needed, use a known-good compiler from another worktree read-only. Run the build from the current worktree so `cli.sh` stages a separate compiler and current Cranelift bridge here. Test the newly built binary and keep its `BUILD` and `SHA256SUMS` alongside it. Use the Rust seed (`bash tools/bootstrap/cli.sh --from-rust`) only if no compatible compiler is available or Rust bootstrap testing was explicitly requested.
 
-  From the repository root inside `nix develop ./nix`, set `PARCEL_SEED` to an absolute compiler path if using another worktree. Otherwise the example uses the local compiler.
+  If using another worktree, set `PARCEL_SEED` to an absolute compiler path before starting `bash tools/docker.sh`. The launcher mounts its directory read-only. Otherwise the example uses the local compiler.
 
   ```bash
   (

@@ -1211,9 +1211,35 @@ impl Expansion<'_> {
             }
             match statement {
                 Closure(..) => unreachable!("closures expanded during parsing"),
-                Bind(_, name, annotation, init) => {
+                Bind(mutable, name, annotation, init) => {
                     if let Some(t) = annotation {
                         t.name.0 = substitute(&t.name.0, types);
+                        // Check borrowed literals without erasing their record
+                        // and its loans into the owned dispatch enum.
+                        if t.mode == Mode::Owned
+                            && is_callable(&t.name.0)
+                            && let Some(e) = init
+                            && matches!(&*e, Expr::Record((owner, _), fields)
+                                if owner.rsplit('#').next().unwrap().starts_with("$closure")
+                                && fields.iter().any(|(_, v)| matches!(v, Expr::Borrow(..))))
+                        {
+                            if !*mutable && t.name.0.starts_with("$fn_mut<") {
+                                return Err((
+                                    t.name.1,
+                                    "borrowed fn mut requires a var closure".into(),
+                                ));
+                            }
+                            let ty = self.expr(e, &locals, types, None)?.expect("record type");
+                            self.check_callable(
+                                &format!("{ty}.call"),
+                                name.1,
+                                true,
+                                Some(&t.name.0),
+                            )?;
+                            *annotation = None;
+                            locals.insert(name.0.clone(), ty);
+                            continue;
+                        }
                         self.ensure(&t.name.0, t.name.1)?;
                     }
                     let hint = annotation.as_ref().map(|t| t.name.0.as_str());

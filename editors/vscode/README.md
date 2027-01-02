@@ -49,7 +49,7 @@ vscode/
   test/                        grammar, protocol and host checks
 ```
 
-For Parcel projects the compiler already provides templates. From the repository root enter `nix develop ./nix#parcel` once, then use `parcel new hello` or `parcel new tools --lib`. Run `parcel run` inside the application. The same compiler binary handles each invocation.
+For Parcel projects the compiler already provides templates. From the repository root enter `bash tools/docker.sh`, run `bash tools/bootstrap/cli.sh` and `export PATH="$PWD/target/bootstrap:$PATH"`, then use `parcel new hello` or `parcel new tools --lib`. Run `parcel run` inside the application. The same compiler binary handles each invocation.
 
 ## Coverage
 

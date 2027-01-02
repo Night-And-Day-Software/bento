@@ -147,6 +147,19 @@ declare test "closure loans follow aliases and returned references" {
     rejects("declare main() {{ const f = ():ref int => {{ const x = 1; return ref x }}; const a = f() }}", "escaping local reference")
 }
 
+declare test "annotated borrowed closures retain loans without erasing their environments" {
+    const shared = "var x = 1; const f:fn():int = [ref x] ():int => x"
+    const exclusive = "var x = 1; var f:fn mut():int = [ref mut x] ():int => x"
+    checked("declare main() {{ {shared}; f(); x = 2 }}")
+    checked("declare main() {{ {exclusive}; var g = f; g(); x = 2 }}")
+    rejects("declare main() {{ {shared}; x = 2; f() }}", "conflicting borrow")
+    rejects("declare main() {{ {exclusive}; var g = f; x = 2; g() }}", "conflicting borrow")
+    rejects("declare make():fn():int {{ {shared}; return f }}", "borrowed closure cannot become a function value")
+    rejects("declare main() {{ {shared}; const g:fn():int = f }}", "borrowed closure cannot become a function value")
+    rejects("declare main() {{ var x = 1; const f:fn mut():int = [ref x] ():int => x }}", "closure signature mismatch")
+    rejects("declare main() {{ var x = 1; const f:fn():boolean = [ref x] ():int => x }}", "closure signature mismatch")
+}
+
 declare test "owned captures move at construction and cannot leave a receiver" {
     rejects("declare main() {{ const s = \"a\"; const f = ():string => s.clone(); const t = s }}", "use of moved value")
     rejects("declare main() {{ const s = \"a\"; const f = ():string => s; f() }}", "cannot move through a reference")

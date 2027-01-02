@@ -99,9 +99,15 @@ static wchar_t *command_line(const char **argv) {
     return line;
 }
 
-int64_t bt_host_run(const char *path, const char **argv) {
+static int64_t run_child(const char *path, const char **argv, HANDLE output) {
     wchar_t *program = wide(path), *line = command_line(argv);
     STARTUPINFOW start = { .cb = sizeof(start) };
+    if (output) {
+        start.dwFlags = STARTF_USESTDHANDLES;
+        start.hStdInput = GetStdHandle(STD_INPUT_HANDLE);
+        start.hStdOutput = output;
+        start.hStdError = GetStdHandle(STD_ERROR_HANDLE);
+    }
     PROCESS_INFORMATION proc;
     int64_t result = -1;
     if (program && line && CreateProcessW(program, line, NULL, NULL, TRUE, 0,
@@ -115,6 +121,27 @@ int64_t bt_host_run(const char *path, const char **argv) {
     free(program);
     free(line);
     return result;
+}
+
+int64_t bt_host_run(const char *path, const char **argv) {
+    return run_child(path, argv, NULL);
+}
+
+int64_t bt_host_bench(const char *path) {
+    const char *argv[] = {path, NULL};
+    LARGE_INTEGER freq, start, end;
+    if (!QueryPerformanceFrequency(&freq) || !QueryPerformanceCounter(&start)) return -1;
+    SECURITY_ATTRIBUTES attr = {sizeof(attr), NULL, TRUE};
+    HANDLE sink = CreateFileW(L"NUL", GENERIC_WRITE, FILE_SHARE_READ | FILE_SHARE_WRITE,
+                              &attr, OPEN_EXISTING, 0, NULL);
+    if (sink == INVALID_HANDLE_VALUE) return -1;
+    int64_t status = run_child(path, argv, sink);
+    CloseHandle(sink);
+    if (status < 0 || !QueryPerformanceCounter(&end)) return -1;
+    if (status) return -1 - status;
+    int64_t ticks = end.QuadPart - start.QuadPart;
+    return ticks / freq.QuadPart * INT64_C(1000000000)
+         + ticks % freq.QuadPart * INT64_C(1000000000) / freq.QuadPart;
 }
 #else
 #include <errno.h>
@@ -505,6 +532,9 @@ static void capture_args(int argc, char **argv, char **envp) {
     host_argc = argc;
     host_argv = argv;
 }
+#elif defined(_MSC_VER)
+#define host_argc __argc
+#define host_argv __argv
 #elif defined(__APPLE__)
 #include <crt_externs.h>
 #define host_argc (*_NSGetArgc())

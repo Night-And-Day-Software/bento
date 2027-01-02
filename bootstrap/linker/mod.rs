@@ -1,3 +1,16 @@
+#[cfg(any(parcel_standalone, test))]
+mod arm64;
+#[cfg(any(parcel_standalone, test))]
+mod coff;
+#[cfg(any(all(parcel_standalone, target_os = "macos"), test))]
+mod sign;
+#[cfg(parcel_standalone)]
+mod standalone;
+
+pub(crate) fn standalone_enabled() -> bool {
+    cfg!(parcel_standalone) && std::env::var_os("CC").is_none()
+}
+
 use anyhow::{Context, Result, ensure};
 use std::{fs, path::Path, process::Command};
 #[derive(Default, clap::Args)]
@@ -39,10 +52,22 @@ pub fn link_program(
 }
 
 fn link_object(object: Vec<u8>, output: &Path, libraries: &Libraries, native: bool) -> Result<()> {
+    #[cfg(parcel_standalone)]
+    if standalone_enabled() {
+        ensure!(
+            libraries.is_empty(),
+            "native libraries require an explicit CC driver"
+        );
+        return standalone::link(&object, output);
+    }
     let dir = tempfile::tempdir()?;
     let obj = dir.path().join("program.o");
     fs::write(&obj, object)?;
     let mut cc = Command::new(std::env::var_os("CC").unwrap_or_else(|| "cc".into()));
+    // Ubuntu 24.04's AArch64 BFD linker crashes on the semantic checker.
+    // Keep the host driver for CRT selection and use LLD for final linking.
+    #[cfg(all(target_os = "linux", target_arch = "aarch64"))]
+    cc.arg("-fuse-ld=lld");
     if native {
         let entry = dir.path().join("start.S");
         fs::write(&entry, include_bytes!("../../std/runtime/start.S"))?;

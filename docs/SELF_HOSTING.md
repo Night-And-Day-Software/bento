@@ -46,7 +46,7 @@ Parcel. Both reject the program.
 
 ### Running the bridge smoke test
 
-From the repository root, run `nix develop ./nix`, then
+From the repository root, run `bash tools/docker.sh`, then
 `bash tools/bootstrap/bridge.sh`. The script builds the shared library,
 builds a Parcel driver with the Rust compiler and runs the driver to emit
 a new object. The platform linker produces a program that prints
@@ -55,7 +55,7 @@ It never receives Parcel source or invokes the Rust compiler.
 
 ### Step 7 native comparisons
 
-Run `bash tools/bootstrap/native.sh` from the workspace under the Nix shell.
+Run `bash tools/bootstrap/native.sh` from the workspace under the Docker shell.
 The [harness](../tools/bootstrap/native.sh) builds the object driver once,
 runs it on individual programs, links each fresh object with the host linker,
 then compares stdout and success status against Rust-built references.
@@ -108,7 +108,7 @@ still uses an external linker harness.
 
 ### Step 8 host linking
 
-Run `bash tools/bootstrap/linker.sh` from the workspace in the Nix shell.
+Run `bash tools/bootstrap/linker.sh` from the workspace in the Docker shell.
 The [build driver](../compiler/drivers/build.parcel) invokes the
 [Parcel linker](../compiler/linker/linker.parcel) with a list of arguments.
 On Linux x86-64, build and run it from the workspace as follows.
@@ -135,7 +135,7 @@ compiler or isolate the Rust toolchain.
 
 ### Step 9 command-line driver
 
-From the workspace under Linux x86-64 in the Nix shell, run
+From the workspace under Linux x86-64 in the Docker shell, run
 
 ```sh
 bash tools/bootstrap/lint.sh
@@ -180,10 +180,10 @@ itself still uses the bridge and platform services. Other C libraries and non-Li
 
 ### LLVM bootstrap
 
-Use `nix develop ./nix` from the root on x86-64 Linux. The locked shell
-sets `PARCEL_LLVM_LIB` and `PARCEL_LLVM_INCLUDE` to matching library and
-header directories. Outside Nix, set those variables or provide `llvm-config`
-on PATH. The compiler build uses a C++17 compiler and libstdc++ for the
+Use `bash tools/docker.sh` from the root on x86-64 Linux. The image
+provides LLVM 19 and `llvm-config` on PATH. For a native build, install
+`llvm-config` or set `PARCEL_LLVM_LIB` and `PARCEL_LLVM_INCLUDE` to matching
+library and header directories. The compiler build uses a C++17 compiler and libstdc++ for the
 [LLVM object cache](../compiler/llvm/cache.cpp). The tested library
 is LLVM 23.1.7.
 
@@ -228,10 +228,13 @@ Cranelift audit below and the distribution scripts still use the Rust bridge.
 ### Isolated bootstrap
 
 Run from the repository root on x86-64 Linux with unprivileged user
-namespaces available. Choose a new output directory for every build.
+namespaces available. This audit needs Bubblewrap and permission to create
+nested namespaces. If the container runtime blocks them, use a Debian
+trixie host with the [image dependencies](../Dockerfile) and skip the
+launcher. Choose a new output directory for every build.
 
 ```sh
-nix develop ./nix
+bash tools/docker.sh
 bash tools/bootstrap/bootstrap.sh target/abc-01
 ```
 
@@ -241,16 +244,16 @@ and bridge from the locked Cargo workspace. The seed builds A. Generation
 A builds B, B builds C and C builds a fourth executable D to check that C
 can rebuild the compiler. Each generation lives in its own directory under
 the requested output root. The script records the seed hash, Git revision,
-source and library hashes, Nix closure paths and compiler hashes.
+source and library hashes, Debian package versions, tool and compiler hashes.
 
 [Isolation](../tools/bootstrap/isolated.sh) uses Bubblewrap with a private
 PID namespace, a fresh temporary directory and a cleared environment.
 The only compiler mounted is the current executable at `/compiler`.
 Read-only mounts supply the source snapshot, one bridge shared library
-and the Nix store closure for the C toolchain and shell utilities. The
+and selected system executables, headers and libraries. The
 workspace, Rust seed and prior output directories are outside the namespace.
 The compiler always sees the same source paths and builds with
-`build compiler/cli/main.parcel -L /lib -l parcel_clif -o /out/parcel`.
+`build compiler/cli/main.parcel -L /bridge -l parcel_clif -o /out/parcel`.
 Only the new output directory persists. Tests also receive a localhost
 hosts file and generated ownership cases. Local socket tests use host
 networking.
@@ -292,10 +295,10 @@ target/abc-01/C/parcel test examples/tests.parcel
 
 On Linux the [packaging script](../tools/bootstrap/package.sh) adds an ELF
 search path relative to the executable with patchelf. The CLI built by
-cli.sh finds the bridge in `../debug`. Each bootstrap generation finds it
+cli.sh finds the bridge beside the executable. Each bootstrap generation finds it
 in `../lib`. Keep these directories together when copying artifacts.
 Direct startup and checking need no LD_LIBRARY_PATH. Native linking still
-needs a C compiler and runtime sources. On NixOS, use the workspace commands
+needs a C compiler and runtime sources. Use the workspace commands
 above with PARCEL_CC set.
 
 The build compares the original compiler outputs before packaging. Under
@@ -312,7 +315,7 @@ sha256sum -c compilers.sha256
 ## Profiling the compiler
 
 On x86-64 Linux, run the [benchmark](../tools/bootstrap/profile.sh) from
-the workspace root inside `nix develop ./nix` after building the CLI.
+the workspace root inside `bash tools/docker.sh` after building the CLI.
 It times a check and an uncached self-build, then verifies that the new
 compiler runs the §27 example and prints `35`. To compare revisions,
 pass both compiler paths as arguments. Keep each compiler beside its

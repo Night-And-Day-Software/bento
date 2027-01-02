@@ -180,6 +180,26 @@ declare main() {
 
 An alternative entry point is `declare main(args:List<string>):int`.
 
+### Signatures on borrowed local closures
+
+A literal with an explicit borrow list can have a local signature annotation.
+Use `const` with `fn` and `var` with `fn mut`. Parameter and result types must
+match the literal. The annotation checks the signature and preserves the
+concrete closure type, including its loans. It does not create an owned
+function value. Returning the closure as an owned callable, passing it to
+an owned callable parameter or assigning it to an owned callable is an error.
+
+```parcel
+declare main() {
+    var n = 41
+    const read:fn():int = [ref n] ():int => n
+    if read() != 41 { panic("expected 41") }
+    var bump:fn mut():int = [ref mut n] ():int => { n += 1; return n }
+    bump()
+    if n != 42 { panic("expected 42") }
+}
+```
+
 ### Function values
 
 Use `fn(int):int` for a callable taking one integer and returning an integer. List parameter types in order, use `fn():int` for no arguments and `fn(int):void` for no result. A bare non-generic Parcel function name produces a function value. A shared closure converts to a function value when a binding, argument, assignment or return requires that signature. Calls borrow the value, so it can be called repeatedly.
@@ -216,7 +236,7 @@ declare main() {
 }
 ```
 
-The bootstrap compiler uses a private tagged representation per signature and receiver mode with inline capture storage. Moving or copying the value follows the ownership rules for that representation. Parameters and non-void results must be owned. Both `fn` and `fn mut` reject borrowed environments and captures containing custom destructors. Recursive inline layouts, including a closure capturing a function value of its own signature, are unsupported. The representation has no stable C ABI. See the [function tests](../examples/function_tests.parcel).
+The bootstrap compiler uses a private tagged representation per signature and receiver mode with inline capture storage. Moving or copying the value follows the ownership rules for that representation. Parameters and non-void results must be owned. Conversion to owned `fn` and `fn mut` values rejects borrowed environments and captures containing custom destructors. Recursive inline layouts, including a closure capturing a function value of its own signature, are unsupported. The representation has no stable C ABI. See the [function tests](../examples/function_tests.parcel).
 
 ## 8. Mathematical contracts
 
@@ -329,7 +349,14 @@ declare select<@a>(first:ref @a string, second:ref @a string):ref @a string {
 }
 ```
 
-Infer lifetimes where possible. Begin with conservative lexical borrow checking, then introduce non-lexical lifetimes.
+A local borrow remains live while a reachable continuation can use it.
+For a [borrowed closure](#signatures-on-borrowed-local-closures), this includes
+calls through a moved binding, uses of copies and uses of references derived
+from calls. At a branch join, protect loans needed on any continuing path.
+A loop back edge counts as a continuation. A later iteration can therefore
+keep a capture live after the last call in the loop body. Shared captures
+exclude writes and moves. Exclusive captures also exclude independent reads.
+Once the last use passes on a path, the source is available again.
 
 ### Bootstrap lifetime and rebinding rules
 
@@ -1108,7 +1135,7 @@ The [self-hosted compiler](../compiler/) is written in Parcel. The [Rust seed](.
 ├── editors/vscode/
 ├── tools/bootstrap/ tools/distribution/
 ├── skills/
-└── nix/
+└── Dockerfile
 ```
 
 ## 24. Packages and CLI
@@ -1160,6 +1187,23 @@ The installed, self-hosted `parcel` provides `new`, `init`, `add`, `remove`, `cl
 All three compilers cache persistent builds beside the executable in `.parcel-cache/`. The Rust seed resolves and parses imports on each invocation. The self-hosted compiler first validates a dependency manifest against the current package mappings, source contents, canonical paths, module folder entries and local candidates that can shadow bundled imports. When the source paths and contents, compiler, target, options, linker environment and executable digest match, the compiler skips semantic checks, code generation and linking. Self-hosted builds also track runtime sources and the loaded backend library. After an edit, both backends check the full program. Cranelift reuses unchanged functions and rebuilds relocations. LLVM partitions unoptimized builds into up to 16 objects and caches each by its bitcode, including debug metadata. A change in one partition can invalidate all functions in that partition. Optimized LLVM builds cache a single object to preserve whole-module optimization. Use `parcel clean` to remove package caches. Explicit native library options (`-L` or `-l`) disable reuse.
 
 Use `-v` or `--verbose` for reuse counts or a fresh build message on stderr. Use `--no-incremental` to bypass the cache, for example after replacing a system linker or library in place. Remove the adjacent cache directory to clear standalone or custom output caches.
+
+### Standalone native packages
+
+The Rust seed built with `PARCEL_STANDALONE=1` embeds a runtime executable
+for its host. The [linker](../bootstrap/linker/standalone.rs) resolves the
+generated object against that runtime, fills separate executable and writable
+regions, and records pointers to rebase on startup. Mach-O builds refresh
+the template's ad hoc signature. Programs use the host OS libraries without
+running a C compiler, assembler, external linker or signing command.
+
+The template reserves 16 MiB for code and read-only data, 4 MiB for writable
+data and space for 65,535 pointer fixups. These reservations also increase
+the size of small executables. Linking other native libraries, importing
+symbols outside the runtime or generating C aggregate or variadic shims
+requires an explicit GCC-compatible `CC` driver. Setting `CC` selects that
+external path even for ordinary builds. The self-hosted compiler continues
+to use its own platform linker.
 
 ### Native debugging
 
@@ -1482,7 +1526,7 @@ length. The interface assumes trusted compiler-generated IR.
 The [Parcel bindings](../compiler/backend/clif.parcel) copy strings to temporary
 NUL-terminated Parcel heap buffers and release them after use. The [smoke driver](../compiler/drivers/bridge.parcel)
 targets Linux x86-64. Its object calls puts and returns 35. Run
-`bash tools/bootstrap/bridge.sh` in the workspace under the Nix shell.
+`bash tools/bootstrap/bridge.sh` in the workspace under the Docker shell.
 
 ### Standalone native object driver
 

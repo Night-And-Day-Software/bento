@@ -105,14 +105,13 @@ impl Expansion<'_> {
         Ok(())
     }
 
-    pub(super) fn wrap(
-        &mut self,
-        e: &mut Expr,
-        target: Name,
+    pub(super) fn check_callable(
+        &self,
+        key: &str,
+        s: Span,
         environment: bool,
         hint: Option<&str>,
     ) -> Result<String> {
-        let (key, s) = target;
         let f = self
             .out
             .functions
@@ -136,6 +135,17 @@ impl Expansion<'_> {
                 ),
             ));
         }
+        Ok(ty)
+    }
+
+    pub(super) fn wrap(
+        &mut self,
+        e: &mut Expr,
+        (key, s): Name,
+        environment: bool,
+        hint: Option<&str>,
+    ) -> Result<String> {
+        let ty = self.check_callable(&key, s, environment, hint)?;
         self.ensure(&ty, s)?;
         let (_, targets) = self.dispatch.get_mut(&ty).unwrap();
         let r = self

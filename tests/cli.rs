@@ -1084,7 +1084,7 @@ fn mutable_closure_captures() {
         "{}",
         String::from_utf8_lossy(&out.stderr)
     );
-    assert!(String::from_utf8_lossy(&out.stdout).contains("6 passed"));
+    assert!(String::from_utf8_lossy(&out.stdout).contains("7 passed"));
     for (body, expected) in [
         ("const f = ():int => { n += 1; return n }; f()", "immutable"),
         ("const f = [ref mut n] ():int => n", "var closure"),
@@ -1134,6 +1134,50 @@ fn mutable_closure_captures() {
 }
 
 #[test]
+fn scoped_callable_annotations_preserve_loans() {
+    let out = invoke(
+        "run",
+        r#"
+        declare value():int { return 1 }
+        declare main() {
+            var x = 40
+            const owned:fn():int = value
+            const read:fn():int = [ref x] ():int => x
+            if read() != 40 { panic("shared") }
+            var add:fn mut(int):int = [ref mut x] (step:int):int => {
+                x += step
+                return x
+            }
+            add(owned())
+            add(1)
+            if x != 42 { panic("exclusive") }
+        }
+    "#,
+    );
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let out = invoke(
+        "check",
+        r#"
+        declare escape():fn():int {
+            const n = 1
+            const f:fn():int = [ref n] ():int => n
+            return f
+        }
+        declare main() {}
+    "#,
+    );
+    let error = String::from_utf8_lossy(&out.stderr);
+    assert!(
+        !out.status.success() && error.contains("fn captures must be owned"),
+        "{error}"
+    );
+}
+
+#[test]
 fn first_class_functions_and_nested_closures() {
     let out = invoke("test", include_str!("../examples/function_tests.parcel"));
     assert!(
@@ -1152,8 +1196,21 @@ fn first_class_functions_and_nested_closures() {
             "conflicting access to borrowed binding",
         ),
         (
-            "var f:fn mut():int = [ref mut x] ():int => x",
-            "fn captures must be owned",
+            "var f:fn mut():int = [ref mut x] ():int => x; x = 3; f()",
+            "borrowed",
+        ),
+        (
+            "var f:fn():int = [ref mut x] ():int => x",
+            "mutable closure",
+        ),
+        ("const f:fn mut():int = [ref x] ():int => x", "var closure"),
+        (
+            "const f:fn(int):int = [ref x] ():int => x",
+            "expected fn(int):int, found fn():int",
+        ),
+        (
+            "const f:fn():boolean = [ref x] ():int => x",
+            "function signature mismatch",
         ),
         (
             "var f:fn mut():int = ():boolean => true",
@@ -1172,7 +1229,11 @@ fn first_class_functions_and_nested_closures() {
             "function signature mismatch",
         ),
         (
-            "const f:fn():int = [ref x] ():int => x",
+            "const f:fn():int = [ref x] ():int => x; x = 3; f()",
+            "borrowed",
+        ),
+        (
+            "const f:fn():int = [ref x] ():int => x; const g:fn():int = f",
             "fn captures must be owned",
         ),
         (
