@@ -916,3 +916,11 @@
   and git diff --check passed. Focused executable checks and combined
   workspace verification are in progress. Literal parsing still uses
   strtof and strtod. Other platforms have not been exercised.
+
+## CLI parser validation
+
+Moved parsing into Parsed to keep construction of private fields inside
+its implementation. Fixed Rust generic expansion when a type argument's
+method instantiates the same result record during expansion. The six
+collections and system integration tests now pass, including both CLI tests
+and program argument forwarding. The self-hosted CLI accepts UTF-8 arguments.
