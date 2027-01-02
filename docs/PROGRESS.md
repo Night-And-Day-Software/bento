@@ -971,6 +971,13 @@ and program argument forwarding. The self-hosted CLI accepts UTF-8 arguments.
 - Bootstrap lint and CLI checks passed. The ownership model matched 522
   native traces and rejected 207 invalid cases. Native cleanup paths matched.
   Updated the isolated comparison to expect the current 128 tests in 18 suites.
-- Full workspace, final compiler rebuild, source and isolated generation
-  checks are in progress. Host services, explicit C imports, the compiler
-  bridge and the build toolchain remain external. Other targets are untested.
+- Passed 152 workspace tests, all 128 Parcel tests in 18 separate suites
+  and the source audit of 40 compiler files. Both compilers printed 35
+  with no unresolved symbols or shared library dependencies in the MVP.
+  The native filesystem checks passed with both compilers. GitHub native
+  jobs passed on Linux, macOS and Windows for the runtime change.
+- An older packaged seed rejected repeated heap imports. For seeds preceding
+  the native bridge, the temporary compiler now builds against a private
+  standard library copy using the original allocator names. Upgrade and
+  isolated generation checks are running. The compiler bridge, build tools,
+  host services and explicit foreign calls remain external dependencies.
