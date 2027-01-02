@@ -978,6 +978,11 @@ and program argument forwarding. The self-hosted CLI accepts UTF-8 arguments.
   jobs passed on Linux, macOS and Windows for the runtime change.
 - An older packaged seed rejected repeated heap imports. For seeds preceding
   the native bridge, the temporary compiler now builds against a private
-  standard library copy using the original allocator names. Upgrade and
-  isolated generation checks are running. The compiler bridge, build tools,
-  host services and explicit foreign calls remain external dependencies.
+  standard library copy using the original allocator names. The upgrade
+  from 7b4a097 passed, including artifact checksums, CLI checks and all
+  128 tests. GitHub Linux packaging and all three native jobs passed.
+- The isolated bootstrap produced byte-identical B, C and D executables.
+  B and C each ran 33 programs, passed the 18 suites and matched the
+  independent ownership and rejection cases. Checked local documentation
+  links, anchors and whitespace. The compiler bridge, build tools, host
+  services and explicit foreign calls remain external dependencies.
