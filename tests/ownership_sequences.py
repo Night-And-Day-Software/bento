@@ -119,7 +119,7 @@ def check_exit_paths(driver, source):
         raise AssertionError(dump)
 
 
-def exercise(compiler, directory, valgrind, mir_driver=None):
+def exercise(compiler, directory, valgrind, mir_driver=None, self_hosted=False):
     source = directory / "sequence.parcel"
     if mir_driver:
         check_exit_paths(mir_driver, source)
@@ -129,20 +129,31 @@ def exercise(compiler, directory, valgrind, mir_driver=None):
     for steps in itertools.product(OPERATIONS, repeat=3):
         x, y = "A", "B"
         output = []
-        body = 'var x = "A"; var y = "B"; ' + "; ".join(op for op, _, _ in steps)
+        bindings = 'var x = "A"; var y = "B"; '
+        body = bindings + "; ".join(op for op, _, _ in steps)
+        prefix = PRELUDE + "declare main() { "
+        offset = len(prefix + bindings)
         for op, required, transition in steps:
             if required and {"x": x, "y": y}[required] is None:
-                source.write_text(PRELUDE + "declare main() { " + body + " }")
+                source.write_text(prefix + body + " }")
                 result = subprocess.run([compiler, "check", source], capture_output=True, text=True)
                 message = f"use of moved binding '{required}'"
-                if result.returncode != 1 or message not in result.stderr:
-                    raise AssertionError(f"{body} expected {message}, got {result.stderr}")
+                diagnostic = result.stderr
+                if self_hosted:
+                    # The generated source is ASCII. The last occurrence is the
+                    # read in assignments such as x = x.
+                    start = offset + op.rindex(required)
+                    message = f"bytes {start}..{start + 1} error[E0382]: use of moved value"
+                    diagnostic = result.stdout
+                if result.returncode != 1 or message not in diagnostic:
+                    raise AssertionError(f"{body} expected {message}, got {result.stdout}{result.stderr}")
                 if mir_driver:
                     check_mir(mir_driver, source, body, False)
                 rejected += 1
                 break
             if op == "peek(ref x)":
                 output.append(x)
+            offset += len(op) + 2
             x, y = transition(x, y)
         else:
             for name, value in (("x", x), ("y", y)):
@@ -170,8 +181,9 @@ def exercise(compiler, directory, valgrind, mir_driver=None):
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("compiler", type=Path)
+    parser.add_argument("--self-hosted", action="store_true", help="check Parcel CLI diagnostic spans")
     parser.add_argument("--valgrind", action="store_true")
     parser.add_argument("--mir-driver", type=Path, help="compiled compiler/drivers/check.parcel")
     args = parser.parse_args()
     with tempfile.TemporaryDirectory() as temp:
-        exercise(args.compiler.resolve(), Path(temp), args.valgrind, args.mir_driver)
+        exercise(args.compiler.resolve(), Path(temp), args.valgrind, args.mir_driver, args.self_hosted)

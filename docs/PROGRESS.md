@@ -1027,3 +1027,9 @@ and program argument forwarding. The self-hosted CLI accepts UTF-8 arguments.
   native tests passed on the Rust seed. Workflow lint, shell checks, bootstrap
   lint and all 152 workspace tests passed after the fixes. LLVM verification
   is limited to x86-64 Linux. Other LLVM targets remain untested.
+- Rebuilt both self-hosted compilers and verified their checksums. CLI and LLVM
+  smoke checks passed. LLVM passed all 130 Parcel tests across 19 suites.
+- Added `--self-hosted` to the ownership model for the Parcel CLI's stdout
+  diagnostics. It checks E0382 and the first invalid access's exact byte range.
+  The Rust seed retains its stderr binding-name check. All three compilers
+  matched 522 native traces and rejected 207 invalid sequences.

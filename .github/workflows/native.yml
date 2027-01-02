@@ -95,5 +95,5 @@ jobs:
           export PARCEL_CC
           bash tools/bootstrap/llvm_check.sh
           bash tools/bootstrap/suites.sh target/llvm/parcel
-          python3 tests/ownership_sequences.py target/llvm/parcel
+          python3 tests/ownership_sequences.py target/llvm/parcel --self-hosted
           BASH
